@@ -284,6 +284,13 @@ def after_boot():
         win._open_settings()
         sw = win._settings_win
         assert sw is not None, "settings window did not open"
+        if sw._view_stack.get_pages().get_n_items() != 8:
+            fail("settings should have 8 top tabs")
+        if sw._view_stack.get_visible_child_name() != "capture":
+            fail("settings should open on the Capture tab")
+        sw._view_stack.set_visible_child_name("storage")
+        if sw._view_stack.get_visible_child_name() != "storage":
+            fail("could not switch to the Storage tab")
         state["sw"] = sw
         # Invalid hotkey must be rejected by validation.
         sw._hotkey_row.set_text("Mod+Shift")

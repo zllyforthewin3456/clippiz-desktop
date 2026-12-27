@@ -80,8 +80,10 @@ installation; the app itself makes no network calls.
 - **Dark UI theme**: near-black surfaces, a rounded app logo in the top-left
   of the gallery/player/Settings headers, and dark-blue highlights for
   selected chips, primary buttons, focus rings, cards, and player controls.
-- **Settings window**: capture source (Portal picker recommended, or direct
-  monitor), replay buffer length, FPS, cursor, encoder
+- **Tabbed settings window**: tabs across the top for Capture, Encoding, Audio,
+  Sounds, Hotkey, Player, Storage and About instead of one long scrolling list.
+  Capture source (Portal picker recommended, or direct monitor), replay buffer
+  length, FPS, cursor, encoder
   (GPU H.264 / HEVC / AV1, CPU H.264), quality vs CBR bitrate, desktop audio
   and microphone device selection, clip-saved sound, clips folder info, storage retention and
   low-disk warning settings, hotkey change with live validation, and

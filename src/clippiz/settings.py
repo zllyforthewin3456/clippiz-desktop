@@ -69,8 +69,8 @@ class SettingsWindow(Adw.Window):
         theme.install_theme()
         self.add_css_class("app-window")
         self.set_title("Clippiz Settings")
-        self.set_default_size(660, 780)
-        self.set_size_request(520, 520)
+        self.set_default_size(840, 760)
+        self.set_size_request(620, 520)
         if parent is not None:
             self.set_transient_for(parent)
         self.set_modal(True)
@@ -121,9 +121,6 @@ class SettingsWindow(Adw.Window):
 
         self._error_banner = Adw.Banner()
         self._error_banner.set_revealed(False)
-
-        page = Adw.PreferencesPage()
-        page.set_vexpand(True)
 
         # -- Capture ------------------------------------------------------
         capture_group = Adw.PreferencesGroup()
@@ -579,22 +576,43 @@ class SettingsWindow(Adw.Window):
         reset_row.add_suffix(reset_btn)
         about_group.add(reset_row)
 
-        for group in (
-            capture_group,
-            encoding_group,
-            audio_group,
-            sound_group,
-            hotkey_group,
-            player_group,
-            output_group,
-            storage_group,
-            about_group,
-        ):
-            page.add(group)
+        # One tab per settings section; each tab keeps its own scrollable page
+        # so settings are easier to find than in one long scrolling list.
+        self._view_stack = Adw.ViewStack()
+        self._view_stack.set_vexpand(True)
+        self._view_stack.set_hexpand(True)
+        sections = (
+            ("capture", "Capture", (capture_group,)),
+            ("encoding", "Encoding", (encoding_group,)),
+            ("audio", "Audio", (audio_group,)),
+            ("sounds", "Sounds", (sound_group,)),
+            ("hotkey", "Hotkey", (hotkey_group,)),
+            ("player", "Player", (player_group,)),
+            ("storage", "Storage", (output_group, storage_group)),
+            ("about", "About", (about_group,)),
+        )
+        for name, title, groups in sections:
+            page = Adw.PreferencesPage()
+            page.set_vexpand(True)
+            page.set_hexpand(True)
+            for group in groups:
+                page.add(group)
+            self._view_stack.add_titled(page, name, title)
+        self._view_stack.set_visible_child_name("capture")
+
+        self._view_switcher = Adw.ViewSwitcher()
+        self._view_switcher.set_stack(self._view_stack)
+        self._view_switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
+        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        tab_bar.set_halign(Gtk.Align.CENTER)
+        tab_bar.set_margin_top(6)
+        tab_bar.set_margin_bottom(4)
+        tab_bar.append(self._view_switcher)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self._error_banner)
-        content.append(page)
+        content.append(tab_bar)
+        content.append(self._view_stack)
 
         self._toasts = Adw.ToastOverlay()
         self._toasts.set_child(content)
