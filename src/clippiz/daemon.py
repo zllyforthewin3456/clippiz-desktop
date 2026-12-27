@@ -183,6 +183,8 @@ class CaptureDaemon:
             tray = TrayService(
                 on_activate=self._open_gallery,
                 on_quit=self._quit_from_tray,
+                on_save=self._save_from_tray,
+                on_toggle_capture=self._toggle_capture_from_tray,
             )
             with self._state_lock:
                 state = self._state
@@ -240,6 +242,46 @@ class CaptureDaemon:
             )
         except OSError as exc:
             log.warning("Could not open gallery from tray: %s", exc)
+
+    def _save_from_tray(self) -> None:
+        """Tray menu Save Clip: save on a worker thread so D-Bus stays responsive."""
+        if self._shutdown_called:
+            return
+        threading.Thread(
+            target=self._save_from_tray_worker,
+            daemon=True,
+            name="bm-tray-save",
+        ).start()
+
+    def _save_from_tray_worker(self) -> None:
+        try:
+            clip = self.save()
+            log.info("Clip saved from tray: %s", clip.get("filename", "?"))
+        except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
+            log.warning("Tray save failed: %s", exc)
+            notify_clip("", error=str(exc))
+
+    def _toggle_capture_from_tray(self) -> None:
+        """Tray menu Start/Stop Capture: toggle capture on a worker thread."""
+        if self._shutdown_called:
+            return
+        threading.Thread(
+            target=self._toggle_capture_from_tray_worker,
+            daemon=True,
+            name="bm-tray-capture",
+        ).start()
+
+    def _toggle_capture_from_tray_worker(self) -> None:
+        with self._state_lock:
+            state = self._state
+        try:
+            if state in ("running", "starting"):
+                self.stop_capture("tray")
+            else:
+                self.restart_capture("tray")
+        except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
+            log.warning("Tray capture toggle failed: %s", exc)
+            notify_clip("", error=str(exc))
 
     def _quit_from_tray(self) -> None:
         """Tray menu Quit: close gallery windows, stop capture, exit daemon."""

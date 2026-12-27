@@ -44,10 +44,11 @@ installation; the app itself makes no network calls.
   recording is stopped. A green dot appears on the app symbol while recording
   is active; there is no dot when stopped, starting, or on error. Left-clicking
   the tray icon opens/focuses the gallery; right-clicking opens a menu with
-  **Open Clippiz** and **Quit Clippiz**, which closes the gallery,
-  stops capture, and exits the daemon (removing the tray icon). Requires a
-  StatusNotifierWatcher host such as Quickshell, KDE Plasma, or Waybar with a
-  tray module.
+  **Open Clippiz**, **Save Clip**, **Start/Stop Capture**, and **Quit Clippiz**.
+  Save Clip saves without opening the window, Start/Stop Capture toggles the
+  replay buffer directly, and Quit closes the gallery, stops capture, and
+  exits the daemon (removing the tray icon). Requires a StatusNotifierWatcher
+  host such as Quickshell, KDE Plasma, or Waybar with a tray module.
 - **Save clips** from the gallery button, the CLI, or a niri keybinding
   (default `Mod+Shift+S`). Whole buffer or the last N seconds. If the daemon
   is not running yet, `./clippiz save` (the hotkey) starts it

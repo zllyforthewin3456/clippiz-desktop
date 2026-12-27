@@ -213,10 +213,11 @@ what causes them, and practical workarounds.
 - The background daemon registers a StatusNotifierItem (`tray.py`) so the icon
   stays visible after closing the gallery and while capture is stopped; a
   green dot on the icon means recording is active. Left-clicking the icon
-  opens the gallery. Right-clicking opens a DBusMenu with **Open Clippiz**
-  and **Quit Clippiz**; Quit closes any gallery windows, stops
-  capture/recording, shuts down the daemon, and removes the tray icon (a full
-  app quit, not just Stop capture).
+  opens the gallery. Right-clicking opens a DBusMenu with **Open Clippiz**,
+  **Save Clip**, **Start/Stop Capture**, and **Quit Clippiz**; Save Clip works
+  without opening the window, Start/Stop Capture toggles the replay buffer,
+  and Quit closes any gallery windows, stops capture/recording, shuts down the
+  daemon, and removes the tray icon (a full app quit, not just Stop capture).
 - A tray host implementing `org.kde.StatusNotifierWatcher` must be running
   (such as Quickshell, KDE Plasma, or Waybar with a tray module).
   Without one, capture still works and the icon simply has nowhere to appear;
