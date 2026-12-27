@@ -597,10 +597,13 @@ class SettingsWindow(Adw.Window):
             page.set_hexpand(True)
             for group in groups:
                 page.add(group)
-            self._view_stack.add_titled(page, name, title)
+            self._view_stack.add_titled_with_icon(
+                page, name, title, "media-record-symbolic"
+            )
         self._view_stack.set_visible_child_name("capture")
 
         self._view_switcher = Adw.ViewSwitcher()
+        self._view_switcher.add_css_class("clippiz-settings-tabs")
         self._view_switcher.set_stack(self._view_stack)
         self._view_switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
         tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)

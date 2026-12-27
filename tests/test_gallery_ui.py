@@ -288,6 +288,11 @@ def after_boot():
             fail("settings should have 8 top tabs")
         if sw._view_stack.get_visible_child_name() != "capture":
             fail("settings should open on the Capture tab")
+        first_page = sw._view_stack.get_pages().get_item(0)
+        if first_page.get_icon_name() != "media-record-symbolic":
+            fail("settings tabs should use the dark blue dot symbol")
+        if not sw._view_switcher.has_css_class("clippiz-settings-tabs"):
+            fail("settings tab switcher style class missing")
         sw._view_stack.set_visible_child_name("storage")
         if sw._view_stack.get_visible_child_name() != "storage":
             fail("could not switch to the Storage tab")
