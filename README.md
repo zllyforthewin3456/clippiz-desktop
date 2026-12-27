@@ -1,0 +1,522 @@
+# Clippiz
+
+A local-only, Medal.tv-style game clipper for **Arch Linux + niri (Wayland)**.
+It keeps a configurable replay buffer in RAM, saves the last N seconds as an
+MP4 clip with a hotkey or one click, and shows your clips in a GTK4/libadwaita
+gallery with thumbnails and playback.
+
+Runtime state (config, clips, logs, cache, portal token) stays inside the
+app's writable install/bundle folder, and the optional installer only adds
+per-user desktop shortcuts. No cloud, no accounts, and no system-wide
+installation; the app itself makes no network calls.
+
+---
+
+## Features
+
+- **Replay buffer** using the vendored `gpu-screen-recorder` 6.2.4 engine
+  (`vendor/usr/bin/gpu-screen-recorder`) controlled over its Unix IPC socket.
+- **Background daemon** (`./clippiz daemon`) that owns one capture
+  process, survives closing the gallery window, sends desktop notifications on
+  save, and auto-recovers the capture if it crashes. **Stop capture** in the
+  gallery status bar (or `./clippiz stop-capture`) stops recording,
+  clears the replay buffer, and keeps the daemon running; **Start capture**
+  (`start-capture` / `restart`) resumes it. Stopping does not accidentally
+  start again on crashes or settings reloads.
+- **No accidental recording on launch**: opening Clippiz starts the
+  background daemon/tray in the **Capture stopped** state and does not launch
+  the recorder or portal picker; click **Start capture** in the gallery when
+  you are ready to record. An explicit `start-daemon` or a cold `save` hotkey
+  still starts capture/picker as those commands request.
+- **Recording source selector**: choose **Full Screen** (existing monitor /
+  Portal behavior) or **Specific App / Game** in **Settings → Capture**.
+  Specific App/Game lists currently running niri application windows (app id
+  and title), refreshes automatically every 2 seconds or via **Refresh**, and
+  persists the selected window (`capture_mode`, `capture_window_*`). On niri
+  Wayland the capture uses the portal plus niri's **Dynamic Cast Target**:
+  choose **niri Dynamic Cast Target** once in the screen picker, then
+  Clippiz switches the stream to the selected window and verifies it. If a
+  monitor/window was picked by mistake or the selected app closes, capture
+  stops with a clear error—never falling back to Full Screen. The active
+  source is shown in the gallery status bar while recording.
+- **System tray icon**: the background daemon registers a StatusNotifierItem
+  tray icon, so it stays in the tray when the gallery is closed and even while
+  recording is stopped. A green dot appears on the app symbol while recording
+  is active; there is no dot when stopped, starting, or on error. Left-clicking
+  the tray icon opens/focuses the gallery; right-clicking opens a menu with
+  **Open Clippiz** and **Quit Clippiz**, which closes the gallery,
+  stops capture, and exits the daemon (removing the tray icon). Requires a
+  StatusNotifierWatcher host such as Quickshell, KDE Plasma, or Waybar with a
+  tray module.
+- **Save clips** from the gallery button, the CLI, or a niri keybinding
+  (default `Mod+Shift+S`). Whole buffer or the last N seconds. If the daemon
+  is not running yet, `./clippiz save` (the hotkey) starts it
+  automatically and waits up to 40 s for the portal picker/first capture.
+- **Clip gallery**: compact 16:9 thumbnail cards (ffmpeg, cached at up to
+  320px wide in `cache/thumbs/`), duration/size/date metadata, one-click Save
+  Clip, capture status with retry when the portal picker is canceled, delete
+  with confirmation, open clips folder, and a **built-in player**: play/pause,
+  skip back/forward 10 s, clickable or draggable progress bar, time display,
+  mute, fullscreen, and optional/configurable keyboard shortcuts (defaults:
+  `Space` play/pause, `←`/`→` skip 10 s, `M` mute, `F` fullscreen, `Home`/`End`
+  jump). It uses FFmpeg for video frames and `ffplay` for audio; if FFmpeg is
+  unavailable it falls back to an external player. New cards slide in with a
+  short stagger, previews fade in when ready, and hover/focus states give
+  lightweight feedback.
+- **Clip categories**: create categories from the gallery, filter with All
+  clips / Uncategorized / category chips, and use **Move** on any clip card to
+  move it between categories or back to Uncategorized. Selecting a category
+  reveals **Rename** and **Delete** actions; deleting moves any clips inside to
+  Uncategorized instead of deleting them. Category folders live under `clips/`;
+  name collisions get a ` (2)` suffix and never overwrite a clip.
+- **Clip-saved sound**: a short sound plays after every successful save (gallery
+  button, CLI, or hotkey). Choose **Chime**, **Pop**, **Success**, **Custom
+  MP3 / audio file**, or **Off** in **Settings → Sounds**, with **Choose…**,
+  **Clear**, and **Play** buttons. Custom audio files keep their original
+  location and are played with `ffplay` (supports MP3, WAV, OGG, FLAC, M4A,
+  AAC, OPUS).
+- **Dark UI theme**: near-black surfaces, a rounded app logo in the top-left
+  of the gallery/player/Settings headers, and dark-blue highlights for
+  selected chips, primary buttons, focus rings, cards, and player controls.
+- **Settings window**: capture source (Portal picker recommended, or direct
+  monitor), replay buffer length, FPS, cursor, encoder
+  (GPU H.264 / HEVC / AV1, CPU H.264), quality vs CBR bitrate, desktop audio
+  and microphone, clip-saved sound, clips folder info, hotkey change with live
+  validation, and optional/changeable built-in player shortcuts.
+- **niri hotkey integration**: a generated binds file inside the project folder
+  (`integrations/niri-binds.kdl`) that you include once in your niri config.
+  Changing the hotkey rewrites that file; niri reloads it live. The app never
+  edits your niri config itself.
+- **CLI** with `doctor`, `status`, `save`, `reload`, `clips`, `encoders`, etc.
+- **Tests** covering config, gsr command generation, niri binds, CLI, an
+  end-to-end daemon test with a fake gsr engine, recording-source/window
+  capture selection and failure handling, clip scanning/thumbnails, clip
+  categories/moving and rename/delete, built-in and custom MP3 clip-saved
+  sounds, an Xvfb GUI smoke test, tray icon/StatusNotifierItem registration,
+  the downloadable installer/portable archive, and the verified downloader.
+
+## Requirements
+
+Already present on your system (the app does not install host packages or
+system-wide files):
+
+- Arch Linux + niri 26.04 Wayland session
+- Python 3 + PyGObject (`gi`) with GTK 4 and libadwaita 1
+- `ffmpeg`, `ffprobe`, `ffplay` (thumbnails, duration metadata, built-in
+  player video decode and audio playback)
+- `notify-send` (optional, desktop notifications)
+- `xdg-desktop-portal` + `xdg-desktop-portal-gnome` (screen picker on niri)
+- `gpu-screen-recorder` 6.2.4 **vendored in `vendor/`** (already extracted
+  here from the Arch package; no system package needed)
+
+On Arch the host packages are typically:
+`gtk4 libadwaita python-gobject ffmpeg libnotify xdg-desktop-portal xdg-desktop-portal-gnome`.
+The tray icon additionally needs a StatusNotifierWatcher host (Quickshell,
+KDE Plasma, or Waybar's tray module). Run `./clippiz doctor` to check
+everything.
+
+## Download and install
+
+### Download helper
+
+Releases publish a `download.sh` helper alongside the Arch Linux x86_64
+builds. It downloads the files, checks each one against the release
+`SHA256SUMS`, and can run the installer for you.
+
+From a published GitHub Release
+(<https://github.com/zllyforthewin3456/clippiz/releases>):
+
+```bash
+curl -fsSLO https://github.com/zllyforthewin3456/clippiz/releases/latest/download/download.sh
+chmod +x download.sh
+./download.sh                 # downloads into ./clippiz-download and verifies
+./download.sh --install       # verify, then run the installer (optional)
+./download.sh --install -- --no-kms-permission   # pass installer options
+```
+
+From a source checkout, build first and run the helper against `dist/`:
+
+```bash
+./packaging/portable/build.sh
+./download.sh                 # uses ./dist automatically when no repo is set
+```
+
+Useful helper options:
+
+```text
+--repo OWNER/REPO    GitHub repository (or CLIPPIZ_REPO)
+--version VERSION    Release version (default: latest GitHub release, or bundled)
+--base-url URL       Static/release folder URL (or CLIPPIZ_DOWNLOAD_BASE_URL)
+--dir DIR            Destination folder (default: ./clippiz-download)
+--installer          Download only the .run installer
+--archive            Download only the portable .tar.gz
+--install            Run the verified installer (extra args after -- are passed)
+```
+
+The helper needs `bash`, `curl` or `wget`, `awk`, and `sha256sum`. It stores
+the manifest and downloads in the destination folder; it does not start
+recording or modify the app's runtime data.
+
+### Prebuilt files
+
+Ready-to-download Arch Linux x86_64 builds are in [`dist/`](dist/) after
+running the build, and are attached to tagged releases by the GitHub Actions
+workflow:
+
+- **`clippiz-0.1.0-archlinux-x86_64.run`** — recommended single-file
+  installer. It installs a per-user app folder, launcher symlink,
+  application-menu entry, and icon; no root or system-wide files are used.
+  Config, clips, logs, cache, and the portal token stay inside
+  `$XDG_DATA_HOME/clippiz` (usually `~/.local/share/clippiz`).
+- **`clippiz-0.1.0-archlinux-x86_64.tar.gz`** — relocatable folder for
+  users who prefer to extract and run `./launch.sh`. It also contains the
+  bundled GPU Screen Recorder corresponding source and Arch build files under
+  `third_party/gpu-screen-recorder/`.
+- **`gpu-screen-recorder-6.2.4-source.tar.gz`** — corresponding source for the
+  bundled GPU Screen Recorder 6.2.4 binaries (upstream tag `6.2.4`, commit
+  `b54d244b230499cf25c71734dc33b9890790453a`). Arch Linux build files and full
+  source/build details are in
+  [`third_party/gpu-screen-recorder/SOURCE.md`](third_party/gpu-screen-recorder/SOURCE.md)
+  and [`third_party/gpu-screen-recorder/arch/`](third_party/gpu-screen-recorder/arch/).
+
+```bash
+(cd dist && sha256sum -c SHA256SUMS)
+chmod +x dist/clippiz-0.1.0-archlinux-x86_64.run
+./dist/clippiz-0.1.0-archlinux-x86_64.run
+```
+
+During installation the `.run` installer asks for system authentication **once**
+(via `pkexec setcap`) to grant the bundled `gsr-kms-server` the `CAP_SYS_ADMIN`
+permission needed for direct monitor capture, so later **Start capture** with a
+direct monitor source won’t ask for authentication. Cancel it to continue with
+Portal picker (which needs no permission) and grant it later in Settings if
+wanted; use `--no-kms-permission` (or `CLIPPIZ_NO_KMS_PERMISSION=1`) to
+skip the prompt entirely. Launch **Clippiz** from your app menu, run
+`~/.local/bin/clippiz`, or use the full path printed by the installer. The
+installer supports `--install-dir`, `--bin-dir`, `--no-desktop`, `--no-links`,
+`--no-kms-permission`, `--uninstall`, and `--purge`; re-running it updates code
+while preserving config and clips (and repeats the one-time capability grant
+if the updated recorder binary no longer has it).
+See [`packaging/portable/README.md`](packaging/portable/README.md) for all
+options and the portable-extraction alternative. `doctor` inside the installed
+app checks the host's GTK and multimedia dependencies.
+
+The bundle includes GPU Screen Recorder and its license notices. Its exact
+corresponding source and the Arch Linux build files are included under
+`third_party/gpu-screen-recorder/` and published beside every release as
+`gpu-screen-recorder-6.2.4-source.tar.gz`. Clippiz is licensed under
+GPL-3.0-only; see [`LICENSE`](LICENSE) and
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Rebuild the downloads from
+a source checkout with `./packaging/portable/build.sh`; publishing instructions
+are in [`packaging/RELEASE.md`](packaging/RELEASE.md).
+
+## Quick start
+
+```bash
+cd /path/to/clippiz-source-or-extracted-bundle
+
+# 1. Check the environment (does not edit niri or start capture; it may create
+#    app-local default config/folders and a temporary write-test file)
+./clippiz doctor
+
+# 2. Open the gallery. This starts the background daemon and tray in the
+#    "Capture stopped" state; it does not start recording by itself.
+./clippiz
+```
+
+Click **Start capture** in the gallery status bar when you want to record. On
+first start, gsr then opens the **xdg-desktop-portal screen picker** (GNOME
+backend). Choose the monitor or window you want to record. When the status bar
+turns green and says **Capturing**, the replay buffer is live.
+
+- Press **Save Clip** in the header (or `Ctrl+S`) to save the last N seconds.
+  The clip is written to `clips/` as `Replay_YYYY-MM-DD_HH-MM-SS.mp4` and shows
+  up in the gallery automatically.
+- Closing the gallery window leaves the daemon running so the hotkey and
+  system tray icon still work. Click the tray icon to reopen the gallery. Stop
+  everything explicitly with `./clippiz stop-daemon`.
+- The hotkey works even before the gallery was opened: `./clippiz save`
+  starts the daemon itself. On a fresh start that first triggers the portal
+  picker, so choose a monitor once; the clip is saved as soon as capture is
+  live (it waits up to 40 s for the picker).
+
+### Enable the hotkey (one-time niri setup)
+
+```bash
+./clippiz include-line
+# include optional=true "/path/to/clippiz/integrations/niri-binds.kdl"
+```
+
+Add that line to your niri config (`~/.config/niri/config.kdl`), or copy it
+from the gallery banner / Settings window (**Copy include line**). niri ≥ 26.04
+reloads the file automatically; you do not need to restart niri. The default
+binding is **`Mod+Shift+S`**; it spawns:
+
+```
+"<extracted bundle>/clippiz" save
+```
+
+Changing the hotkey in **Settings → Hotkey** rewrites
+`integrations/niri-binds.kdl` inside this folder. If the include line is
+already in your niri config, the new key works immediately. The gallery banner
+and `./clippiz hotkey-status` tell you whether niri includes the file.
+
+> The app never modifies `~/.config/niri`; it only reads it to report status.
+> If another niri binding already uses your chosen key, remove/choose a
+> different hotkey.
+
+## Using the gallery
+
+- **Header**: title + capture status bar (colored dot, state message, **Stop
+  capture** while recording/starting, **Retry capture** on error, **Start
+  capture** after stopping, current hotkey), **Save Clip** button, **Settings**,
+  and a refresh button. Stopping clears the replay buffer and disables Save
+  Clip until you start capture again; the daemon stays running.
+- **Hotkey banner**: appears when niri has not included the generated binds
+  file yet, with **Copy include line** and **Open settings**.
+- **Clip cards**: click a thumbnail or **Play** to open the built-in player
+  window with a YouTube-style control bar (play/pause, 10-second skip
+  buttons, clickable/draggable progress bar, time display, mute, fullscreen).
+  **Move** (folder icon) moves a clip into a category; **folder** opens
+  `clips/`; trash icon deletes after confirmation. Cards show duration, file
+  size, date, filename and a category badge when categorized.
+- **Categories**: use the **All clips**, **Uncategorized**, and category chips
+  above the grid to filter; **New category** creates a folder under `clips/`.
+  The move dialog lists Uncategorized and every category, plus **New
+  category…** to create one and move the clip into it in a single step. Select
+  a category chip to show **Rename** and **Delete** next to **New category**;
+  deleting a category asks for confirmation and moves its clips to
+  Uncategorized (clips are not deleted).
+- **Clip-saved sound**: after each successful save, the daemon plays the sound
+  selected in **Settings → Sounds** (Chime, Pop, Success, Custom MP3/audio
+  file, or Off), so it works for the Save Clip button, CLI, and niri hotkey
+  alike. Pick your own file with **Choose…**; the selected path is saved in
+  `config.json` as `save_sound_file`.
+- **Player keyboard shortcuts**: optional and editable in **Settings → Player
+  shortcuts**. Defaults: `Space` play/pause, `Left` back 10 s, `Right`
+  forward 10 s, `Home`/`End` jump to start/end, `M` mute, `F` fullscreen.
+  There is a master switch plus a key/`Disabled` choice for each
+  action; changes apply to an open player immediately where possible and to
+  new player windows. Clicking the video also toggles play/pause.
+- Keyboard shortcuts in the gallery: `Ctrl+S` save clip, `Ctrl+,` settings,
+  `F5` refresh.
+- If the portal dialog is canceled, the status bar shows an error and a
+  **Retry capture** button opens the picker again.
+
+### Settings window
+
+Changes are collected locally, validated, written atomically to
+`config/config.json`, the niri binds file is regenerated, and the running
+daemon is asked to reload. Capture-affecting changes restart gpu-screen-recorder
+only; changing only the hotkey does not restart capture.
+
+- **Capture**: **Recording source** (**Full Screen** or **Specific App /
+  Game**); Full Screen source (Portal picker / first monitor / detected
+  monitors); Specific App/Game window selector with **Refresh** and a live
+  list of running niri windows (app id + title), an unavailable-window warning,
+  and an explanation of the niri Dynamic Cast Target step (the list also
+  auto-refreshes every 2 seconds); **Direct monitor permission** row (shows
+  whether `gsr-kms-server` has `CAP_SYS_ADMIN`; **Grant…** runs `pkexec setcap`
+  with a one-time admin authentication so direct monitor capture does not
+  prompt on every start); replay buffer seconds (2–3600 in UI), FPS (15–240),
+  record cursor.
+- **Encoding**: GPU — H.264 / HEVC / AV1, CPU — H.264 (x264). If
+  `gsr --info` does not report a codec it is marked unavailable. Rate control:
+  **Auto (constant quality)** with quality preset, or **CBR** with bitrate in
+  kbps. Default is CBR 20000 kbps. Changing the encoder restarts capture.
+- **Audio**: record desktop audio (default output), record microphone (default
+  input). AAC 160 kbps is used when any audio is enabled.
+- **Sounds**: choose the sound played on every successful clip save (Chime,
+  Pop, Success, Custom MP3/audio file, or Off), pick an MP3/audio file with
+  **Choose…** / **Clear** for the custom option, and use **Play** to preview
+  the selection. Changing the sound does not restart capture.
+- **Hotkey**: niri syntax, e.g. `Mod+Shift+S`, `Alt+F9`, `Print`. Invalid
+  values are rejected with a message before saving. When niri is installed,
+  Apply checks the key name with `niri validate`; without niri it falls back to
+  lightweight syntax validation. The niri include line and generated binds
+  path are shown here with a Copy button.
+- **Player shortcuts**: enable/disable all in-player keys and choose a key (or
+  `Disabled`) for play/pause, skip back/forward 10 s, mute, fullscreen, jump to
+  start and jump to end. Duplicate player keys are rejected on Apply. These
+  settings never restart capture.
+- **Clips**: shows the clips folder and opens it.
+- **Reset**: loads defaults into the window; click Apply to save.
+
+Changing Portal/capture settings may show the portal picker again unless the
+restore token works (see `bugs/known-issues.md`).
+
+## Command line
+
+Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
+(wrapper). Both work from any directory and handle spaces in the path.
+
+| Command | Description |
+|---|---|
+| `./clippiz` / `./clippiz gui` | Open the clip gallery; starts the daemon stopped (does not record until **Start capture**) |
+| `./clippiz start-daemon [--json]` | Start the daemon in the background if needed |
+| `./clippiz stop-daemon` | Stop the daemon and capture, waiting for shutdown |
+| `./clippiz daemon` | Run the daemon in the foreground |
+| `./clippiz status [--json]` | Show daemon/capture state |
+| `./clippiz save [N] [--seconds N] [--quiet]` | Save the buffer (or last N seconds) via the daemon |
+| `./clippiz reload` | Re-read config, update binds, restart capture if needed |
+| `./clippiz restart` | Restart gsr capture (re-opens the portal picker) |
+| `./clippiz stop-capture` | Stop recording/replay buffer but keep the daemon alive |
+| `./clippiz start-capture` | Resume recording after `stop-capture` |
+| `./clippiz include-line` | Print (and regenerate) the niri include line |
+| `./clippiz hotkey-status [--json]` | Show whether niri includes the binds file |
+| `./clippiz clips [--json]` | List saved clips newest first |
+| `./clippiz encoders` | Show gsr codecs and available encoder choices |
+| `./clippiz doctor` | Environment/config check with warnings and failures |
+| `./clippiz --version` | Print version |
+
+Examples:
+
+```bash
+./clippiz start-daemon
+./clippiz status
+./clippiz save 30          # save only the last 30 seconds
+./clippiz clips
+./clippiz doctor
+./clippiz stop-daemon
+```
+
+## Project layout
+
+Everything lives under the extracted bundle or source-checkout root:
+
+```
+clippiz                   executable Python entrypoint (also niri hotkey target)
+bin/clippiz               thin wrapper around ./clippiz
+download.sh               verified release downloader (verifies SHA256SUMS)
+LICENSE                   GPL-3.0-only project license
+THIRD_PARTY_NOTICES.md    bundled GPU Screen Recorder notice
+dist/                     built .run installer, .tar.gz archive, download.sh, checksums
+packaging/portable/       release builder, installer template, icon, install guide
+packaging/RELEASE.md      how to publish a hosted release
+.github/workflows/        tag-triggered release workflow
+src/clippiz/              application package
+  __init__.py             version
+  paths.py                all project-local paths; CLIPPIZ_ROOT isolation
+  config.py               defaults, validation, JSON load/save
+  gsr.py                  gpu-screen-recorder command builder + IPC client
+  daemon.py               background capture daemon + Unix socket API
+  client.py               daemon client helpers (ensure_daemon, request…)
+  niri.py                 generated niri binds include file
+  cli.py                  CLI commands
+  gallery.py              GTK4/libadwaita clip gallery window
+  player.py               built-in GTK4 clip player
+  settings.py             GTK4/libadwaita settings window
+  tray.py                 StatusNotifierItem system tray icon (green dot while recording)
+  window_capture.py       niri window listing + Dynamic Cast Target binding
+  categories.py           clip category folders and safe clip moves
+  sounds.py               built-in clip-saved sounds and async playback
+  theme.py                shared near-black/dark-blue palette + logo widget
+  assets/clippiz.svg      app logo used in headers
+  assets/sounds/          bundled WAV samples (chime, pop, success)
+vendor/usr/bin/           vendored gpu-screen-recorder 6.2.4 + helpers + man pages
+third_party/gpu-screen-recorder/  corresponding source + Arch build files + SOURCE.md
+config/config.json        settings (created on first run)
+config/portal_token       portal restore token created by gsr after a picker session
+clips/                    saved clips (MP4)
+integrations/niri-binds.kdl  generated niri hotkey binds file
+run/                      daemon/gsr Unix sockets, lock and pid files
+logs/                     daemon.log, gsr.log, gui.log, ffplay.log, test logs
+cache/thumbs/             generated clip thumbnails
+cache/xdg/                XDG cache/config redirected for gsr
+tests/                    unittest suite; artifacts go under tests/tmp/
+docs/                     architecture and development notes
+bugs/                     known issues and workarounds
+```
+
+### Environment overrides (mainly for tests)
+
+- `CLIPPIZ_ROOT=/path` — redirect all runtime state (config, clips, run,
+  logs, cache, integrations) to another folder while the code, root entrypoint
+  path, and vendored gsr lookup come from that root. Used by the test suite so
+  the real app data is untouched.
+- `CLIPPIZ_NO_AUTOSTART=1` — gallery does not auto-start the daemon.
+- `CLIPPIZ_NO_TRAY=1` — disable the daemon's StatusNotifierItem tray icon
+  (tests use this to stay off the real session tray).
+- `CLIPPIZ_NO_SOUND=1` — disable clip-saved sound playback (tests).
+- `CLIPPIZ_NON_UNIQUE=1` / `CLIPPIZ_APP_ID=...` — allow parallel GUI
+  launches on one session bus (tests).
+
+## Tests
+
+```bash
+cd /path/to/clippiz-source-checkout
+./tests/run.sh
+```
+
+- 55 tests run in ~70 seconds; all artifacts stay under `tests/tmp/` and are
+  removed after each test; the packaging test rebuilds `dist/` deterministically
+  and verifies checksums before testing the installer and downloader in an
+  isolated HOME.
+- Coverage: config defaults/normalization/corrupt recovery, hotkey validation,
+  gsr command construction, private runtime permissions, niri binds/status and
+  apply-time key validation with an isolated XDG config, CLI basics (empty
+  `clips --json` → `[]`, status note only when niri include is missing),
+  isolated end-to-end daemon flow with a fake gsr engine (start → running →
+  save → reload with changed settings → save → stop, plus recovery after one
+  fake capture crash, and explicit stop-capture → stays stopped/reload-safe →
+  start-capture resume), hotkey-style auto-start save with no pre-running daemon,
+  clip scan/duration/thumbnail generation, an offline Xvfb GUI smoke test
+  (gallery, compact card sizing/reveal/thumbnail fade, Settings
+  validation/apply, `NO_AUTOSTART` blocks Save from spawning a daemon, binds,
+  tooltip and thumbnail checks), and an online Xvfb GUI test
+  against a real isolated daemon + fake engine (status line, Save Clip creates
+  a card, hotkey-only apply does not restart capture, buffer change restarts
+  capture, external config reload refreshes gallery config/fps/tooltip, Stop
+  capture shows the stopped state, Start capture resumes; plus a GUI test that
+  opening the app starts in Capture stopped without spawning gsr and only
+  starts recording after Start capture is clicked);
+  `test_packaging.py` builds `dist/`, verifies SHA-256 files, installs the
+  `.run` with an isolated HOME, validates the desktop entry (when the tool is
+  available), checks update preservation, uninstall backup/purge, paths with
+  spaces, one-time direct-monitor capability grant via stubbed
+  getcap/pkexec/setcap (and its opt-out), and portable `launch.sh` relocation; `test_player_ui.py` probes
+  media/scaling and checks the built-in player opening from the gallery,
+  autoplay/frame rendering, pause, skip ±10 s, seek, default/remapped/disabled
+  player hotkeys, source Settings player-shortcut choices, resume, and process
+  cleanup under Xvfb; `test_window_capture.py` tests window listing/dynamic
+  cast binding, daemon success + selected-window-closed stop, non-dynamic
+  picker rejection, missing-window no-spawn, and Settings source selector /
+  refresh / unavailable window / persistence under Xvfb; `test_tray.py` checks
+  plain/recording tray icons and exercises StatusNotifierItem registration,
+  title/icon updates, click activation, and daemon tray state transitions
+  under isolated `dbus-run-session` buses; `test_library.py` checks category validation,
+  create/move/collision behavior, sound files/config and sound-player spawning;
+  `test_library_ui.py` exercises category chips, category badges, filtering,
+  moving clips, and the move/new-category dialogs under Xvfb.
+- `tests/fake_engine.py` is the shared fake gpu-screen-recorder (handles
+  `--info`/`--version`/`--list-monitors` probes, emits the portal-ready log
+  line, serves the IPC `save-replay` request and writes a fake clip).
+- Requirements: `ffmpeg` with libx264 and `xvfb-run`; GUI tests are skipped if
+  absent. `notify-send` is hidden from PATH in daemon tests so no desktop
+  notifications fire.
+
+## Architecture & bugs
+
+- `docs/architecture.md` — processes, sockets, state machine, config keys,
+  threading and test strategy.
+- `bugs/known-issues.md` — current limitations and workarounds (portal picker
+  interactivity, direct monitor permissions, HEVC/AV1 note, built-in player
+  behavior, hotkey include step, etc.).
+
+## Privacy & scope
+
+- The app is local only: no analytics, no uploads, no accounts, no network
+  requests. `download.sh` contacts the release host only when you run it.
+- Config, portal token, daemon state and capture logs use owner-only
+  directories/files. Avoid sharing raw logs because the recorder can include
+  portal-session details in its diagnostics.
+- Clips are plain MP4 files in `clips/`; `-exclude-metadata yes` keeps device
+  metadata out of the files.
+- Bundled third-party binaries are GPL-3.0-only GPU Screen Recorder 6.2.4;
+  their corresponding source and build files are included in
+  `third_party/gpu-screen-recorder/` and shipped with every release.
+- No system-wide installation is used. The `.run` installer is per-user under
+  `$XDG_DATA_HOME/clippiz` plus desktop shortcuts; remove it with
+  `clippiz-0.1.0-archlinux-x86_64.run --uninstall` (add `--purge` to
+  delete config and clips too). For a source/portable folder, stop the daemon
+  and delete the folder.

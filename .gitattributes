@@ -1,0 +1,3 @@
+# Built download artifacts are opaque binaries to Git (the .run has a shell header plus tar.gz payload).
+*.tar.gz binary
+*.run binary

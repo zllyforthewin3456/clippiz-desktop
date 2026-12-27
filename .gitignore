@@ -1,0 +1,25 @@
+# Python bytecode and tooling
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local runtime state created by running the app or tests
+/config/
+/clips/
+/logs/
+/run/
+/cache/
+/integrations/
+/tests/tmp/
+
+# Built release artifacts (produced by packaging/portable/build.sh and CI)
+/dist/
+
+# Editor / OS clutter
+*.swp
+.DS_Store
+Thumbs.db

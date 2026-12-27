@@ -1,0 +1,254 @@
+"""niri integration: generate a KDL binds file the user includes.
+
+The app never edits ~/.config/niri itself. Instead it writes a ready-to-include
+file inside the project folder:
+
+    <root>/integrations/niri-binds.kdl
+
+and shows the one line the user needs to add to their niri config:
+
+    include optional=true "/path/to/clippiz/integrations/niri-binds.kdl"
+
+niri >= 26.04 supports absolute-path optional includes and live-reloads when
+the included file changes, so changing the hotkey in the app takes effect
+immediately.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from . import config, paths
+
+
+def _kdl_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def render_binds(hotkey: str) -> str:
+    hotkey = config.validate_hotkey(hotkey)
+    exe = _kdl_escape(str(paths.ENTRYPOINT))
+    return (
+        "// Managed by Clippiz. This file is regenerated when the hotkey changes.\n"
+        "binds {\n"
+        f'    {hotkey} {{ spawn "{exe}" "save"; }}\n'
+        "}\n"
+    )
+
+
+def validate_hotkey_with_niri(hotkey: str, timeout: float = 5.0) -> str | None:
+    """Validate a hotkey with niri's parser, returning an error or ``None``.
+
+    The lightweight config validator checks syntax shape, but cannot know
+    whether a key name exists in niri (e.g. ``Mod+Shift+NotAKey``). This helper
+    asks ``niri validate`` to parse a temporary binds-only config once at Apply
+    time. If niri is not installed, it gracefully falls back to the lightweight
+    validation and returns ``None``.
+
+    The temporary file is created under the project cache and always removed.
+    """
+    try:
+        content = render_binds(hotkey)
+    except ValueError as exc:
+        return str(exc)
+    niri_bin = shutil.which("niri")
+    if not niri_bin:
+        return None
+
+    paths.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".niri-hotkey-", suffix=".kdl", dir=str(paths.CACHE_DIR)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            result = subprocess.run(
+                [niri_bin, "validate", "-c", tmp_name],
+                capture_output=True,
+                text=True,
+                timeout=max(0.1, float(timeout)),
+                check=False,
+                env={**os.environ, "NO_COLOR": "1"},
+            )
+        except subprocess.TimeoutExpired:
+            return "niri hotkey validation timed out"
+        except OSError:
+            # niri may have disappeared after which(shutil.which(...)); use the
+            # same fallback as when it is absent.
+            return None
+        if result.returncode == 0:
+            return None
+        detail = "\n".join(
+            line.strip()
+            for line in (result.stderr + "\n" + result.stdout).splitlines()
+            if line.strip()
+        )
+        if not detail:
+            detail = f"niri validate exited with status {result.returncode}"
+        return f"niri rejected this hotkey: {detail[:500]}"
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+
+
+def write_binds(hotkey: str) -> Path:
+    paths.ensure_dirs()
+    content = render_binds(hotkey)
+    target = paths.NIRI_BINDS_FILE
+    fd, tmp_name = tempfile.mkstemp(prefix=".niri-binds-", suffix=".kdl", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, target)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    return target
+
+
+def include_line() -> str:
+    return f'include optional=true "{paths.NIRI_BINDS_FILE}"'
+
+
+_QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def _strip_kdl_comments(text: str) -> str:
+    """Remove // line comments and /* */ block comments outside quotes."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    escaped = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            # KDL block comments can nest. Consume the whole outer comment so
+            # an include written inside a nested comment is never considered
+            # active by the hotkey status check.
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if i + 1 < n and text[i] == "/" and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif i + 1 < n and text[i] == "*" and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _include_paths(text: str) -> list[str]:
+    """Active (uncommented) include paths found in KDL text, in order."""
+    cleaned = _strip_kdl_comments(text)
+    found: list[str] = []
+    for line in cleaned.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("include"):
+            continue
+        if len(stripped) > len("include") and stripped[len("include")] not in " \t":
+            continue
+        match = _QUOTED_RE.search(stripped)
+        if match:
+            raw = match.group(1).replace('\\"', '"').replace("\\\\", "\\")
+            if raw:
+                found.append(raw)
+    return found
+
+
+def is_connected() -> bool:
+    """Best-effort check whether the user's niri config includes our binds file.
+
+    Only reads files, never writes outside the project folder. Comments are
+    ignored and only files actually reachable through active `include` lines
+    from the user's ``config.kdl`` count (relative paths resolve against the
+    including file's directory, like niri does).
+    """
+    niri_cfg = paths.user_niri_config_file()
+    if not niri_cfg.exists():
+        return False
+    try:
+        target = paths.NIRI_BINDS_FILE.resolve()
+    except OSError:
+        target = paths.NIRI_BINDS_FILE
+    target_plain = paths.NIRI_BINDS_FILE
+
+    visited: set[Path] = set()
+    stack: list[Path] = [niri_cfg]
+    while stack:
+        path = stack.pop()
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in visited:
+            continue
+        visited.add(resolved)
+        if len(visited) > 200:
+            break
+        try:
+            text = resolved.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for raw in _include_paths(text):
+            candidate = Path(raw).expanduser()
+            if not candidate.is_absolute():
+                candidate = resolved.parent / candidate
+            if candidate == target_plain or candidate == target:
+                return True
+            try:
+                if candidate.resolve() == target:
+                    return True
+            except OSError:
+                if str(candidate) == str(target_plain):
+                    return True
+            stack.append(candidate)
+    return False
+
+
+def status() -> dict:
+    connected = is_connected()
+    return {
+        "connected": connected,
+        "include_line": include_line(),
+        "binds_file": str(paths.NIRI_BINDS_FILE),
+        "niri_config": str(paths.user_niri_config_file()),
+    }

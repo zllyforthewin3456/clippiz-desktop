@@ -1,0 +1,1338 @@
+"""Settings window for Clippiz (GTK4 + libadwaita).
+
+Edits are collected, validated and saved atomically to ``config/config.json``
+on Apply.  The niri binds include file is regenerated, and the running daemon
+is asked to reload (which restarts gpu-screen-recorder only when a
+capture-affecting setting changed).
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import threading
+from typing import Any, Callable, Optional
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
+
+from . import __version__, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
+
+log = logging.getLogger("clippiz.settings")
+
+
+def _log_setting_error(message: str) -> None:
+    try:
+        paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with open(paths.GUI_LOG, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(f"{message}\n")
+    except OSError:
+        pass
+
+
+class SettingsWindow(Adw.Window):
+    def __init__(
+        self,
+        parent: Optional[Gtk.Window] = None,
+        on_applied: Optional[Callable[[dict, Optional[str]], None]] = None,
+    ) -> None:
+        super().__init__()
+        self._parent = parent
+        self._on_applied = on_applied
+        self._cfg = config.load_config()
+        self._applying = False
+        self._closed = False
+        self._custom_sound_file = ""
+        self._kms_granting = False
+
+        self._encoder_ids: list[str] = []
+        self._encoder_available: dict[str, bool] = {}
+        self._gsr_codecs: set[str] = set()
+        self._source_items: list[tuple[str, str]] = []
+        self._niri_connected = False
+        self._window_choices: list[Optional[window_capture.WindowInfo]] = []
+        self._windows_error = ""
+        self._selected_window_id = 0
+        self._saved_window_id = 0
+        self._saved_window_app_id = ""
+        self._saved_window_title = ""
+        self._selected_window_label = ""
+        self._window_missing_label = ""
+        self._windows_updating = False
+        self._loading_settings = False
+        self._windows_timer_id = 0
+
+        theme.install_theme()
+        self.add_css_class("app-window")
+        self.set_title("Clippiz Settings")
+        self.set_default_size(660, 780)
+        self.set_size_request(520, 520)
+        if parent is not None:
+            self.set_transient_for(parent)
+        self.set_modal(True)
+
+        gsr_info: dict = {}
+        monitors: list[tuple[str, str]] = []
+        gsr_version = "unknown"
+        try:
+            if paths.GSR_BIN.exists():
+                gsr_info = gsr.gsr_info()
+                monitors = gsr.list_monitors()
+                gsr_version = gsr.gsr_version()
+        except Exception as exc:  # noqa: BLE001 - settings must still open
+            _log_setting_error(f"gsr probe failed: {exc!r}")
+        self._gsr_codecs = set(gsr_info.get("video_codecs") or [])
+        self._gsr_version = gsr_version
+
+        self._build_ui(monitors)
+        self._load_into_widgets(self._cfg)
+        self._update_niri_status()
+        self._sync_sensitivity()
+        self._windows_timer_id = GLib.timeout_add(2000, self._windows_timer)
+
+        self.connect("close-request", self._on_close_request)
+
+    # ------------------------------------------------------------- UI build
+    def _build_ui(self, monitors: list[tuple[str, str]]) -> None:
+        header = Adw.HeaderBar()
+        header.add_css_class("app-header")
+        header.set_title_widget(Gtk.Label(label="Settings"))
+
+        self._cancel_btn = Gtk.Button(label="Cancel")
+        self._cancel_btn.connect("clicked", lambda *_: self.close())
+        header_start = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        header_start.set_valign(Gtk.Align.CENTER)
+        header_start.append(theme.make_app_logo(24))
+        header_start.append(self._cancel_btn)
+        header.pack_start(header_start)
+
+        self._apply_btn = Gtk.Button(label="Apply")
+        self._apply_btn.add_css_class("suggested-action")
+        self._apply_btn.connect("clicked", lambda *_: self._apply())
+        header.pack_end(self._apply_btn)
+
+        self._error_banner = Adw.Banner()
+        self._error_banner.set_revealed(False)
+
+        page = Adw.PreferencesPage()
+        page.set_vexpand(True)
+
+        # -- Capture ------------------------------------------------------
+        capture_group = Adw.PreferencesGroup()
+        capture_group.set_title("Capture")
+        capture_group.set_description(
+            "Changing capture or encoding settings restarts the replay buffer. "
+            "With Portal capture you may need to pick a screen again."
+        )
+
+        source_items: list[tuple[str, str]] = [
+            ("portal", "Portal picker (recommended)"),
+            ("screen", "First monitor (automatic)"),
+        ]
+        for name, resolution in monitors:
+            label = f"Monitor {name}"
+            if resolution and resolution != "?":
+                label += f" ({resolution})"
+            source_items.append((f"monitor:{name}", label))
+        current_source = str(self._cfg.get("capture_source") or "portal")
+        if not any(sid == current_source for sid, _ in source_items):
+            source_items.append((current_source, current_source))
+        self._source_items = source_items
+
+        self._source_row = Adw.ComboRow()
+        self._source_row.set_title("Capture source")
+        self._source_row.set_use_subtitle(True)
+        self._source_row.set_subtitle(
+            "Portal asks you to pick a monitor or window; no extra permissions needed. "
+            "Direct monitor capture may require CAP_SYS_ADMIN on gsr-kms-server."
+        )
+        self._source_row.set_model(
+            Gtk.StringList.new([label for _, label in source_items])
+        )
+
+        self._mode_items = [
+            ("fullscreen", "Full Screen"),
+            ("window", "Specific App / Game"),
+        ]
+        self._mode_row = Adw.ComboRow()
+        self._mode_row.set_title("Recording source")
+        self._mode_row.set_use_subtitle(True)
+        self._mode_row.set_subtitle(
+            "Record the selected monitor/source as configured below."
+        )
+        self._mode_row.set_model(
+            Gtk.StringList.new([label for _, label in self._mode_items])
+        )
+        self._mode_row.connect("notify::selected", self._on_mode_changed)
+        capture_group.add(self._mode_row)
+
+        self._window_row = Adw.ComboRow()
+        self._window_row.set_title("Application window")
+        self._window_row.set_use_subtitle(True)
+        self._window_row.set_subtitle("Choose one running application window.")
+        self._window_row.set_model(
+            Gtk.StringList.new(["Select an application window…"])
+        )
+        self._window_row.connect("notify::selected", self._on_window_selected)
+        capture_group.add(self._window_row)
+
+        self._window_refresh_row = Adw.ActionRow()
+        self._window_refresh_row.set_title("Running application windows")
+        self._window_refresh_row.set_subtitle(
+            "Refreshes every 2 seconds; newly opened apps appear here."
+        )
+        self._window_refresh_btn = Gtk.Button(label="Refresh")
+        self._window_refresh_btn.set_valign(Gtk.Align.CENTER)
+        self._window_refresh_btn.add_css_class("flat")
+        self._window_refresh_btn.connect(
+            "clicked", lambda *_: self._refresh_windows(preserve=True)
+        )
+        self._window_refresh_row.add_suffix(self._window_refresh_btn)
+        capture_group.add(self._window_refresh_row)
+
+        self._window_status_label = Gtk.Label(
+            label=window_capture.DYNAMIC_TARGET_HELP
+        )
+        self._window_status_label.set_xalign(0.0)
+        self._window_status_label.set_wrap(True)
+        self._window_status_label.set_margin_top(4)
+        self._window_status_label.set_margin_bottom(4)
+        self._window_status_label.set_margin_start(12)
+        self._window_status_label.set_margin_end(12)
+        self._window_status_label.add_css_class("dim")
+        self._window_status_row = Adw.PreferencesRow()
+        self._window_status_row.set_activatable(False)
+        self._window_status_row.set_selectable(False)
+        self._window_status_row.set_child(self._window_status_label)
+        capture_group.add(self._window_status_row)
+
+        self._source_row.set_title("Full Screen capture source")
+        capture_group.add(self._source_row)
+        self._kms_row = Adw.ActionRow()
+        self._kms_row.set_title("Direct monitor permission")
+        self._kms_grant_btn = Gtk.Button(label="Grant…")
+        self._kms_grant_btn.set_valign(Gtk.Align.CENTER)
+        self._kms_grant_btn.add_css_class("flat")
+        self._kms_grant_btn.set_tooltip_text(
+            "Grant CAP_SYS_ADMIN to the bundled gsr-kms-server using a one-time "
+            "admin authentication, so direct monitor capture does not prompt again"
+        )
+        self._kms_grant_btn.connect(
+            "clicked", lambda *_: self._on_grant_kms_permission()
+        )
+        self._kms_row.add_suffix(self._kms_grant_btn)
+        capture_group.add(self._kms_row)
+        self._refresh_kms_row()
+
+        self._buffer_row = self._make_spin_row(
+            "Replay buffer length",
+            "Seconds kept in memory; Save Clip saves the last N seconds.",
+            int(self._cfg.get("buffer_seconds") or 60),
+            2,
+            3600,
+            5,
+            30,
+        )
+        capture_group.add(self._buffer_row)
+
+        self._fps_row = self._make_spin_row(
+            "Frame rate (FPS)",
+            "Frames per second; 30 or 60 is typical for gameplay clips.",
+            int(self._cfg.get("fps") or 60),
+            15,
+            240,
+            1,
+            15,
+        )
+        capture_group.add(self._fps_row)
+
+        self._cursor_row = Adw.SwitchRow()
+        self._cursor_row.set_title("Record cursor")
+        self._cursor_row.set_subtitle("Draw the mouse pointer in the captured video.")
+        capture_group.add(self._cursor_row)
+
+        # -- Encoding -----------------------------------------------------
+        encoding_group = Adw.PreferencesGroup()
+        encoding_group.set_title("Encoding")
+        encoding_group.set_description(
+            "GPU hardware encoding has the lowest overhead. H.264 is the most "
+            "compatible; gpu-screen-recorder notes possible black bars with "
+            "HEVC/AV1 on some AMD setups."
+        )
+
+        codecs = self._gsr_codecs
+
+        def available(encoder: str, codec: str) -> bool:
+            if not codecs:
+                return True
+            if encoder == "cpu":
+                return "h264_software" in codecs
+            return codec in codecs
+
+        encoder_labels: list[str] = []
+        for choice in config.ENCODER_CHOICES:
+            self._encoder_ids.append(choice["id"])
+            ok = available(choice["encoder"], choice["codec"])
+            self._encoder_available[choice["id"]] = ok
+            label = choice["label"]
+            if not ok:
+                label += " — not reported by gsr --info"
+            encoder_labels.append(label)
+
+        self._encoder_row = Adw.ComboRow()
+        self._encoder_row.set_title("Video encoder")
+        self._encoder_row.set_use_subtitle(True)
+        self._encoder_row.set_subtitle(
+            "GPU H.264 is a safe default on AMD; CPU H.264 works without GPU encode."
+        )
+        self._encoder_row.set_model(Gtk.StringList.new(encoder_labels))
+        self._encoder_row.connect("notify::selected", self._on_encoder_changed)
+        encoding_group.add(self._encoder_row)
+
+        self._quality_row = Adw.ComboRow()
+        self._quality_row.set_title("Quality (auto rate control)")
+        self._quality_row.set_model(
+            Gtk.StringList.new(
+                [config.QUALITY_LABELS[q] for q in config.QUALITY_PRESETS]
+            )
+        )
+        encoding_group.add(self._quality_row)
+
+        self._rate_row = Adw.ComboRow()
+        self._rate_row.set_title("Rate control")
+        self._rate_row.set_model(
+            Gtk.StringList.new(["Auto — constant quality", "CBR — constant bitrate"])
+        )
+        self._rate_row.connect("notify::selected", self._on_rate_mode_changed)
+        encoding_group.add(self._rate_row)
+
+        self._bitrate_row = self._make_spin_row(
+            "Bitrate (CBR)",
+            "Kilobits per second; used when rate control is CBR (e.g. 20000).",
+            int(self._cfg.get("bitrate_kbps") or 20000),
+            500,
+            200000,
+            500,
+            1000,
+        )
+        encoding_group.add(self._bitrate_row)
+
+        # -- Audio --------------------------------------------------------
+        audio_group = Adw.PreferencesGroup()
+        audio_group.set_title("Audio")
+        audio_group.set_description(
+            "Uses the current default PipeWire/PulseAudio output and input devices."
+        )
+        self._audio_output_row = Adw.SwitchRow()
+        self._audio_output_row.set_title("Record desktop audio")
+        self._audio_output_row.set_subtitle("Game and system sound (default output).")
+        audio_group.add(self._audio_output_row)
+
+        self._audio_mic_row = Adw.SwitchRow()
+        self._audio_mic_row.set_title("Record microphone")
+        self._audio_mic_row.set_subtitle("Voice chat (default input).")
+        audio_group.add(self._audio_mic_row)
+
+        # -- Sounds -------------------------------------------------------
+        sound_group = Adw.PreferencesGroup()
+        sound_group.set_title("Sounds")
+        sound_group.set_description(
+            "Play a short sound after every successful clip save. Changes "
+            "apply to the next clip save (GUI, CLI or niri hotkey)."
+        )
+        self._sound_row = Adw.ComboRow()
+        self._sound_row.set_title("Clip saved sound")
+        self._sound_row.set_subtitle("Played each time a clip is saved.")
+        self._sound_row.set_model(
+            Gtk.StringList.new(
+                [sounds.SOUND_LABELS.get(name, name) for name in config.SAVE_SOUND_CHOICES]
+            )
+        )
+        self._sound_row.connect("notify::selected", self._on_sound_changed)
+        sound_group.add(self._sound_row)
+
+        self._custom_sound_row = Adw.ActionRow()
+        self._custom_sound_row.set_title("Custom MP3 / audio file")
+        self._custom_sound_row.set_subtitle("No file selected")
+        self._custom_sound_row.set_subtitle_selectable(True)
+        custom_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        custom_buttons.set_valign(Gtk.Align.CENTER)
+        self._choose_sound_btn = Gtk.Button(label="Choose…")
+        self._choose_sound_btn.add_css_class("flat")
+        self._choose_sound_btn.set_tooltip_text("Choose an MP3/audio file for the custom sound")
+        self._choose_sound_btn.connect("clicked", lambda *_: self._on_choose_custom_sound())
+        custom_buttons.append(self._choose_sound_btn)
+        self._clear_sound_btn = Gtk.Button(label="Clear")
+        self._clear_sound_btn.add_css_class("flat")
+        self._clear_sound_btn.set_tooltip_text("Clear the selected custom sound file")
+        self._clear_sound_btn.connect("clicked", lambda *_: self._on_clear_custom_sound())
+        custom_buttons.append(self._clear_sound_btn)
+        self._custom_sound_row.add_suffix(custom_buttons)
+        sound_group.add(self._custom_sound_row)
+
+        sound_test_row = Adw.ActionRow()
+        sound_test_row.set_title("Test sound")
+        sound_test_row.set_subtitle("Play the selected sound now.")
+        self._sound_test_btn = Gtk.Button(label="Play")
+        self._sound_test_btn.set_valign(Gtk.Align.CENTER)
+        self._sound_test_btn.add_css_class("flat")
+        self._sound_test_btn.connect("clicked", lambda *_: self._on_test_sound())
+        sound_test_row.add_suffix(self._sound_test_btn)
+        sound_group.add(sound_test_row)
+
+        # -- Hotkey -------------------------------------------------------
+        hotkey_group = Adw.PreferencesGroup()
+        hotkey_group.set_title("Hotkey")
+        hotkey_group.set_description(
+            "Changing the hotkey rewrites the app's niri binds file; niri reloads "
+            "it automatically once the include line is present in your niri config."
+        )
+        self._hotkey_row = Adw.EntryRow()
+        self._hotkey_row.set_title("Save clip hotkey (niri syntax)")
+        self._hotkey_row.set_show_apply_button(False)
+        self._hotkey_row.connect("notify::text", self._on_hotkey_changed)
+        hotkey_group.add(self._hotkey_row)
+
+        self._hotkey_status_label = Gtk.Label(label="")
+        self._hotkey_status_label.set_xalign(0.0)
+        self._hotkey_status_label.set_wrap(True)
+        self._hotkey_status_label.set_margin_top(4)
+        self._hotkey_status_label.set_margin_bottom(4)
+        self._hotkey_status_label.set_margin_start(12)
+        self._hotkey_status_label.set_margin_end(12)
+        self._hotkey_status_label.add_css_class("dim")
+        status_row = Adw.PreferencesRow()
+        status_row.set_activatable(False)
+        status_row.set_selectable(False)
+        status_row.set_child(self._hotkey_status_label)
+        hotkey_group.add(status_row)
+
+        include_row = Adw.ActionRow()
+        include_row.set_title("niri include line")
+        include_row.set_subtitle(niri.include_line())
+        include_row.set_subtitle_selectable(True)
+        include_row.set_tooltip_text(niri.include_line())
+        copy_btn = Gtk.Button(label="Copy")
+        copy_btn.set_valign(Gtk.Align.CENTER)
+        copy_btn.add_css_class("flat")
+        copy_btn.set_tooltip_text("Copy the include line to the clipboard")
+        copy_btn.connect("clicked", lambda *_: self._on_copy_include())
+        include_row.add_suffix(copy_btn)
+        hotkey_group.add(include_row)
+
+        binds_row = Adw.ActionRow()
+        binds_row.set_title("Generated binds file")
+        binds_row.set_subtitle(str(paths.NIRI_BINDS_FILE))
+        binds_row.set_subtitle_selectable(True)
+        hotkey_group.add(binds_row)
+
+        # -- Built-in player shortcuts -----------------------------------
+        player_group = Adw.PreferencesGroup()
+        player_group.set_title("Player shortcuts")
+        player_group.set_description(
+            "Keyboard shortcuts inside the built-in clip player. Turn all of "
+            "them off, or choose Disabled for individual actions; changes apply "
+            "to the player immediately or on the next clip you open."
+        )
+        self._player_hotkeys_switch = Adw.SwitchRow()
+        self._player_hotkeys_switch.set_title("Enable player keyboard shortcuts")
+        self._player_hotkeys_switch.set_subtitle(
+            "Play/pause, skip 10 seconds, mute, fullscreen and jump keys while "
+            "the player window is focused."
+        )
+        self._player_hotkeys_switch.connect(
+            "notify::active", self._on_player_hotkeys_toggled
+        )
+        player_group.add(self._player_hotkeys_switch)
+
+        self._player_hotkey_choices = list(config.PLAYER_HOTKEY_CHOICES)
+        choice_labels = [
+            "Disabled" if key == "None" else key
+            for key in self._player_hotkey_choices
+        ]
+        self._player_hotkey_rows: dict[str, Adw.ComboRow] = {}
+        for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
+            row = Adw.ComboRow()
+            row.set_title(action_label)
+            row.set_model(Gtk.StringList.new(choice_labels))
+            player_group.add(row)
+            self._player_hotkey_rows[action] = row
+
+        # -- Clips / output ----------------------------------------------
+        output_group = Adw.PreferencesGroup()
+        output_group.set_title("Clips")
+        folder_row = Adw.ActionRow()
+        folder_row.set_title("Clips folder")
+        folder_row.set_subtitle(str(paths.CLIPS_DIR))
+        folder_row.set_subtitle_selectable(True)
+        open_btn = Gtk.Button(label="Open")
+        open_btn.set_valign(Gtk.Align.CENTER)
+        open_btn.add_css_class("flat")
+        open_btn.connect("clicked", lambda *_: self._open_clips_folder())
+        folder_row.add_suffix(open_btn)
+        output_group.add(folder_row)
+
+        # -- About / reset -----------------------------------------------
+        about_group = Adw.PreferencesGroup()
+        about_group.set_title("About")
+        about_row = Adw.ActionRow()
+        about_row.set_title("Clippiz")
+        about_row.set_subtitle(
+            f"Version {__version__} · gpu-screen-recorder {self._gsr_version}"
+        )
+        about_group.add(about_row)
+
+        reset_row = Adw.ActionRow()
+        reset_row.set_title("Reset settings")
+        reset_row.set_subtitle("Load the default values into this window; click Apply to save.")
+        reset_btn = Gtk.Button(label="Reset")
+        reset_btn.set_valign(Gtk.Align.CENTER)
+        reset_btn.add_css_class("flat")
+        reset_btn.connect("clicked", lambda *_: self._reset_defaults())
+        reset_row.add_suffix(reset_btn)
+        about_group.add(reset_row)
+
+        for group in (
+            capture_group,
+            encoding_group,
+            audio_group,
+            sound_group,
+            hotkey_group,
+            player_group,
+            output_group,
+            about_group,
+        ):
+            page.add(group)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self._error_banner)
+        content.append(page)
+
+        self._toasts = Adw.ToastOverlay()
+        self._toasts.set_child(content)
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(self._toasts)
+        self.set_content(toolbar)
+
+    def _make_spin_row(
+        self,
+        title: str,
+        subtitle: str,
+        value: int,
+        lower: int,
+        upper: int,
+        step: int,
+        page: int,
+    ) -> Adw.SpinRow:
+        adjustment = Gtk.Adjustment(
+            value=max(lower, min(upper, value)),
+            lower=lower,
+            upper=upper,
+            step_increment=step,
+            page_increment=page,
+        )
+        row = Adw.SpinRow.new(adjustment, float(step), 0)
+        row.set_title(title)
+        row.set_subtitle(subtitle)
+        return row
+
+    # --------------------------------------------------------- data binding
+    def _load_into_widgets(self, cfg: dict) -> None:
+        self._loading_settings = True
+        # Recording source mode and Full Screen capture source.
+        source = str(cfg.get("capture_source") or "portal")
+        selected = 0
+        for index, (sid, _label) in enumerate(self._source_items):
+            if sid == source:
+                selected = index
+                break
+        self._source_row.set_selected(selected)
+        self._saved_window_id = int(cfg.get("capture_window_id") or 0)
+        self._saved_window_app_id = str(cfg.get("capture_window_app_id") or "")
+        self._saved_window_title = str(cfg.get("capture_window_title") or "")
+        self._selected_window_id = self._saved_window_id
+        self._selected_window_label = self._window_saved_label()
+        self._window_missing_label = ""
+        capture_mode = str(cfg.get("capture_mode") or "fullscreen")
+        self._mode_row.set_selected(1 if capture_mode == "window" else 0)
+        self._refresh_windows(preserve=True, initial=True)
+
+        self._set_spin(self._buffer_row, int(cfg.get("buffer_seconds") or 60))
+        self._set_spin(self._fps_row, int(cfg.get("fps") or 60))
+        self._cursor_row.set_active(bool(cfg.get("cursor")))
+
+        choice_id = config.encoder_choice_id(cfg)
+        enc_index = 0
+        for index, eid in enumerate(self._encoder_ids):
+            if eid == choice_id:
+                enc_index = index
+                break
+        self._encoder_row.set_selected(enc_index)
+
+        quality = cfg.get("quality", "very_high")
+        try:
+            quality_index = config.QUALITY_PRESETS.index(quality)
+        except ValueError:
+            quality_index = config.QUALITY_PRESETS.index("very_high")
+        self._quality_row.set_selected(quality_index)
+
+        rate_mode = cfg.get("rate_mode") or config.DEFAULTS["rate_mode"]
+        self._rate_row.set_selected(1 if rate_mode == "cbr" else 0)
+        self._set_spin(self._bitrate_row, int(cfg.get("bitrate_kbps") or 20000))
+
+        self._audio_output_row.set_active(bool(cfg.get("audio_output")))
+        self._audio_mic_row.set_active(bool(cfg.get("audio_mic")))
+
+        sound_name = str(cfg.get("save_sound") or "chime")
+        try:
+            sound_index = config.SAVE_SOUND_CHOICES.index(sound_name)
+        except ValueError:
+            sound_index = config.SAVE_SOUND_CHOICES.index("chime")
+        self._custom_sound_file = str(cfg.get("save_sound_file") or "").strip()
+        self._update_custom_sound_row()
+        self._sound_row.set_selected(sound_index)
+
+        self._hotkey_row.set_text(str(cfg.get("hotkey") or ""))
+
+        self._player_hotkeys_switch.set_active(
+            bool(cfg.get("player_hotkeys_enabled", True))
+        )
+        for action, _label in config.PLAYER_HOTKEY_ACTIONS:
+            key_name = f"player_hotkey_{action}"
+            raw = cfg.get(key_name, config.PLAYER_HOTKEY_DEFAULTS[action])
+            try:
+                key = config.validate_player_hotkey(raw)
+            except ValueError:
+                key = config.PLAYER_HOTKEY_DEFAULTS[action]
+            try:
+                index = self._player_hotkey_choices.index(key)
+            except ValueError:
+                index = self._player_hotkey_choices.index("None")
+            self._player_hotkey_rows[action].set_selected(index)
+        self._loading_settings = False
+
+    # --------------------------------------------------- recording source UI
+    def _window_mode(self) -> bool:
+        return int(self._mode_row.get_selected()) == 1
+
+    def _window_saved_label(self) -> str:
+        if self._saved_window_app_id or self._saved_window_title:
+            return window_capture.window_label(
+                window_capture.WindowInfo(
+                    self._saved_window_id,
+                    self._saved_window_app_id,
+                    self._saved_window_title,
+                )
+            )
+        if self._saved_window_id:
+            return f"window #{self._saved_window_id}"
+        return ""
+
+    @staticmethod
+    def _match_window(
+        windows: list[window_capture.WindowInfo],
+        window_id: int,
+        app_id: str,
+        title: str,
+    ) -> Optional[window_capture.WindowInfo]:
+        if window_id:
+            for window in windows:
+                if window.id == window_id:
+                    return window
+        wanted_app = app_id.strip().casefold()
+        wanted_title = title.strip().casefold()
+        if not wanted_app and not wanted_title:
+            return None
+        matches = [
+            w
+            for w in windows
+            if (not wanted_app or w.app_id.casefold() == wanted_app)
+            and (not wanted_title or w.title.casefold() == wanted_title)
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        if not matches and wanted_app and wanted_title:
+            app_matches = [
+                w for w in windows if w.app_id.casefold() == wanted_app
+            ]
+            if len(app_matches) == 1:
+                return app_matches[0]
+        return None
+
+    def _refresh_windows(self, preserve: bool = True, initial: bool = False) -> None:
+        old_id = self._selected_window_id
+        old_label = self._selected_window_label
+        try:
+            windows = window_capture.list_windows()
+        except window_capture.WindowCaptureError as exc:
+            self._windows_error = str(exc)
+            self._window_choices = [None]
+            self._window_missing_label = ""
+            self._windows_updating = True
+            try:
+                self._window_row.set_model(
+                    Gtk.StringList.new(["Window capture unavailable"])
+                )
+                self._window_row.set_selected(0)
+            finally:
+                self._windows_updating = False
+            self._window_refresh_row.set_subtitle("Window list unavailable")
+            self._window_status_label.set_label(str(exc))
+            self._sync_sensitivity()
+            return
+
+        self._windows_error = ""
+        choices: list[Optional[window_capture.WindowInfo]] = [None]
+        labels = ["Select an application window…"]
+        for window in windows:
+            choices.append(window)
+            labels.append(window_capture.window_label(window))
+
+        selected_index = 0
+        missing_label = ""
+        if initial or preserve:
+            chosen: Optional[window_capture.WindowInfo] = None
+            if initial and not old_id:
+                chosen = self._match_window(
+                    windows,
+                    self._saved_window_id,
+                    self._saved_window_app_id,
+                    self._saved_window_title,
+                )
+            elif old_id:
+                chosen = self._match_window(windows, old_id, "", "")
+                if chosen is None and not initial:
+                    missing_label = old_label or f"window #{old_id}"
+            if initial and chosen is None and (
+                self._saved_window_id
+                or self._saved_window_app_id
+                or self._saved_window_title
+            ):
+                missing_label = old_label or self._window_saved_label()
+            if chosen is not None:
+                for index, window in enumerate(choices):
+                    if window is not None and window.id == chosen.id:
+                        selected_index = index
+                        break
+
+        self._window_choices = choices
+        self._window_missing_label = missing_label
+        self._windows_updating = True
+        try:
+            self._window_row.set_model(Gtk.StringList.new(labels))
+            if 0 <= selected_index < len(choices):
+                self._window_row.set_selected(selected_index)
+        finally:
+            self._windows_updating = False
+        chosen = choices[selected_index] if 0 <= selected_index < len(choices) else None
+        self._selected_window_id = chosen.id if chosen is not None else 0
+        self._selected_window_label = (
+            window_capture.window_label(chosen) if chosen is not None else ""
+        )
+        self._window_refresh_row.set_subtitle(
+            f"{len(windows)} running window(s) — refreshes every 2 seconds"
+        )
+        self._update_window_status_text()
+        self._sync_sensitivity()
+
+    def _update_window_status_text(self) -> None:
+        if self._windows_error:
+            text = self._windows_error
+        elif not any(window is not None for window in self._window_choices):
+            text = (
+                "No running application windows found. Open the app/game, then "
+                "click Refresh (the list also refreshes every 2 seconds).\n"
+                + window_capture.DYNAMIC_TARGET_HELP
+            )
+        elif self._window_missing_label:
+            text = (
+                f"Selected window “{self._window_missing_label}” is no longer "
+                "running. Choose another window or switch to Full Screen.\n"
+                + window_capture.DYNAMIC_TARGET_HELP
+            )
+        else:
+            text = window_capture.DYNAMIC_TARGET_HELP
+        self._window_status_label.set_label(text)
+
+    def _windows_timer(self) -> bool:
+        if self._closed:
+            return False
+        if self._window_mode() and not self._applying:
+            self._refresh_windows(preserve=True)
+        return True
+
+    def _on_mode_changed(self, *_args: Any) -> None:
+        if self._loading_settings:
+            self._sync_sensitivity()
+            return
+        if self._window_mode():
+            self._refresh_windows(preserve=True)
+        self._sync_sensitivity()
+
+    def _on_window_selected(self, *_args: Any) -> None:
+        if self._windows_updating:
+            return
+        idx = int(self._window_row.get_selected())
+        chosen = (
+            self._window_choices[idx]
+            if 0 <= idx < len(self._window_choices)
+            else None
+        )
+        if chosen is not None:
+            self._selected_window_id = chosen.id
+            self._selected_window_label = window_capture.window_label(chosen)
+            self._window_missing_label = ""
+        else:
+            self._selected_window_id = 0
+            self._selected_window_label = ""
+        self._update_window_status_text()
+        self._sync_sensitivity()
+
+    @staticmethod
+    def _set_spin(row: Adw.SpinRow, value: int) -> None:
+        adjustment = row.get_adjustment()
+        clamped = max(adjustment.get_lower(), min(adjustment.get_upper(), value))
+        row.set_value(clamped)
+
+    def _collect(self) -> dict:
+        cfg = dict(self._cfg)
+
+        src_idx = int(self._source_row.get_selected())
+        if 0 <= src_idx < len(self._source_items):
+            cfg["capture_source"] = self._source_items[src_idx][0]
+        else:
+            cfg["capture_source"] = "portal"
+        mode = "window" if self._window_mode() else "fullscreen"
+        cfg["capture_mode"] = mode
+        if mode == "window":
+            if self._windows_error:
+                raise ValueError(
+                    f"Specific App/Game capture unavailable: {self._windows_error}"
+                )
+            win_idx = int(self._window_row.get_selected())
+            chosen = (
+                self._window_choices[win_idx]
+                if 0 <= win_idx < len(self._window_choices)
+                else None
+            )
+            if chosen is None:
+                raise ValueError(
+                    "Choose a running application window for Specific App/Game "
+                    "mode, or switch to Full Screen."
+                )
+            try:
+                current_windows = window_capture.list_windows()
+            except window_capture.WindowCaptureError as exc:
+                raise ValueError(
+                    f"Specific App/Game capture unavailable: {exc}"
+                ) from exc
+            fresh = next(
+                (w for w in current_windows if w.id == chosen.id), None
+            )
+            if fresh is None:
+                raise ValueError(
+                    "Selected application window is no longer running "
+                    f"({window_capture.window_label(chosen)}). Choose another "
+                    "window or switch to Full Screen."
+                )
+            cfg["capture_window_id"] = fresh.id
+            cfg["capture_window_app_id"] = fresh.app_id
+            cfg["capture_window_title"] = fresh.title
+
+        cfg["buffer_seconds"] = int(round(self._buffer_row.get_value()))
+        cfg["fps"] = int(round(self._fps_row.get_value()))
+        cfg["cursor"] = bool(self._cursor_row.get_active())
+
+        enc_idx = int(self._encoder_row.get_selected())
+        if 0 <= enc_idx < len(self._encoder_ids):
+            choice_id = self._encoder_ids[enc_idx]
+        else:
+            choice_id = "gpu-h264"
+        choice = next(
+            (c for c in config.ENCODER_CHOICES if c["id"] == choice_id),
+            config.ENCODER_CHOICES[0],
+        )
+        cfg["encoder"] = choice["encoder"]
+        cfg["codec"] = choice["codec"]
+
+        q_idx = int(self._quality_row.get_selected())
+        if 0 <= q_idx < len(config.QUALITY_PRESETS):
+            cfg["quality"] = config.QUALITY_PRESETS[q_idx]
+        else:
+            cfg["quality"] = "very_high"
+
+        cfg["rate_mode"] = "cbr" if int(self._rate_row.get_selected()) == 1 else "auto"
+        cfg["bitrate_kbps"] = int(round(self._bitrate_row.get_value()))
+        cfg["audio_output"] = bool(self._audio_output_row.get_active())
+        cfg["audio_mic"] = bool(self._audio_mic_row.get_active())
+
+        sound_idx = int(self._sound_row.get_selected())
+        if 0 <= sound_idx < len(config.SAVE_SOUND_CHOICES):
+            cfg["save_sound"] = config.SAVE_SOUND_CHOICES[sound_idx]
+        else:
+            cfg["save_sound"] = "chime"
+        if cfg["save_sound"] == "custom":
+            try:
+                cfg["save_sound_file"] = sounds.validate_custom_sound_file(
+                    self._custom_sound_file
+                )
+            except ValueError as exc:
+                raise ValueError(f"Custom clip sound: {exc}") from exc
+        else:
+            cfg["save_sound_file"] = self._custom_sound_file.strip()
+
+        # Raises ValueError with a useful message if invalid.
+        cfg["hotkey"] = config.validate_hotkey(self._hotkey_row.get_text())
+
+        cfg["player_hotkeys_enabled"] = bool(
+            self._player_hotkeys_switch.get_active()
+        )
+        used_player_keys: dict[str, str] = {}
+        for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
+            row = self._player_hotkey_rows[action]
+            index = int(row.get_selected())
+            if 0 <= index < len(self._player_hotkey_choices):
+                key = self._player_hotkey_choices[index]
+            else:
+                key = "None"
+            cfg[f"player_hotkey_{action}"] = key
+            if key != "None":
+                if key in used_player_keys:
+                    raise ValueError(
+                        f"Player shortcut '{key}' is assigned to both "
+                        f"'{used_player_keys[key]}' and '{action_label}'. "
+                        "Choose a different key or Disabled for one of them."
+                    )
+                used_player_keys[key] = action_label
+        return config.normalize_config(cfg)
+
+    # ------------------------------------------------------------- handlers
+    def _on_encoder_changed(self, *_args: Any) -> None:
+        self._sync_sensitivity()
+
+    def _on_rate_mode_changed(self, *_args: Any) -> None:
+        self._sync_sensitivity()
+
+    def _sync_sensitivity(self) -> None:
+        cbr = int(self._rate_row.get_selected()) == 1
+        self._quality_row.set_sensitive(not cbr)
+        self._bitrate_row.set_sensitive(cbr)
+        window_mode = self._window_mode()
+        self._source_row.set_visible(not window_mode)
+        self._source_row.set_sensitive(not window_mode)
+        self._kms_row.set_visible(not window_mode)
+        if window_mode:
+            self._mode_row.set_subtitle(
+                "Record one selected running application window via niri "
+                "Dynamic Cast Target."
+            )
+        else:
+            self._mode_row.set_subtitle(
+                "Record the selected monitor/source as configured below."
+            )
+        for widget in (
+            self._window_row,
+            self._window_refresh_row,
+            self._window_status_row,
+        ):
+            widget.set_visible(window_mode)
+        has_windows = any(w is not None for w in self._window_choices)
+        self._window_row.set_sensitive(
+            window_mode and not self._windows_error and has_windows
+        )
+        self._window_refresh_btn.set_sensitive(not self._applying)
+        player_enabled = bool(self._player_hotkeys_switch.get_active())
+        for row in self._player_hotkey_rows.values():
+            row.set_sensitive(player_enabled)
+        sound_idx = int(self._sound_row.get_selected())
+        sound_choice = (
+            config.SAVE_SOUND_CHOICES[sound_idx]
+            if 0 <= sound_idx < len(config.SAVE_SOUND_CHOICES)
+            else "off"
+        )
+        can_test_sound = sound_choice != "off" and (
+            sound_choice != "custom" or bool(self._custom_sound_file)
+        )
+        self._sound_test_btn.set_sensitive(can_test_sound)
+        self._clear_sound_btn.set_sensitive(bool(self._custom_sound_file))
+        enc_idx = int(self._encoder_row.get_selected())
+        available = True
+        if 0 <= enc_idx < len(self._encoder_ids):
+            available = self._encoder_available.get(self._encoder_ids[enc_idx], True)
+        if available:
+            self._encoder_row.remove_css_class("error")
+        else:
+            self._encoder_row.add_css_class("error")
+
+    def _on_hotkey_changed(self, *_args: Any) -> None:
+        self._validate_hotkey_field()
+        self._update_niri_status()
+
+    def _on_player_hotkeys_toggled(self, *_args: Any) -> None:
+        self._sync_sensitivity()
+
+    def _on_sound_changed(self, *_args: Any) -> None:
+        self._sync_sensitivity()
+
+    def _refresh_kms_row(self) -> None:
+        server = paths.GSR_KMS_SERVER
+        granted = False
+        if not server.is_file():
+            subtitle = "gsr-kms-server not found in this install"
+            show_grant = False
+        else:
+            granted = gsr.kms_server_has_capability(server)
+            if granted:
+                subtitle = (
+                    "Ready — direct monitor capture can start without "
+                    "asking for authentication"
+                )
+            else:
+                subtitle = (
+                    "Not granted — direct monitor capture asks for "
+                    "authentication; Portal picker needs none"
+                )
+            show_grant = not granted
+        self._kms_row.set_subtitle(subtitle)
+        self._kms_grant_btn.set_visible(show_grant)
+        self._kms_grant_btn.set_sensitive(show_grant and not self._kms_granting)
+        self._kms_grant_btn.set_label("Waiting…" if self._kms_granting else "Grant…")
+
+    def _on_grant_kms_permission(self) -> None:
+        if self._kms_granting:
+            return
+        self._kms_granting = True
+        self._refresh_kms_row()
+        self._toast(
+            "Authenticate once to grant direct monitor permission…", 4000
+        )
+
+        def worker() -> None:
+            try:
+                ok, message = gsr.grant_kms_server_capability()
+            except Exception as exc:  # noqa: BLE001
+                ok, message = False, str(exc)
+            self._post(self._kms_grant_done, ok, message)
+
+        threading.Thread(
+            target=worker, daemon=True, name="bm-grant-kms"
+        ).start()
+
+    def _kms_grant_done(self, ok: bool, message: str) -> None:
+        self._kms_granting = False
+        self._refresh_kms_row()
+        self._toast(message, 5000 if ok else 6500)
+        if ok:
+            self._error_banner.set_revealed(False)
+
+    def _update_custom_sound_row(self) -> None:
+        if self._custom_sound_file:
+            self._custom_sound_row.set_subtitle(self._custom_sound_file)
+            self._custom_sound_row.set_tooltip_text(self._custom_sound_file)
+        else:
+            self._custom_sound_row.set_subtitle(
+                "No file selected — choose an MP3/audio file"
+            )
+            self._custom_sound_row.set_tooltip_text(None)
+        if hasattr(self, "_clear_sound_btn"):
+            self._clear_sound_btn.set_sensitive(bool(self._custom_sound_file))
+
+    def _set_custom_sound_path(self, path: str) -> bool:
+        try:
+            cleaned = sounds.validate_custom_sound_file(path)
+        except ValueError as exc:
+            self._toast(str(exc), 4750)
+            return False
+        self._custom_sound_file = cleaned
+        self._update_custom_sound_row()
+        try:
+            self._sound_row.set_selected(
+                config.SAVE_SOUND_CHOICES.index("custom")
+            )
+        except ValueError:
+            pass
+        self._sync_sensitivity()
+        return True
+
+    def _on_choose_custom_sound(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Choose clip-saved MP3 / audio file")
+        dialog.set_modal(True)
+        mp3_filter = Gtk.FileFilter()
+        mp3_filter.set_name("MP3 audio (*.mp3)")
+        mp3_filter.add_pattern("*.mp3")
+        mp3_filter.add_pattern("*.MP3")
+        audio_filter = Gtk.FileFilter()
+        audio_filter.set_name("Supported audio files")
+        for pattern in (
+            "*.mp3", "*.MP3", "*.wav", "*.WAV", "*.ogg", "*.oga",
+            "*.flac", "*.m4a", "*.aac", "*.opus",
+        ):
+            audio_filter.add_pattern(pattern)
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(mp3_filter)
+        filters.append(audio_filter)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(mp3_filter)
+
+        def on_chosen(dlg: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+            try:
+                gfile = dlg.open_finish(result)
+            except GLib.Error:
+                return  # cancelled
+            if gfile is not None and gfile.get_path():
+                self._set_custom_sound_path(gfile.get_path())
+
+        try:
+            dialog.open(self, None, on_chosen)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not open file chooser: {exc}", 4500)
+
+    def _on_clear_custom_sound(self) -> None:
+        self._custom_sound_file = ""
+        self._update_custom_sound_row()
+        idx = int(self._sound_row.get_selected())
+        choice = (
+            config.SAVE_SOUND_CHOICES[idx]
+            if 0 <= idx < len(config.SAVE_SOUND_CHOICES)
+            else ""
+        )
+        if choice == "custom":
+            try:
+                self._sound_row.set_selected(
+                    config.SAVE_SOUND_CHOICES.index("chime")
+                )
+            except ValueError:
+                pass
+        self._sync_sensitivity()
+        self._toast("Custom sound cleared", 2500)
+
+    def _on_test_sound(self) -> None:
+        idx = int(self._sound_row.get_selected())
+        if not (0 <= idx < len(config.SAVE_SOUND_CHOICES)):
+            return
+        name = config.SAVE_SOUND_CHOICES[idx]
+        if name == "off":
+            self._toast("Sound is set to Off")
+            return
+        if name == "custom" and not self._custom_sound_file:
+            self._toast("Choose an MP3/audio file first", 4000)
+            return
+        if not sounds.play_save_sound(name, self._custom_sound_file):
+            self._toast(
+                "Could not play sound (choose an audio file or check audio player)",
+                4500,
+            )
+
+    def _validate_hotkey_field(self) -> bool:
+        text = self._hotkey_row.get_text().strip()
+        try:
+            config.validate_hotkey(text)
+        except ValueError as exc:
+            self._hotkey_row.add_css_class("error")
+            self._hotkey_status_label.remove_css_class("dim")
+            self._hotkey_status_label.add_css_class("error")
+            self._hotkey_status_label.set_label(str(exc))
+            return False
+        self._hotkey_row.remove_css_class("error")
+        self._hotkey_status_label.remove_css_class("error")
+        self._hotkey_status_label.add_css_class("dim")
+        self._hotkey_status_label.set_label(self._hotkey_status_text())
+        return True
+
+    def _hotkey_status_text(self) -> str:
+        if self._niri_connected:
+            return (
+                "Hotkey setup complete: niri includes the generated binds file. "
+                "Changing the hotkey updates it live."
+            )
+        return (
+            "Not active in niri yet: add the include line below to "
+            "~/.config/niri/config.kdl once (niri reloads automatically)."
+        )
+
+    def _update_niri_status(self) -> None:
+        try:
+            self._niri_connected = bool(niri.status().get("connected"))
+        except Exception as exc:
+            _log_setting_error(f"niri status failed: {exc!r}")
+            self._niri_connected = False
+        if self._hotkey_row.has_css_class("error"):
+            return
+        self._hotkey_status_label.set_label(self._hotkey_status_text())
+
+    def _on_copy_include(self) -> None:
+        line = niri.include_line()
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        try:
+            display.get_clipboard().set(GObject.Value(str, line))
+            self._toast("Include line copied")
+        except Exception as exc:
+            self._toast(f"Could not copy: {exc}")
+
+    def _open_clips_folder(self) -> None:
+        try:
+            paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.CLIPS_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open folder: {exc}")
+
+    def _reset_defaults(self) -> None:
+        defaults = dict(config.DEFAULTS)
+        defaults["encoder"] = "gpu"
+        defaults["codec"] = "h264"
+        self._load_into_widgets(defaults)
+        self._sync_sensitivity()
+        self._validate_hotkey_field()
+        self._toast("Defaults loaded — click Apply to save")
+
+    def _toast(self, text: str, timeout: int = 3000) -> None:
+        try:
+            toast = Adw.Toast.new(text)
+            toast.set_timeout(timeout)
+            self._toasts.add_toast(toast)
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- apply
+    def _show_error(self, message: str) -> None:
+        self._error_banner.set_title(message)
+        self._error_banner.set_revealed(True)
+
+    def _post(self, callback: Callable[..., Any], *args: Any) -> None:
+        def run() -> bool:
+            if self._closed:
+                return False
+            try:
+                callback(*args)
+            except Exception as exc:  # noqa: BLE001
+                _log_setting_error(f"Settings UI callback error: {exc!r}")
+            return False
+
+        GLib.idle_add(run)
+
+    def _apply(self) -> None:
+        if self._applying:
+            return
+        try:
+            new_cfg = self._collect()
+        except ValueError as exc:
+            self._show_error(str(exc))
+            if "hotkey" in str(exc).lower():
+                self._hotkey_row.grab_focus()
+            return
+        self._error_banner.set_revealed(False)
+        self._applying = True
+        self._apply_btn.set_sensitive(False)
+        self._apply_btn.set_label("Applying…")
+        self._cancel_btn.set_sensitive(False)
+
+        def worker() -> None:
+            saved: Optional[dict] = None
+            info_msg: Optional[str] = None
+            err_msg: Optional[str] = None
+            try:
+                hotkey_error = niri.validate_hotkey_with_niri(new_cfg["hotkey"])
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"Could not validate hotkey: {exc}"
+                self._post(self._apply_done, None, None, err_msg)
+                return
+            if hotkey_error:
+                self._post(self._apply_done, None, None, hotkey_error)
+                return
+            try:
+                saved = config.save_config(new_cfg)
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"Could not save settings: {exc}"
+                self._post(self._apply_done, None, None, err_msg)
+                return
+            try:
+                niri.write_binds(saved["hotkey"])
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"Settings saved, but the niri binds file could not be written: {exc}"
+
+            try:
+                online = client.daemon_status(timeout=0.6) is not None
+            except Exception:
+                online = False
+            if online:
+                try:
+                    result = client.request("reload", timeout=25.0)
+                    if result.get("restarted"):
+                        info_msg = (
+                            "Settings saved — capture restarted "
+                            "(pick a screen if prompted)."
+                        )
+                    elif result.get("stopped") and result.get("changed"):
+                        info_msg = (
+                            "Settings saved — capture is stopped; start capture "
+                            "to apply the capture changes."
+                        )
+                    elif result.get("hotkey_changed"):
+                        info_msg = "Settings saved — hotkey updated."
+                    else:
+                        info_msg = "Settings saved."
+                except Exception as exc:  # noqa: BLE001
+                    msg = f"Settings saved, but capture did not reload: {exc}"
+                    err_msg = f"{err_msg} {msg}" if err_msg else msg
+            else:
+                info_msg = (
+                    "Settings saved. Capture service is not running; "
+                    "start capture to apply."
+                )
+            self._post(self._apply_done, saved, info_msg, err_msg)
+
+        threading.Thread(target=worker, daemon=True, name="bm-settings-apply").start()
+
+    def _apply_done(
+        self,
+        saved: Optional[dict],
+        info_msg: Optional[str],
+        err_msg: Optional[str],
+    ) -> None:
+        self._applying = False
+        if not self._closed:
+            self._apply_btn.set_sensitive(True)
+            self._apply_btn.set_label("Apply")
+            self._cancel_btn.set_sensitive(True)
+
+        if saved is not None and self._on_applied is not None:
+            try:
+                self._on_applied(saved, info_msg)
+            except Exception as exc:  # noqa: BLE001
+                _log_setting_error(f"on_applied callback error: {exc!r}")
+
+        if err_msg:
+            if not self._closed:
+                self._show_error(err_msg)
+            else:
+                _log_setting_error(err_msg)
+            return
+        if not self._closed:
+            self.close()
+
+    def _on_close_request(self, *_args: Any) -> bool:
+        self._closed = True
+        if self._windows_timer_id:
+            try:
+                GLib.source_remove(self._windows_timer_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._windows_timer_id = 0
+        return False
+

@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build downloadable artifacts
+        shell: bash
+        env:
+          CLIPPIZ_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+          VERSION="$(python3 -c 'from clippiz import __version__; print(__version__)')"
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match clippiz.__version__ ${VERSION}" >&2
+            exit 1
+          fi
+          ./packaging/portable/build.sh
+          (cd dist && sha256sum -c SHA256SUMS)
+          bash -n dist/download.sh
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(PYTHONPATH="$PWD/src" python3 -c 'from clippiz import __version__; print(__version__)')"
+          BASE="dist/clippiz-${VERSION}-archlinux-x86_64"
+          GSR_SOURCE="dist/gpu-screen-recorder-6.2.4-source.tar.gz"
+          gh release create "${GITHUB_REF_NAME}" \
+            "${BASE}.run" \
+            "${BASE}.run.sha256" \
+            "${BASE}.tar.gz" \
+            "${BASE}.tar.gz.sha256" \
+            "$GSR_SOURCE" \
+            "${GSR_SOURCE}.sha256" \
+            dist/SHA256SUMS \
+            dist/download.sh \
+            --verify-tag \
+            --title "Clippiz ${VERSION}" \
+            --generate-notes

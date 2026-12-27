@@ -1,0 +1,770 @@
+"""Command line entry point for Clippiz.
+
+Examples::
+
+    ./clippiz                 open the clip gallery (GUI)
+    ./clippiz daemon          run the capture daemon in the foreground
+    ./clippiz start-daemon    start the daemon in the background
+    ./clippiz save [seconds]  save the replay buffer via the daemon
+    ./clippiz status [--json]
+    ./clippiz reload          re-read config and restart capture if needed
+    ./clippiz restart         restart capture
+    ./clippiz stop-capture    stop recording but keep the daemon running
+    ./clippiz start-capture   resume recording after stop-capture
+    ./clippiz include-line    print the line to add to niri's config.kdl
+    ./clippiz clips           list saved clips
+    ./clippiz encoders        list encoders supported by gsr
+    ./clippiz doctor          check the environment
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from . import __version__, client, config, gsr, niri, paths
+
+CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
+APP_NAME = "Clippiz"
+
+
+# ----------------------------------------------------------------- helpers
+def _notify(title: str, body: str, urgency: str = "normal") -> None:
+    notify = shutil.which("notify-send")
+    if not notify:
+        return
+    try:
+        subprocess.Popen(
+            [
+                notify,
+                "-a",
+                APP_NAME,
+                "-u",
+                urgency,
+                "-i",
+                "media-record-symbolic",
+                "-t",
+                "4000",
+                title,
+                body,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError:
+        pass
+
+
+def _fmt_uptime(seconds: Any) -> str:
+    try:
+        total = int(float(seconds or 0))
+    except (TypeError, ValueError):
+        total = 0
+    total = max(0, total)
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _fmt_size(num: int) -> str:
+    value = float(num)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{num} B"
+
+
+def _state_label(state: str) -> str:
+    return {
+        "running": "Recording",
+        "starting": "Starting / waiting for screen picker",
+        "error": "Error",
+        "stopped": "Stopped",
+    }.get(state, state or "unknown")
+
+
+def _capture_source_label(source: str) -> str:
+    try:
+        return gsr.capture_source_label({"capture_source": source})
+    except Exception:
+        return str(source)
+
+
+def _daemon_status_or_none(timeout: float = 1.5) -> Optional[dict]:
+    try:
+        return client.daemon_status(timeout=timeout)
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- commands
+def cmd_gui(args: argparse.Namespace) -> int:
+    try:
+        from . import gallery
+    except Exception as exc:  # pragma: no cover - shown to the user
+        print(f"Could not load the GUI: {exc}", file=sys.stderr)
+        return 1
+    return gallery.run()
+
+
+def cmd_daemon(args: argparse.Namespace) -> int:
+    from .daemon import run_daemon_foreground
+
+    return run_daemon_foreground()
+
+
+def cmd_start_daemon(args: argparse.Namespace) -> int:
+    try:
+        status = client.ensure_daemon(wait=10.0)
+    except client.DaemonError as exc:
+        print(f"Could not start daemon: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps(status, indent=2))
+    else:
+        print(
+            f"Daemon running (pid {status.get('gsr_pid') or '?'}): "
+            f"{_state_label(status.get('state', ''))} — {status.get('message', '')}"
+        )
+    return 0
+
+
+def _read_daemon_pid() -> Optional[int]:
+    try:
+        return int(paths.DAEMON_PID.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie still answers kill(0); treat it as gone.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+            return False
+    except (OSError, IndexError):
+        pass
+    return True
+
+
+def cmd_stop_daemon(args: argparse.Namespace) -> int:
+    status = _daemon_status_or_none(timeout=1.0)
+    if status is None:
+        print("Clippiz daemon is not running")
+        return 0
+    daemon_pid = _read_daemon_pid()
+    try:
+        client.request("shutdown", timeout=3.0)
+    except client.DaemonUnavailable:
+        print("Clippiz daemon is not running")
+        return 0
+    except client.DaemonError as exc:
+        print(f"Could not stop daemon: {exc}", file=sys.stderr)
+        return 1
+    # Wait for the daemon process itself to exit.  It removes its control
+    # socket before giving gsr a grace period to stop, so "socket gone" is not
+    # enough: a following start-daemon would race the old flock holder.
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        sock_gone = _daemon_status_or_none(timeout=0.25) is None
+        proc_gone = daemon_pid is None or not _pid_alive(daemon_pid)
+        if sock_gone and proc_gone:
+            print("Stopped Clippiz daemon.")
+            return 0
+        time.sleep(0.1)
+    print("Stop requested; the daemon is still shutting down (see logs/daemon.log).")
+    return 0
+
+
+def cmd_save(args: argparse.Namespace) -> int:
+    seconds: Optional[int] = None
+    if args.seconds is not None:
+        seconds = args.seconds
+    elif args.positional_seconds is not None:
+        seconds = args.positional_seconds
+    payload: dict[str, Any] = {}
+    if seconds is not None:
+        if seconds <= 0:
+            print("Seconds must be greater than 0", file=sys.stderr)
+            return 2
+        payload["seconds"] = int(seconds)
+
+    def give_up(msg: str) -> int:
+        print(msg, file=sys.stderr)
+        _notify("Clippiz", msg, urgency="critical")
+        return 1
+
+    try:
+        try:
+            clip = client.request("save", payload or None, timeout=200.0)
+        except client.DaemonUnavailable:
+            # Hotkey after login / before the gallery was opened: start the
+            # daemon automatically so the hotkey works standalone.
+            status = client.ensure_daemon(wait=10.0)
+            deadline = time.monotonic() + 40.0
+            picker_notice_at = time.monotonic() + 1.0
+            notified_picker = False
+            while True:
+                state = str(status.get("state") or "unknown")
+                if state == "running":
+                    break
+                if state == "error":
+                    detail = (
+                        status.get("last_error")
+                        or status.get("message")
+                        or "Capture failed to start"
+                    )
+                    return give_up(f"Capture is not running: {detail}")
+                if (
+                    not notified_picker
+                    and status.get("capture_source") == "portal"
+                    and time.monotonic() >= picker_notice_at
+                ):
+                    notified_picker = True
+                    print(
+                        "Waiting for the screen picker — choose a monitor or window…",
+                        file=sys.stderr,
+                    )
+                    _notify(
+                        "Clippiz",
+                        "Choose a screen in the portal picker to start capture; "
+                        "your clip will be saved right after.",
+                    )
+                if time.monotonic() >= deadline:
+                    return give_up(
+                        "Timed out waiting for capture to start (no screen was picked "
+                        "in the portal dialog)."
+                    )
+                time.sleep(0.25)
+                latest = client.daemon_status(timeout=0.7)
+                if latest is not None:
+                    status = latest
+                elif not notified_picker:
+                    # Daemon vanished while starting; surface a useful error.
+                    return give_up("Capture service stopped while starting")
+            clip = client.request("save", payload or None, timeout=200.0)
+    except client.DaemonError as exc:
+        return give_up(str(exc))
+    except Exception as exc:  # defensive: hotkey path should always notify
+        return give_up(f"Could not save clip: {exc}")
+
+    path = clip.get("path", "") if isinstance(clip, dict) else ""
+    if not path:
+        return give_up("Capture service did not return a clip path")
+    if not getattr(args, "quiet", False):
+        size = clip.get("size")
+        print(path)
+        if size:
+            print(f"Saved {clip.get('filename', Path(path).name)} ({_fmt_size(int(size))})",
+                  file=sys.stderr)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    status = _daemon_status_or_none(timeout=2.0)
+    if status is None:
+        if getattr(args, "json", False):
+            print(json.dumps({"running": False}))
+        else:
+            print("Clippiz capture daemon is not running")
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps(status, indent=2))
+        return 0
+    state = status.get("state", "unknown")
+    print(f"State:       {_state_label(state)}" + (
+        f" (gsr pid {status.get('gsr_pid')})" if status.get("gsr_pid") else ""
+    ))
+    if status.get("message"):
+        print(f"Details:     {status['message']}")
+    if state == "running" and status.get("uptime"):
+        print(f"Uptime:      {_fmt_uptime(status.get('uptime'))}")
+    if status.get("last_error") and state == "error":
+        print(f"Error:       {status['last_error']}")
+    if status.get("save_in_progress"):
+        print("Saving:      a clip is being saved right now")
+    print(f"Buffer:      {status.get('buffer_seconds', '?')} s, {status.get('fps', '?')} fps"
+          if status.get("fps") else f"Buffer:      {status.get('buffer_seconds', '?')} s")
+    print(f"Capture:     {gsr.capture_mode_label(status)}")
+    enc = status.get("encoder", "?")
+    codec = status.get("codec", "?")
+    print(f"Encoding:    {enc} / {codec}")
+    try:
+        connected = bool(niri.status().get("connected"))
+    except Exception:
+        connected = False
+    note = "" if connected else " (add the niri include line once)"
+    print(f"Hotkey:      {status.get('hotkey', '?')}{note}")
+    last = status.get("last_clip")
+    if isinstance(last, dict) and last.get("path"):
+        print(f"Last clip:   {last['path']}")
+    if status.get("failures_recent"):
+        print(f"Crash count: {status['failures_recent']} in the last 2 minutes")
+    return 0
+
+
+def cmd_reload(args: argparse.Namespace) -> int:
+    try:
+        result = client.request("reload", timeout=20.0)
+    except client.DaemonUnavailable:
+        # Daemon offline: still refresh config + niri binds on disk so the
+        # next start picks them up.
+        try:
+            cfg = config.load_config()
+            niri.write_binds(cfg["hotkey"])
+            print("Daemon is not running; config and niri binds file are up to date.")
+            return 0
+        except Exception as exc:
+            print(f"Could not reload: {exc}", file=sys.stderr)
+            return 1
+    except client.DaemonError as exc:
+        print(f"Reload failed: {exc}", file=sys.stderr)
+        return 1
+    changed = result.get("changed") or []
+    if result.get("restarted"):
+        print("Reloaded; restarting capture for changed: " + ", ".join(changed))
+    elif changed and result.get("stopped"):
+        print(
+            "Reloaded; capture is stopped, so changed settings will apply "
+            "when capture starts."
+        )
+    elif changed:
+        print("Reloaded; restarting capture for changed: " + ", ".join(changed))
+    else:
+        print("Reloaded; nothing affecting capture changed.")
+    if result.get("hotkey_changed"):
+        print("Hotkey file updated: " + str(paths.NIRI_BINDS_FILE))
+    return 0
+
+
+def cmd_restart(args: argparse.Namespace) -> int:
+    try:
+        client.request("restart", timeout=10.0)
+    except client.DaemonUnavailable:
+        print("Clippiz daemon is not running", file=sys.stderr)
+        return 1
+    except client.DaemonError as exc:
+        print(f"Restart failed: {exc}", file=sys.stderr)
+        return 1
+    print("Capture restarting…")
+    return 0
+
+
+def cmd_stop_capture(args: argparse.Namespace) -> int:
+    try:
+        client.request("stop-capture", timeout=20.0)
+    except client.DaemonUnavailable:
+        print("Clippiz daemon is not running", file=sys.stderr)
+        return 1
+    except client.DaemonError as exc:
+        print(f"Stop capture failed: {exc}", file=sys.stderr)
+        return 1
+    print("Capture stopped.")
+    return 0
+
+
+def cmd_start_capture(args: argparse.Namespace) -> int:
+    try:
+        client.request("restart", timeout=10.0)
+    except client.DaemonUnavailable:
+        print("Clippiz daemon is not running", file=sys.stderr)
+        return 1
+    except client.DaemonError as exc:
+        print(f"Start capture failed: {exc}", file=sys.stderr)
+        return 1
+    print("Capture starting…")
+    return 0
+
+
+def cmd_include_line(args: argparse.Namespace) -> int:
+    cfg = config.load_config()
+    try:
+        niri.write_binds(cfg["hotkey"])
+    except Exception as exc:
+        print(f"Warning: could not write {paths.NIRI_BINDS_FILE}: {exc}", file=sys.stderr)
+    print(niri.include_line())
+    return 0
+
+
+def cmd_hotkey_status(args: argparse.Namespace) -> int:
+    cfg = config.load_config()
+    st = niri.status()
+    result = {
+        "hotkey": cfg.get("hotkey"),
+        "include_line": st.get("include_line"),
+        "connected": st.get("connected"),
+        "binds_file": st.get("binds_file"),
+        "niri_config": st.get("niri_config"),
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"Hotkey:      {result['hotkey']}")
+        print(f"Binds file:  {result['binds_file']}")
+        print(f"Included by niri config: {'yes' if result['connected'] else 'no'}")
+        if not result["connected"]:
+            print("Add this line to your niri config.kdl (then niri reloads automatically):")
+            print(f'  {result["include_line"]}')
+    return 0
+
+
+def _list_clips() -> list[Path]:
+    if not paths.CLIPS_DIR.is_dir():
+        return []
+    clips: list[Path] = []
+    try:
+        entries = list(paths.CLIPS_DIR.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            if entry.is_file() and entry.suffix.lower() in CLIP_EXTENSIONS:
+                clips.append(entry)
+            elif (
+                entry.is_dir()
+                and not entry.is_symlink()
+                and not entry.name.startswith(".")
+            ):
+                for child in entry.iterdir():
+                    if child.is_file() and child.suffix.lower() in CLIP_EXTENSIONS:
+                        clips.append(child)
+        except OSError:
+            continue
+    clips.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return clips
+
+
+def cmd_clips(args: argparse.Namespace) -> int:
+    clips = _list_clips()
+    if getattr(args, "json", False):
+        out = []
+        for p in clips:
+            st = p.stat()
+            category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
+            out.append(
+                {
+                    "path": str(p),
+                    "name": p.name,
+                    "category": category,
+                    "size": st.st_size,
+                    "mtime": st.st_mtime,
+                }
+            )
+        print(json.dumps(out, indent=2))
+        return 0
+    if not clips:
+        print(f"No clips in {paths.CLIPS_DIR}")
+        return 0
+    for p in clips:
+        try:
+            st = p.stat()
+            when = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+            category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
+            display = f"{category}/{p.name}" if category else p.name
+            print(f"{when}  {_fmt_size(st.st_size):>10}  {display}")
+        except OSError:
+            continue
+    return 0
+
+
+def _supported_gpu_codecs(info: dict) -> set[str]:
+    codecs = set(info.get("video_codecs") or [])
+    return codecs
+
+
+def cmd_encoders(args: argparse.Namespace) -> int:
+    if not paths.GSR_BIN.exists():
+        print(gsr.download_hint(), file=sys.stderr)
+        return 1
+    info = gsr.gsr_info()
+    codecs = _supported_gpu_codecs(info)
+    version = gsr.gsr_version()
+    vendor = ""
+    for line in info.get("gpu_info") or []:
+        if "|" in line:
+            k, v = line.split("|", 1)
+            if k.strip() == "vendor":
+                vendor = v.strip()
+    print(f"gpu-screen-recorder {version}" + (f" ({vendor})" if vendor else ""))
+    if codecs:
+        print("Reported codecs: " + ", ".join(sorted(codecs)))
+    for choice in config.ENCODER_CHOICES:
+        codec = choice["codec"]
+        encoder = choice["encoder"]
+        if encoder == "cpu":
+            ok = (not codecs) or ("h264_software" in codecs)
+        else:
+            ok = (not codecs) or (codec in codecs)
+        mark = "  " if ok else "! "
+        suffix = "" if ok else "  [not reported by gsr --info]"
+        print(f"{mark}{choice['label']}  ({encoder}/{codec}){suffix}")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    fails = 0
+    warns = 0
+
+    def ok(label: str, detail: str = "") -> None:
+        print(f"[ OK ]   {label}" + (f": {detail}" if detail else ""))
+
+    def warn(label: str, detail: str = "") -> None:
+        nonlocal warns
+        warns += 1
+        print(f"[ WARN ] {label}" + (f": {detail}" if detail else ""))
+
+    def fail(label: str, detail: str = "") -> None:
+        nonlocal fails
+        fails += 1
+        print(f"[ FAIL ] {label}" + (f": {detail}" if detail else ""))
+
+    print(f"Clippiz {__version__} doctor")
+    print(f"Project root: {paths.ROOT}")
+    print(
+        "Session: "
+        f"{os.environ.get('XDG_SESSION_TYPE', '?')} / "
+        f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / "
+        f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '-')}"
+    )
+
+    # Project folders
+    try:
+        paths.ensure_dirs()
+        probe = paths.RUN_DIR / ".write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        ok("Project folders writable", str(paths.ROOT))
+    except OSError as exc:
+        fail("Project folders not writable", str(exc))
+
+    # gsr binary and capabilities
+    info: dict = {}
+    if not paths.GSR_BIN.exists():
+        fail("gpu-screen-recorder binary", f"missing at {paths.GSR_BIN}")
+    else:
+        ok("gpu-screen-recorder binary", str(paths.GSR_BIN))
+        version = gsr.gsr_version()
+        ok("gpu-screen-recorder version", version)
+        info = gsr.gsr_info()
+        codecs = info.get("video_codecs") or []
+        if codecs:
+            ok("Video codecs", ", ".join(codecs))
+        else:
+            warn("Video codecs", "gsr --info did not list codecs (may still work)")
+        if "h264" not in codecs and codecs:
+            fail("H.264 hardware encoding", "not reported by gsr --info")
+        monitors = gsr.list_monitors()
+        if monitors:
+            ok(
+                "Monitors",
+                ", ".join(f"{name} {res}" for name, res in monitors),
+            )
+        else:
+            warn("Monitors", "no monitors listed by gsr")
+    if paths.GSR_KMS_SERVER.exists():
+        if gsr.kms_server_has_capability():
+            ok(
+                "gsr-kms-server present",
+                f"{paths.GSR_KMS_SERVER} (CAP_SYS_ADMIN granted; direct monitor "
+                "capture will not prompt)",
+            )
+        else:
+            ok("gsr-kms-server present", str(paths.GSR_KMS_SERVER))
+            print(
+                "         note: direct monitor capture needs CAP_SYS_ADMIN; "
+                "Portal picker needs no privileges."
+            )
+            warn(
+                "Direct monitor permission",
+                "not granted — direct monitor capture may ask for authentication; "
+                "use Portal picker or Settings → Direct monitor permission → Grant…",
+            )
+
+    # Portal / D-Bus
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        ok("D-Bus session bus", os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    else:
+        fail("D-Bus session bus", "DBUS_SESSION_BUS_ADDRESS is not set")
+    if shutil.which("busctl"):
+        try:
+            out = subprocess.run(
+                ["busctl", "--user", "list"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            ).stdout
+            if "org.freedesktop.portal.Desktop" in out:
+                ok("xdg-desktop-portal", "org.freedesktop.portal.Desktop is running")
+            else:
+                fail("xdg-desktop-portal", "org.freedesktop.portal.Desktop not found")
+            if (
+                "org.freedesktop.impl.portal.desktop.gnome" in out
+                or "org.freedesktop.impl.portal.desktop.niri" in out
+            ):
+                ok("Portal screencast backend", "gnome/niri backend available")
+            else:
+                warn(
+                    "Portal screencast backend",
+                    "xdg-desktop-portal-gnome not seen (install it for screencasting on niri)",
+                )
+        except (OSError, subprocess.SubprocessError):
+            warn("xdg-desktop-portal", "could not query busctl")
+
+    # niri
+    niri_bin = shutil.which("niri")
+    if niri_bin:
+        try:
+            ver = subprocess.run(
+                [niri_bin, "--version"], capture_output=True, text=True, timeout=5, check=False
+            ).stdout.strip()
+            ok("niri", ver or "present")
+        except (OSError, subprocess.SubprocessError):
+            ok("niri", niri_bin)
+    else:
+        warn("niri", "niri not found on PATH")
+
+    # Helper tools
+    for tool, purpose in (
+        ("ffmpeg", "clip thumbnails"),
+        ("ffprobe", "clip duration/metadata"),
+        ("ffplay", "opening clips for playback"),
+        ("notify-send", "desktop notifications"),
+    ):
+        found = shutil.which(tool)
+        if found:
+            ok(tool, found)
+        else:
+            warn(tool, f"missing — {purpose} may not work")
+
+    # Config
+    try:
+        cfg = config.load_config()
+        ok("Config", f"{paths.CONFIG_FILE} ({len(cfg)} settings)")
+    except Exception as exc:
+        fail("Config", str(exc))
+        cfg = dict(config.DEFAULTS)
+
+    # niri hotkey include (read-only check)
+    try:
+        ns = niri.status()
+        if ns.get("connected"):
+            ok("niri hotkey include", str(paths.NIRI_BINDS_FILE))
+        else:
+            warn(
+                "niri hotkey include not installed",
+                f'add `{niri.include_line()}` to your niri config.kdl',
+            )
+        if not Path(str(ns.get("binds_file", ""))).exists():
+            warn("niri binds file missing", "it is written when the daemon starts")
+    except Exception as exc:
+        warn("niri hotkey status", str(exc))
+
+    # Daemon state
+    status = _daemon_status_or_none(timeout=1.5)
+    if status is None:
+        warn("Capture daemon", "not running (open Clippiz to start it)")
+    elif status.get("state") == "error":
+        fail(
+            "Capture daemon",
+            f"error — {status.get('last_error') or status.get('message', '')}",
+        )
+    else:
+        ok(
+            "Capture daemon",
+            f"{_state_label(status.get('state', ''))} — {status.get('message', '')}",
+        )
+
+    print(f"\nSummary: {fails} failure(s), {warns} warning(s)")
+    return 1 if fails else 0
+
+
+# ------------------------------------------------------------------ parser
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="clippiz",
+        description="Clippiz — local Medal.tv-style game clipping for Linux/Wayland.",
+    )
+    parser.add_argument("--version", action="version", version=f"Clippiz {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("gui", help="open the clip gallery (default)")
+    sub.add_parser("daemon", help="run the capture daemon in the foreground")
+
+    p_start = sub.add_parser("start-daemon", help="start the capture daemon in the background")
+    p_start.add_argument("--json", action="store_true", help="print daemon status as JSON")
+    sub.add_parser("stop-daemon", help="stop the running capture daemon")
+
+    p_save = sub.add_parser("save", help="save the replay buffer through the daemon")
+    p_save.add_argument("positional_seconds", nargs="?", type=int, default=None,
+                        help="save only the last N seconds")
+    p_save.add_argument("--seconds", type=int, default=None, help="save only the last N seconds")
+    p_save.add_argument("--quiet", action="store_true", help="do not print anything on success")
+
+    p_status = sub.add_parser("status", help="show daemon status")
+    p_status.add_argument("--json", action="store_true", help="print JSON")
+
+    sub.add_parser("reload", help="re-read config and restart capture if needed")
+    sub.add_parser("restart", help="restart capture")
+    sub.add_parser("stop-capture", help="stop recording but keep the daemon running")
+    sub.add_parser("start-capture", help="resume recording after stop-capture")
+    sub.add_parser("include-line", help="print the include line for niri config.kdl")
+
+    p_hk = sub.add_parser("hotkey-status", help="show niri hotkey include status")
+    p_hk.add_argument("--json", action="store_true", help="print JSON")
+
+    p_clips = sub.add_parser("clips", help="list saved clips")
+    p_clips.add_argument("--json", action="store_true", help="print JSON")
+
+    sub.add_parser("encoders", help="list encoder options reported by gsr")
+    sub.add_parser("doctor", help="check the environment and configuration")
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    handlers = {
+        None: cmd_gui,
+        "gui": cmd_gui,
+        "daemon": cmd_daemon,
+        "start-daemon": cmd_start_daemon,
+        "stop-daemon": cmd_stop_daemon,
+        "save": cmd_save,
+        "status": cmd_status,
+        "reload": cmd_reload,
+        "restart": cmd_restart,
+        "stop-capture": cmd_stop_capture,
+        "start-capture": cmd_start_capture,
+        "include-line": cmd_include_line,
+        "hotkey-status": cmd_hotkey_status,
+        "clips": cmd_clips,
+        "encoders": cmd_encoders,
+        "doctor": cmd_doctor,
+    }
+    handler = handlers.get(args.command)
+    if handler is None:
+        parser.print_help()
+        return 2
+    return handler(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

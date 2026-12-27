@@ -1,0 +1,392 @@
+"""Configuration handling for Clippiz.
+
+Config lives in <root>/config/config.json. Everything is validated and
+normalized on load/save so a bad value can't produce a broken command line.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+from copy import deepcopy
+from pathlib import Path
+
+from . import paths
+
+APP_NAME = "Clippiz"
+HOTKEY_DEFAULT = "Mod+Shift+S"
+
+# Built-in player keyboard shortcuts. Each action can be changed in Settings or
+# set to "None" (disabled); the global switch disables all of them at once.
+PLAYER_HOTKEY_ACTIONS = [
+    ("play_pause", "Play / Pause"),
+    ("skip_back", "Skip back 10 seconds"),
+    ("skip_forward", "Skip forward 10 seconds"),
+    ("mute", "Mute / Unmute"),
+    ("fullscreen", "Fullscreen"),
+    ("jump_start", "Jump to start"),
+    ("jump_end", "Jump to end"),
+]
+PLAYER_HOTKEY_DEFAULTS = {
+    "play_pause": "Space",
+    "skip_back": "Left",
+    "skip_forward": "Right",
+    "mute": "M",
+    "fullscreen": "F",
+    "jump_start": "Home",
+    "jump_end": "End",
+}
+_PLAYER_KEY_NAMES = (
+    ["None", "Space", "Left", "Right", "Up", "Down", "Home", "End",
+     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab"]
+    + [chr(code) for code in range(ord("A"), ord("Z") + 1)]
+    + [str(digit) for digit in range(10)]
+    + [f"F{number}" for number in range(1, 13)]
+)
+PLAYER_HOTKEY_CHOICES = tuple(_PLAYER_KEY_NAMES)
+_PLAYER_KEY_ALIASES: dict[str, str] = {
+    "none": "None",
+    "disabled": "None",
+    "off": "None",
+    "": "None",
+    "space": "Space",
+    "spacebar": "Space",
+    "left": "Left",
+    "arrowleft": "Left",
+    "leftarrow": "Left",
+    "right": "Right",
+    "arrowright": "Right",
+    "rightarrow": "Right",
+    "up": "Up",
+    "arrowup": "Up",
+    "uparrow": "Up",
+    "down": "Down",
+    "arrowdown": "Down",
+    "downarrow": "Down",
+    "home": "Home",
+    "end": "End",
+    "page_up": "Page_Up",
+    "pageup": "Page_Up",
+    "pgup": "Page_Up",
+    "page_down": "Page_Down",
+    "pagedown": "Page_Down",
+    "pgdown": "Page_Down",
+    "escape": "Escape",
+    "esc": "Escape",
+    "return": "Return",
+    "enter": "Return",
+    "backspace": "BackSpace",
+    "back_space": "BackSpace",
+    "tab": "Tab",
+}
+for _letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+    _PLAYER_KEY_ALIASES[_letter] = _letter
+    _PLAYER_KEY_ALIASES[_letter.lower()] = _letter
+for _digit in "0123456789":
+    _PLAYER_KEY_ALIASES[_digit] = _digit
+for _number in range(1, 13):
+    _PLAYER_KEY_ALIASES[f"f{_number}"] = f"F{_number}"
+    _PLAYER_KEY_ALIASES[f"F{_number}"] = f"F{_number}"
+
+
+def validate_player_hotkey(value: object) -> str:
+    """Validate one player shortcut key; return canonical name or ``None``.
+
+    ``None`` (the string) means the action is deliberately disabled. The
+    canonical spelling is what the Settings combo boxes show.
+    """
+    if not isinstance(value, str):
+        raise ValueError("Player shortcut must be text")
+    key = value.strip()
+    canonical = _PLAYER_KEY_ALIASES.get(key)
+    if canonical is None:
+        canonical = _PLAYER_KEY_ALIASES.get(key.lower())
+    if canonical is None:
+        raise ValueError(
+            f"Unsupported player key '{key}'. Use a key from the Settings list "
+            "(for example Space, Left, M, F or F11) or None."
+        )
+    return canonical
+
+
+PLAYER_HOTKEY_CONFIG_KEYS = {
+    "player_hotkeys_enabled",
+    *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
+}
+
+SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
+
+DEFAULTS: dict = {
+    # niri keybinding that triggers a replay save (niri syntax).
+    "hotkey": HOTKEY_DEFAULT,
+    # Replay buffer length in seconds. Also the default clip length saved.
+    "buffer_seconds": 60,
+    # Video capture settings.
+    "capture_source": "portal",  # "portal" | "monitor:<name>" | "screen"
+    # "fullscreen" uses capture_source above; "window" captures one app window
+    # (niri Dynamic Cast Target via the portal picker).
+    "capture_mode": "fullscreen",
+    "capture_window_id": 0,
+    "capture_window_app_id": "",
+    "capture_window_title": "",
+    "fps": 60,
+    "cursor": True,
+    # Encoding settings.
+    "encoder": "gpu",       # "gpu" | "cpu"
+    "codec": "h264",        # "h264" | "hevc" | "av1" (cpu only supports h264)
+    "quality": "very_high",  # "medium" | "high" | "very_high" | "ultra"
+    "rate_mode": "cbr",     # "cbr" (recommended for replay buffer) | "auto" (QP)
+    "bitrate_kbps": 20000,
+    # Audio: desktop output and/or microphone.
+    "audio_output": True,
+    "audio_mic": False,
+    # Built-in player keyboard shortcuts (optional and editable in Settings).
+    "player_hotkeys_enabled": True,
+    **{
+        f"player_hotkey_{action}": key
+        for action, key in PLAYER_HOTKEY_DEFAULTS.items()
+    },
+    # Sound played after each successful clip save (or "off" to silence).
+    "save_sound": "chime",
+    # Absolute path to a user-chosen audio file when save_sound == "custom".
+    "save_sound_file": "",
+}
+
+QUALITY_PRESETS = ["medium", "high", "very_high", "ultra"]
+QUALITY_LABELS = {
+    "medium": "Medium",
+    "high": "High",
+    "very_high": "Very high",
+    "ultra": "Ultra",
+}
+
+# Encoder selections shown in the UI, in order.
+ENCODER_CHOICES = [
+    {"id": "gpu-h264", "encoder": "gpu", "codec": "h264", "label": "GPU — H.264 (hardware)"},
+    {"id": "gpu-hevc", "encoder": "gpu", "codec": "hevc", "label": "GPU — HEVC / H.265 (hardware)"},
+    {"id": "gpu-av1", "encoder": "gpu", "codec": "av1", "label": "GPU — AV1 (hardware)"},
+    {"id": "cpu-h264", "encoder": "cpu", "codec": "h264", "label": "CPU — H.264 (x264, software)"},
+]
+
+
+def encoder_choice_id(cfg: dict) -> str:
+    if cfg.get("encoder") == "cpu":
+        return "cpu-h264"
+    codec = cfg.get("codec", "h264")
+    return f"gpu-{codec}" if codec in ("h264", "hevc", "av1") else "gpu-h264"
+
+
+# Fields that require gpu-screen-recorder to be restarted when changed.
+# Player shortcuts only affect the clip player window, not capture.
+RESTART_KEYS = (
+    set(DEFAULTS)
+    - {"hotkey", "save_sound", "save_sound_file"}
+    - PLAYER_HOTKEY_CONFIG_KEYS
+)
+
+_MODIFIER_KEYS = {
+    "mod", "ctrl", "control", "shift", "alt", "super", "win", "meta",
+    "mod2", "mod3", "mod4", "mod5", "iso_level3_shift", "iso_level5_shift",
+    "hyper",
+}
+_HOTKEY_RE = re.compile(r"^[A-Za-z0-9_+\-]+$")
+
+
+def validate_hotkey(value: object) -> str:
+    """Validate a hotkey in niri config syntax (e.g. ``Mod+Shift+S``)."""
+    if not isinstance(value, str):
+        raise ValueError("Hotkey must be text")
+    hotkey = value.strip()
+    if not hotkey:
+        raise ValueError("Hotkey cannot be empty")
+    if len(hotkey) > 64:
+        raise ValueError("Hotkey is too long")
+    if not _HOTKEY_RE.match(hotkey):
+        raise ValueError("Hotkey may only contain letters, digits, '+' and '_'")
+    parts = hotkey.split("+")
+    if any(not p for p in parts):
+        raise ValueError("Hotkey has an empty part; example: Mod+Shift+S")
+    if len(parts) >= 2 and parts[-1].lower() in _MODIFIER_KEYS:
+        raise ValueError("Hotkey needs a key after the modifier; example: Mod+Shift+S")
+    if len(parts) == 1 and parts[0].lower() in _MODIFIER_KEYS:
+        raise ValueError("Hotkey needs a key in addition to the modifier; example: Mod+Shift+S")
+    return hotkey
+
+
+def _int_in(value: object, low: int, high: int, default: int) -> int:
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        number = default
+    return max(low, min(high, number))
+
+
+def _bool(value: object, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    return default
+
+
+def normalize_config(raw: object) -> dict:
+    """Return a valid config dict, filling defaults for missing/invalid fields."""
+    cfg = deepcopy(DEFAULTS)
+    if isinstance(raw, dict):
+        for key in DEFAULTS:
+            if key in raw:
+                cfg[key] = raw[key]
+
+    try:
+        cfg["hotkey"] = validate_hotkey(cfg.get("hotkey"))
+    except ValueError:
+        cfg["hotkey"] = HOTKEY_DEFAULT
+
+    cfg["buffer_seconds"] = _int_in(cfg.get("buffer_seconds"), 2, 86400, 60)
+    cfg["fps"] = _int_in(cfg.get("fps"), 15, 240, 60)
+    cfg["bitrate_kbps"] = _int_in(cfg.get("bitrate_kbps"), 500, 200000, 20000)
+    cfg["cursor"] = _bool(cfg.get("cursor"), True)
+    cfg["audio_output"] = _bool(cfg.get("audio_output"), True)
+    cfg["audio_mic"] = _bool(cfg.get("audio_mic"), False)
+
+    source = cfg.get("capture_source")
+    if not isinstance(source, str) or not (
+        source == "portal"
+        or source == "screen"
+        or (source.startswith("monitor:") and len(source) > len("monitor:")
+            and source == source.strip())
+    ):
+        source = "portal"
+    cfg["capture_source"] = source
+
+    capture_mode = cfg.get("capture_mode")
+    if capture_mode not in ("fullscreen", "window"):
+        capture_mode = "fullscreen"
+    cfg["capture_mode"] = capture_mode
+    try:
+        win_id = int(cfg.get("capture_window_id") or 0)
+    except (TypeError, ValueError, OverflowError):
+        win_id = 0
+    cfg["capture_window_id"] = max(0, win_id)
+    for key in ("capture_window_app_id", "capture_window_title"):
+        value = cfg.get(key)
+        if not isinstance(value, str) or "\x00" in value:
+            value = ""
+        cfg[key] = value.strip()[:512]
+
+    encoder = cfg.get("encoder")
+    if encoder not in ("gpu", "cpu"):
+        encoder = "gpu"
+    codec = cfg.get("codec")
+    if codec not in ("h264", "hevc", "av1"):
+        codec = "h264"
+    if encoder == "cpu":
+        codec = "h264"
+    cfg["encoder"] = encoder
+    cfg["codec"] = codec
+
+    quality = cfg.get("quality")
+    if quality not in QUALITY_PRESETS:
+        quality = "very_high"
+    cfg["quality"] = quality
+
+    rate_mode = cfg.get("rate_mode")
+    if rate_mode not in ("auto", "cbr"):
+        rate_mode = "cbr"
+    cfg["rate_mode"] = rate_mode
+
+    cfg["player_hotkeys_enabled"] = _bool(
+        cfg.get("player_hotkeys_enabled"), True
+    )
+    for action, _label in PLAYER_HOTKEY_ACTIONS:
+        key_name = f"player_hotkey_{action}"
+        try:
+            cfg[key_name] = validate_player_hotkey(cfg.get(key_name))
+        except ValueError:
+            cfg[key_name] = PLAYER_HOTKEY_DEFAULTS[action]
+
+    sound = cfg.get("save_sound")
+    if sound not in SAVE_SOUND_CHOICES:
+        sound = "chime"
+    cfg["save_sound"] = sound
+    sound_file = cfg.get("save_sound_file")
+    if not isinstance(sound_file, str) or "\x00" in sound_file:
+        sound_file = ""
+    cfg["save_sound_file"] = sound_file.strip()
+
+    return cfg
+
+
+def _backup_broken_config(path: Path) -> None:
+    """Keep an invalid config for inspection, using a collision-resistant name."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = paths.CONFIG_DIR / f"config.broken-{stamp}-{time.time_ns()}.json"
+    try:
+        shutil.copy2(path, backup)
+    except OSError:
+        pass
+
+
+def _repair_with_defaults(path: Path) -> dict:
+    _backup_broken_config(path)
+    cfg = normalize_config({})
+    save_config(cfg)
+    return cfg
+
+
+def load_config() -> dict:
+    """Load config from disk, normalizing it. Creates defaults on first run."""
+    paths.ensure_dirs()
+    path = paths.CONFIG_FILE
+    if not path.exists():
+        cfg = normalize_config({})
+        save_config(cfg)
+        return cfg
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        # Keep the broken file for inspection (inside the project folder) and
+        # fall back to defaults.
+        return _repair_with_defaults(path)
+    if not isinstance(raw, dict):
+        # Valid JSON with the wrong top-level shape is still an unusable config.
+        return _repair_with_defaults(path)
+    cfg = normalize_config(raw)
+    return cfg
+
+
+def save_config(cfg: dict) -> dict:
+    """Validate and atomically write config. Returns the normalized dict."""
+    paths.ensure_dirs()
+    cfg = normalize_config(cfg)
+    path = paths.CONFIG_FILE
+    fd, tmp_name = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=str(paths.CONFIG_DIR))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    return cfg
+
+
+def public_config(cfg: dict) -> dict:
+    """Copy of config (currently same fields; keeps callers from mutating shared dicts)."""
+    return deepcopy(cfg)

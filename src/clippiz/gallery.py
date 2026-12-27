@@ -1,0 +1,2157 @@
+"""Clip gallery window for Clippiz (GTK4 + libadwaita).
+
+The gallery shows saved clips from ``<project>/clips`` as thumbnail cards,
+talks to the capture daemon for status/saving, and opens clips in the built-in
+:mod:`clippiz.player` window (with external player fallback if FFmpeg is
+unavailable).
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import logging
+import math
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+
+from . import __version__, categories, client, config, niri, paths, theme  # noqa: E402
+
+log = logging.getLogger("clippiz.gallery")
+
+# Fixed app id gives single-instance behaviour in normal use. Tests can set
+# CLIPPIZ_NON_UNIQUE=1 (or CLIPPIZ_APP_ID) so parallel runs on the
+# same session bus don't forward activation to each other.
+APP_ID = os.environ.get("CLIPPIZ_APP_ID") or "app.clippiz.Clippiz"
+NON_UNIQUE = bool(os.environ.get("CLIPPIZ_NON_UNIQUE"))
+CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
+NO_AUTOSTART = bool(os.environ.get("CLIPPIZ_NO_AUTOSTART"))
+ALL_CATEGORY = "__all__"
+
+
+# ----------------------------------------------------------------- helpers
+def _log_gui(message: str) -> None:
+    """Append a line to logs/gui.log; never raise."""
+    try:
+        paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(paths.GUI_LOG, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(f"{stamp} {message}\n")
+    except OSError:
+        pass
+
+
+def format_duration(seconds: Optional[float]) -> str:
+    if seconds is None:
+        return ""
+    try:
+        total = int(round(float(seconds)))
+    except (TypeError, ValueError):
+        return ""
+    if total < 0:
+        total = 0
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def format_size(num: int) -> str:
+    value = float(max(0, int(num)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            if unit == "B":
+                return f"{int(value)} {unit}"
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{num} B"
+
+
+def format_when(mtime: float) -> str:
+    try:
+        dt = datetime.datetime.fromtimestamp(mtime)
+    except (OverflowError, OSError, ValueError):
+        return ""
+    now = datetime.datetime.now()
+    if dt.date() == now.date():
+        return f"Today {dt.strftime('%H:%M')}"
+    if dt.year == now.year:
+        return dt.strftime("%b %d, %H:%M")
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def format_uptime(seconds: Any) -> str:
+    try:
+        total = int(float(seconds or 0))
+    except (TypeError, ValueError):
+        total = 0
+    total = max(0, total)
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+class Clip:
+    """One saved clip on disk."""
+
+    __slots__ = ("path", "name", "mtime", "mtime_ns", "size", "category")
+
+    def __init__(self, path: Path, st: os.stat_result, category: str = ""):
+        self.path = path
+        self.name = path.name
+        self.mtime = st.st_mtime
+        self.mtime_ns = st.st_mtime_ns
+        self.size = st.st_size
+        self.category = category
+
+    def cache_key(self) -> tuple[str, int, int]:
+        return (str(self.path), self.mtime_ns, self.size)
+
+
+def scan_clips(clips_dir: Optional[Path] = None) -> list[Clip]:
+    """Return clips in *clips_dir* and its category subfolders, newest first."""
+    directory = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return []
+    clips: list[Clip] = []
+
+    def add(path: Path, category: str) -> None:
+        if path.suffix.lower() not in CLIP_EXTENSIONS:
+            return
+        try:
+            if not path.is_file():
+                return
+            st = path.stat()
+        except OSError:
+            return
+        if st.st_size <= 0:
+            # Probably still being written; wait for a non-empty file.
+            return
+        clips.append(Clip(path, st, category))
+
+    for entry in entries:
+        try:
+            if entry.is_file():
+                add(entry, "")
+            elif (
+                entry.is_dir()
+                and not entry.is_symlink()
+                and not entry.name.startswith(".")
+            ):
+                try:
+                    children = list(entry.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.is_file():
+                        add(child, entry.name)
+        except OSError:
+            continue
+    clips.sort(key=lambda c: (c.mtime, c.name), reverse=True)
+    return clips
+
+
+def thumbnail_cache_path(clip: Clip) -> Path:
+    digest = hashlib.sha1(
+        f"{clip.path}|{clip.mtime_ns}|{clip.size}".encode("utf-8", "replace")
+    ).hexdigest()[:20]
+    return paths.THUMB_DIR / f"{digest}.jpg"
+
+
+def probe_duration(path: Path) -> Optional[float]:
+    """Return media duration in seconds via ffprobe, or None."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    cmd = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in (result.stdout or "").splitlines():
+        try:
+            value = float(line.strip())
+        except ValueError:
+            continue
+        if math.isfinite(value) and value > 0:
+            return value
+    return None
+
+
+def generate_thumbnail(
+    clip_path: Path, dest: Path, duration: Optional[float] = None
+) -> Optional[Path]:
+    """Extract a JPEG thumbnail with ffmpeg into *dest*. Returns dest or None."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    tmp = dest.with_name(f".{dest.stem}.{os.getpid()}.{threading.get_ident()}.jpg")
+    seeks: list[float]
+    if duration is not None and duration > 2.0:
+        seeks = [min(1.0, max(0.2, duration * 0.25)), 0.0]
+    elif duration is not None:
+        seeks = [0.0]
+    else:
+        seeks = [0.5, 0.0]
+    for seek in seeks:
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+        if seek > 0:
+            cmd += ["-ss", f"{seek:.3f}"]
+        cmd += [
+            "-i",
+            str(clip_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale='min(320,iw)':-2",
+            "-q:v",
+            "3",
+            str(tmp),
+        ]
+        try:
+            result = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        try:
+            if result.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                os.replace(tmp, dest)
+                return dest
+        except OSError:
+            pass
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    return None
+
+
+# ------------------------------------------------------------------- CSS
+_CSS = b"""
+.app-title {
+    font-weight: 700;
+}
+.status-bar {
+    background-color: #0d141e;
+    border: 1px solid #1a2638;
+    border-radius: 12px;
+    padding: 7px 11px;
+    transition: background-color 220ms ease, border-color 220ms ease;
+}
+.status-bar.running {
+    background-color: #0e1b2a;
+    border-color: alpha(#2f67a4, 0.70);
+}
+.status-bar.starting {
+    background-color: alpha(#e5a50a, 0.10);
+    border-color: alpha(#e5a50a, 0.28);
+}
+.status-bar.error {
+    background-color: alpha(#e01b24, 0.10);
+    border-color: alpha(#e01b24, 0.28);
+}
+.status-bar.stopped {
+    background-color: #0a0f17;
+    border-color: #182333;
+}
+.status-dot {
+    font-size: 13px;
+    transition: color 180ms ease;
+}
+.status-dot.running { color: #2ec27e; }
+.status-dot.starting { color: #e5a50a; }
+.status-dot.error { color: #e01b24; }
+.status-dot.stopped { color: alpha(@window_fg_color, 0.55); }
+.status-dot.offline { color: alpha(@window_fg_color, 0.45); }
+.status-message {
+    font-weight: 500;
+}
+.hotkey-hint {
+    background-color: #122033;
+    color: #d7e4f5;
+    border-radius: 999px;
+    padding: 4px 9px;
+    font-size: 0.9em;
+}
+.hotkey-banner {
+    background-color: alpha(#e5a50a, 0.12);
+    border: 1px solid alpha(#e5a50a, 0.26);
+    border-radius: 12px;
+    padding: 8px 10px;
+}
+.hotkey-banner-title {
+    font-weight: 700;
+}
+.hotkey-banner-detail {
+    opacity: 0.78;
+    font-size: 0.9em;
+}
+.library-heading {
+    padding: 18px 20px 5px;
+}
+.library-title {
+    font-size: 1.3em;
+    font-weight: 750;
+    color: #f1f6fc;
+}
+.library-subtitle {
+    color: alpha(#dbe7f5, 0.62);
+}
+.library-count {
+    background-color: #112033;
+    border: 1px solid #1d3550;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-weight: 600;
+    color: #dbe8f8;
+}
+.clip-flow-child {
+    padding: 0;
+    background: transparent;
+}
+.clip-card {
+    border-radius: 14px;
+    background-color: #0e141d;
+    border: 1px solid #1a2636;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.clip-card:hover {
+    border-color: alpha(#2f67a4, 0.82);
+    box-shadow: 0 10px 28px alpha(black, 0.48);
+}
+.clip-thumb-button {
+    padding: 0;
+    border-radius: 13px 13px 0 0;
+    min-height: 168px;
+    transition: opacity 160ms ease;
+}
+.clip-thumb-button:hover { opacity: 0.96; }
+.thumb-placeholder {
+    background-color: #0a1018;
+    border-radius: 12px 12px 0 0;
+    min-height: 168px;
+}
+.clip-badge {
+    background-color: alpha(#05080d, 0.86);
+    color: white;
+    border-radius: 7px;
+    padding: 3px 7px;
+    font-size: 0.8em;
+    font-weight: 600;
+}
+.clip-category-badge {
+    background-color: #1f4b80;
+    color: white;
+    border-radius: 7px;
+    padding: 3px 7px;
+    font-size: 0.78em;
+    font-weight: 600;
+}
+.category-chip {
+    background-color: #0d141e;
+    color: #dbe6f4;
+    border: 1px solid #1b2839;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-weight: 500;
+    transition: background-color 160ms ease, border-color 160ms ease;
+}
+.category-chip:hover {
+    background-color: #122033;
+    border-color: #294b73;
+}
+.category-chip-active {
+    background-color: #17375c;
+    border-color: #356ca8;
+    color: #f2f7ff;
+}
+.dialog-error {
+    color: #e01b24;
+}
+.play-badge {
+    background-color: alpha(#102b4b, 0.86);
+    color: white;
+    border-radius: 999px;
+    padding: 11px;
+    opacity: 0.82;
+    transition: opacity 180ms ease, background-color 180ms ease;
+}
+.clip-thumb-button:hover .play-badge,
+.clip-thumb-button:focus .play-badge {
+    opacity: 1;
+    background-color: alpha(#173d69, 0.95);
+}
+.clip-name {
+    font-weight: 600;
+    color: #edf3fb;
+}
+.clip-meta {
+    color: alpha(#dbe7f5, 0.62);
+    font-size: 0.85em;
+}
+.dim {
+    opacity: 0.6;
+}
+"""
+
+
+def _install_css() -> None:
+    theme.install_theme()
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    try:
+        if hasattr(provider, "load_from_string"):
+            provider.load_from_string(_CSS.decode("utf-8"))
+        else:
+            provider.load_from_data(_CSS, -1)
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+    except (GLib.Error, TypeError) as exc:
+        _log_gui(f"Could not load CSS: {exc}")
+
+
+def _animations_enabled() -> bool:
+    settings = Gtk.Settings.get_default()
+    if settings is None:
+        return True
+    try:
+        return bool(settings.get_property("gtk-enable-animations"))
+    except (AttributeError, TypeError, GLib.Error):
+        return True
+
+
+def _fade_in(widget: Gtk.Widget, duration_ms: int = 180) -> None:
+    """Fade a newly loaded thumbnail in without blocking the GTK loop."""
+    if duration_ms <= 0 or not _animations_enabled():
+        widget.set_opacity(1.0)
+        return
+    started = time.monotonic()
+    widget.set_opacity(0.0)
+
+    def tick() -> bool:
+        if widget.get_parent() is None:
+            return GLib.SOURCE_REMOVE
+        progress = min(1.0, (time.monotonic() - started) * 1000.0 / duration_ms)
+        eased = 1.0 - (1.0 - progress) ** 3
+        widget.set_opacity(eased)
+        return progress < 1.0
+
+    GLib.timeout_add(16, tick)
+
+
+# ------------------------------------------------------------------ card
+class _ClipCard:
+    """Widgets for one clip card in the flow box."""
+
+    def __init__(self, window: "GalleryWindow", clip: Clip):
+        self.window = window
+        self.clip = clip
+        self.duration: Optional[float] = None
+        self.picture: Optional[Gtk.Picture] = None
+        self.category_badge: Optional[Gtk.Label] = None
+        self._base_meta = f"{format_size(clip.size)} · {format_when(clip.mtime)}"
+
+        self.child = Gtk.FlowBoxChild()
+        self.child.add_css_class("clip-flow-child")
+        self.child.set_can_focus(False)
+        self.child.set_valign(Gtk.Align.START)
+        self.child.set_halign(Gtk.Align.START)
+        self.child.set_hexpand(False)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.add_css_class("clip-card")
+        card.set_size_request(300, -1)
+        card.set_hexpand(False)
+        card.set_halign(Gtk.Align.START)
+        self.card = card
+
+        # Thumbnail button with overlays (play icon + duration badge).
+        self.thumb_overlay = Gtk.Overlay()
+        self.thumb_overlay.set_hexpand(True)
+        self.thumb_overlay.set_vexpand(True)
+        self.thumb_overlay.set_size_request(300, 168)
+        self._set_placeholder()
+
+        thumb_btn = Gtk.Button()
+        thumb_btn.add_css_class("clip-thumb-button")
+        thumb_btn.set_hexpand(True)
+        thumb_btn.set_child(self.thumb_overlay)
+        thumb_btn.set_tooltip_text(f"Play {clip.name}")
+        thumb_btn.connect("clicked", lambda *_: window._play_clip(clip))
+        card.append(thumb_btn)
+
+        play_box = Gtk.Box()
+        play_box.add_css_class("play-badge")
+        play_box.set_halign(Gtk.Align.CENTER)
+        play_box.set_valign(Gtk.Align.CENTER)
+        play_box.set_can_target(False)
+        play_icon = Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
+        play_icon.set_pixel_size(28)
+        play_box.append(play_icon)
+        self.thumb_overlay.add_overlay(play_box)
+
+        if clip.category:
+            category_badge = Gtk.Label(label=clip.category)
+            category_badge.add_css_class("clip-category-badge")
+            category_badge.set_halign(Gtk.Align.START)
+            category_badge.set_valign(Gtk.Align.START)
+            category_badge.set_margin_start(8)
+            category_badge.set_margin_top(8)
+            category_badge.set_can_target(False)
+            category_badge.set_tooltip_text(f"Category: {clip.category}")
+            self.category_badge = category_badge
+            self.thumb_overlay.add_overlay(category_badge)
+
+        self.badge = Gtk.Label(label="")
+        self.badge.add_css_class("clip-badge")
+        self.badge.set_halign(Gtk.Align.END)
+        self.badge.set_valign(Gtk.Align.END)
+        self.badge.set_margin_end(8)
+        self.badge.set_margin_bottom(8)
+        self.badge.set_can_target(False)
+        self.badge.set_visible(False)
+        self.thumb_overlay.add_overlay(self.badge)
+
+        # Info body.
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        body.set_margin_top(10)
+        body.set_margin_bottom(8)
+        body.set_margin_start(12)
+        body.set_margin_end(12)
+
+        name_label = Gtk.Label(label=clip.name)
+        name_label.add_css_class("clip-name")
+        name_label.set_xalign(0.0)
+        name_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        name_label.set_max_width_chars(28)
+        name_label.set_tooltip_text(clip.name)
+        body.append(name_label)
+
+        self.meta_label = Gtk.Label(label=self._base_meta)
+        self.meta_label.add_css_class("clip-meta")
+        self.meta_label.set_xalign(0.0)
+        body.append(self.meta_label)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        actions.set_margin_top(6)
+
+        play_btn = Gtk.Button()
+        play_btn.add_css_class("flat")
+        play_btn.set_tooltip_text("Play clip")
+        play_content = Adw.ButtonContent()
+        play_content.set_icon_name("media-playback-start-symbolic")
+        play_content.set_label("Play")
+        play_btn.set_child(play_content)
+        play_btn.connect("clicked", lambda *_: window._play_clip(clip))
+        actions.append(play_btn)
+
+        move_btn = Gtk.Button.new_from_icon_name("folder-symbolic")
+        move_btn.add_css_class("flat")
+        move_btn.set_tooltip_text("Move to category")
+        move_btn.connect("clicked", lambda *_: window._prompt_move_clip(clip))
+        actions.append(move_btn)
+
+        folder_btn = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        folder_btn.add_css_class("flat")
+        folder_btn.set_tooltip_text("Open clips folder")
+        folder_btn.connect("clicked", lambda *_: window._open_clips_folder())
+        actions.append(folder_btn)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        actions.append(spacer)
+
+        delete_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+        delete_btn.add_css_class("flat")
+        delete_btn.set_tooltip_text("Delete clip")
+        delete_btn.connect("clicked", lambda *_: window._confirm_delete(clip))
+        actions.append(delete_btn)
+
+        body.append(actions)
+        card.append(body)
+        self.revealer = Gtk.Revealer()
+        self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.revealer.set_transition_duration(220)
+        self.revealer.set_reveal_child(False)
+        self.revealer.set_hexpand(False)
+        self.revealer.set_halign(Gtk.Align.START)
+        self.revealer.set_child(card)
+        self.child.set_child(self.revealer)
+
+    def reveal(self) -> None:
+        self.revealer.set_reveal_child(True)
+
+    def _set_placeholder(self) -> None:
+        placeholder = Gtk.Box()
+        placeholder.add_css_class("thumb-placeholder")
+        placeholder.set_halign(Gtk.Align.FILL)
+        placeholder.set_valign(Gtk.Align.FILL)
+        placeholder.set_hexpand(True)
+        placeholder.set_vexpand(True)
+        icon = Gtk.Image.new_from_icon_name("video-x-generic-symbolic")
+        icon.set_pixel_size(52)
+        icon.add_css_class("dim")
+        icon.set_halign(Gtk.Align.CENTER)
+        icon.set_valign(Gtk.Align.CENTER)
+        icon.set_hexpand(True)
+        icon.set_vexpand(True)
+        placeholder.append(icon)
+        self.thumb_overlay.set_child(placeholder)
+
+    def set_meta(self, duration: Optional[float], thumb: Optional[Path]) -> None:
+        self.duration = duration
+        parts: list[str] = []
+        if duration is not None:
+            parts.append(format_duration(duration))
+        parts.append(self._base_meta)
+        self.meta_label.set_label(" · ".join(parts))
+        if duration is not None:
+            self.badge.set_label(format_duration(duration))
+            self.badge.set_visible(True)
+        if thumb is not None:
+            try:
+                texture = Gdk.Texture.new_from_filename(str(thumb))
+            except (GLib.Error, OSError) as exc:
+                _log_gui(f"Could not load thumbnail {thumb}: {exc}")
+                return
+            self._texture = texture
+            picture = Gtk.Picture()
+            picture.set_paintable(texture)
+            picture.set_content_fit(Gtk.ContentFit.COVER)
+            picture.set_can_shrink(True)
+            picture.set_hexpand(True)
+            picture.set_vexpand(True)
+            picture.set_halign(Gtk.Align.FILL)
+            picture.set_valign(Gtk.Align.FILL)
+            picture.set_size_request(300, 168)
+            self.picture = picture
+            self.thumb_overlay.set_child(picture)
+            _fade_in(picture)
+
+
+# ----------------------------------------------------------------- window
+class GalleryWindow(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application):
+        super().__init__(application=app)
+        self.set_title("Clippiz")
+        self.add_css_class("app-window")
+        self.set_default_size(1120, 760)
+        self.set_size_request(700, 500)
+
+        try:
+            paths.ensure_dirs()
+        except OSError:
+            pass
+        self._cfg = config.load_config()
+
+        self._closed = False
+        self._saving = False
+        self._retrying = False
+        self._stopping = False
+        self._status: Optional[dict] = None
+        self._status_error: Optional[str] = None
+        self._clips: list[Clip] = []
+        self._all_clips: list[Clip] = []
+        self._categories: list[str] = []
+        self._active_category = ALL_CATEGORY
+        self._clip_sig: Any = None
+        self._dialog_win = None
+        self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
+        self._meta_cache: dict[tuple[str, int, int], tuple[Optional[float], Optional[Path]]] = {}
+        self._pending_jobs: set[tuple[str, int, int]] = set()
+        self._thumb_sem = threading.Semaphore(2)
+        self._poll_wake = threading.Event()
+        self._settings_win = None
+        self._player_win = None
+
+        _install_css()
+        self._build_ui()
+        self._install_actions_and_shortcuts()
+        self._update_cfg_dependent_ui()
+        self._apply_status(None, None, initial=True)
+
+        self.connect("close-request", self._on_close_request)
+        GLib.timeout_add(200, self._bootstrap)
+        GLib.timeout_add(1500, self._tick)
+
+    # ------------------------------------------------------------- UI build
+    def _build_ui(self) -> None:
+        header = Adw.HeaderBar()
+        header.add_css_class("app-header")
+        # The app name lives in the left start box; avoid a duplicate centered title.
+        header.set_title_widget(Gtk.Box())
+
+        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+        title_box.set_valign(Gtk.Align.CENTER)
+        title_box.append(theme.make_app_logo(28))
+        title_label = Gtk.Label(label="Clippiz")
+        title_label.add_css_class("app-header-title")
+        title_box.append(title_label)
+        refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
+        refresh_btn.add_css_class("flat")
+        refresh_btn.set_valign(Gtk.Align.CENTER)
+        refresh_btn.set_tooltip_text("Refresh clips (F5)")
+        refresh_btn.connect("clicked", lambda *_: self._on_refresh())
+        title_box.append(refresh_btn)
+        header.pack_start(title_box)
+
+        self._settings_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
+        self._settings_btn.set_tooltip_text("Settings")
+        self._settings_btn.connect("clicked", lambda *_: self._open_settings())
+        header.pack_end(self._settings_btn)
+
+        self._save_btn = Gtk.Button()
+        self._save_btn.add_css_class("suggested-action")
+        save_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        save_icon = Gtk.Image.new_from_icon_name("media-record-symbolic")
+        self._save_label = Gtk.Label(label="Save Clip")
+        save_box.append(save_icon)
+        save_box.append(self._save_label)
+        self._save_btn.set_child(save_box)
+        self._save_btn.connect("clicked", lambda *_: self._on_save())
+        header.pack_end(self._save_btn)
+
+        # Status bar.
+        status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        status_bar.add_css_class("status-bar")
+        status_bar.set_margin_top(5)
+        status_bar.set_margin_bottom(5)
+        status_bar.set_margin_start(16)
+        status_bar.set_margin_end(16)
+        self._status_bar = status_bar
+
+        self._dot = Gtk.Label(label="●")
+        self._dot.add_css_class("status-dot")
+        status_bar.append(self._dot)
+
+        self._status_label = Gtk.Label(label="")
+        self._status_label.add_css_class("status-message")
+        self._status_label.set_xalign(0.0)
+        self._status_label.set_hexpand(True)
+        self._status_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self._status_label.set_single_line_mode(True)
+        status_bar.append(self._status_label)
+
+        self._spinner = Gtk.Spinner()
+        self._spinner.set_visible(False)
+        status_bar.append(self._spinner)
+
+        self._stop_btn = Gtk.Button(label="Stop capture")
+        self._stop_btn.add_css_class("flat")
+        self._stop_btn.set_tooltip_text(
+            "Stop recording and clear the current replay buffer"
+        )
+        self._stop_btn.set_visible(False)
+        self._stop_btn.connect("clicked", lambda *_: self._on_stop_capture())
+        status_bar.append(self._stop_btn)
+
+        self._retry_btn = Gtk.Button(label="Retry capture")
+        self._retry_btn.add_css_class("flat")
+        self._retry_btn.set_visible(False)
+        self._retry_btn.connect("clicked", lambda *_: self._on_retry())
+        status_bar.append(self._retry_btn)
+
+        self._hotkey_hint = Gtk.Label(label="")
+        self._hotkey_hint.add_css_class("hotkey-hint")
+        self._hotkey_hint.set_tooltip_text("Save clip hotkey")
+        status_bar.append(self._hotkey_hint)
+
+        # "Hotkey not enabled in niri" banner.
+        self._hotkey_banner = Gtk.Revealer()
+        self._hotkey_banner.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self._hotkey_banner.set_transition_duration(220)
+        banner_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        banner_box.add_css_class("hotkey-banner")
+        banner_box.set_margin_top(6)
+        banner_box.set_margin_bottom(6)
+        banner_box.set_margin_start(12)
+        banner_box.set_margin_end(12)
+        warn_icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        banner_box.append(warn_icon)
+        banner_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        banner_text.set_hexpand(True)
+        self._hotkey_banner_label = Gtk.Label(label="")
+        self._hotkey_banner_label.add_css_class("hotkey-banner-title")
+        self._hotkey_banner_label.set_xalign(0.0)
+        self._hotkey_banner_detail = Gtk.Label(
+            label="Copy the include line into your niri config to enable it."
+        )
+        self._hotkey_banner_detail.add_css_class("hotkey-banner-detail")
+        self._hotkey_banner_detail.set_xalign(0.0)
+        self._hotkey_banner_detail.set_ellipsize(Pango.EllipsizeMode.END)
+        banner_text.append(self._hotkey_banner_label)
+        banner_text.append(self._hotkey_banner_detail)
+        banner_box.append(banner_text)
+        copy_btn = Gtk.Button(label="Copy include line")
+        copy_btn.add_css_class("pill")
+        copy_btn.add_css_class("suggested-action")
+        copy_btn.connect("clicked", lambda *_: self._copy_include_line())
+        banner_box.append(copy_btn)
+        setup_btn = Gtk.Button(label="Open settings")
+        setup_btn.add_css_class("flat")
+        setup_btn.connect("clicked", lambda *_: self._open_settings())
+        banner_box.append(setup_btn)
+        self._hotkey_banner.set_child(banner_box)
+
+        # Library title and clip count make the content area feel intentional
+        # even before the first recording is saved.
+        library_heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        library_heading.add_css_class("library-heading")
+        title_stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        library_title = Gtk.Label(label="Your clips")
+        library_title.add_css_class("library-title")
+        library_title.set_xalign(0.0)
+        self._library_title = library_title
+        library_subtitle = Gtk.Label(label="Recent moments saved from your replay buffer")
+        library_subtitle.add_css_class("library-subtitle")
+        library_subtitle.set_xalign(0.0)
+        self._library_subtitle = library_subtitle
+        title_stack.append(library_title)
+        title_stack.append(library_subtitle)
+        library_heading.append(title_stack)
+        count_spacer = Gtk.Box()
+        count_spacer.set_hexpand(True)
+        library_heading.append(count_spacer)
+        self._clip_count_label = Gtk.Label(label="0 clips")
+        self._clip_count_label.add_css_class("library-count")
+        library_heading.append(self._clip_count_label)
+
+        # Category filter chips + New category button.
+        category_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        category_wrap.set_margin_start(20)
+        category_wrap.set_margin_end(20)
+        category_wrap.set_margin_bottom(6)
+        self._category_chips = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
+        )
+        category_scroller = Gtk.ScrolledWindow()
+        category_scroller.set_policy(
+            Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER
+        )
+        category_scroller.set_propagate_natural_height(True)
+        category_scroller.set_min_content_height(38)
+        category_scroller.set_max_content_height(46)
+        category_scroller.set_hexpand(True)
+        category_scroller.set_child(self._category_chips)
+        category_wrap.append(category_scroller)
+
+        self._new_category_btn = Gtk.Button()
+        self._new_category_btn.add_css_class("category-chip")
+        new_cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        new_cat_icon = Gtk.Image.new_from_icon_name("list-add-symbolic")
+        new_cat_icon.set_pixel_size(14)
+        new_cat_box.append(new_cat_icon)
+        new_cat_box.append(Gtk.Label(label="New category"))
+        self._new_category_btn.set_child(new_cat_box)
+        self._new_category_btn.set_tooltip_text(
+            "Create a category for organizing clips"
+        )
+        self._new_category_btn.connect(
+            "clicked", lambda *_: self._prompt_new_category()
+        )
+        category_wrap.append(self._new_category_btn)
+
+        self._rename_category_btn = Gtk.Button(label="Rename")
+        self._rename_category_btn.add_css_class("flat")
+        self._rename_category_btn.set_tooltip_text("Rename the selected category")
+        self._rename_category_btn.set_visible(False)
+        self._rename_category_btn.connect(
+            "clicked", lambda *_: self._prompt_rename_category()
+        )
+        category_wrap.append(self._rename_category_btn)
+
+        self._delete_category_btn = Gtk.Button(label="Delete")
+        self._delete_category_btn.add_css_class("flat")
+        self._delete_category_btn.set_tooltip_text(
+            "Delete the selected category (clips move to Uncategorized)"
+        )
+        self._delete_category_btn.set_visible(False)
+        self._delete_category_btn.connect(
+            "clicked", lambda *_: self._prompt_delete_category()
+        )
+        category_wrap.append(self._delete_category_btn)
+
+        # Main area: empty state / clip flow box.
+        self._stack = Gtk.Stack()
+        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self._stack.set_transition_duration(220)
+        self._stack.set_vexpand(True)
+        self._stack.set_hexpand(True)
+
+        self._empty_page = Adw.StatusPage()
+        self._empty_page.set_icon_name("folder-videos-symbolic")
+        self._empty_page.set_title("No clips yet")
+        self._empty_page.set_description("Save a clip to see it here.")
+        empty_btn = Gtk.Button(label="Save Clip")
+        empty_btn.add_css_class("pill")
+        empty_btn.add_css_class("suggested-action")
+        empty_btn.set_halign(Gtk.Align.CENTER)
+        empty_btn.connect("clicked", lambda *_: self._on_save())
+        self._empty_page.set_child(empty_btn)
+        self._stack.add_named(self._empty_page, "empty")
+
+        self._flow = Gtk.FlowBox()
+        self._flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._flow.set_homogeneous(False)
+        self._flow.set_min_children_per_line(1)
+        self._flow.set_max_children_per_line(4)
+        self._flow.set_valign(Gtk.Align.START)
+        self._flow.set_halign(Gtk.Align.FILL)
+        self._flow.set_row_spacing(18)
+        self._flow.set_column_spacing(18)
+        self._flow.set_margin_top(8)
+        self._flow.set_margin_bottom(24)
+        self._flow.set_margin_start(20)
+        self._flow.set_margin_end(20)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(self._flow)
+        scroller.set_vexpand(True)
+        scroller.set_hexpand(True)
+        self._stack.add_named(scroller, "clips")
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(self._hotkey_banner)
+        content.append(library_heading)
+        content.append(category_wrap)
+        content.append(self._stack)
+
+        self._toasts = Adw.ToastOverlay()
+        self._toasts.set_child(content)
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.add_top_bar(status_bar)
+        toolbar.set_content(self._toasts)
+        self.set_content(toolbar)
+
+    def _install_actions_and_shortcuts(self) -> None:
+        try:
+            actions = {
+                "save": lambda *_: self._on_save(),
+                "settings": lambda *_: self._open_settings(),
+                "refresh": lambda *_: self._on_refresh(),
+            }
+            for name, callback in actions.items():
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", callback)
+                self.add_action(action)
+
+            controller = Gtk.ShortcutController()
+            try:
+                controller.set_scope(Gtk.ShortcutScope.GLOBAL)
+            except (AttributeError, TypeError):
+                pass
+            for accel, action_name in (
+                ("<Control>s", "win.save"),
+                ("<Control>comma", "win.settings"),
+                ("F5", "win.refresh"),
+            ):
+                trigger = Gtk.ShortcutTrigger.parse_string(accel)
+                if trigger is None:
+                    continue
+                shortcut_action = Gtk.NamedAction.new(action_name)
+                shortcut = Gtk.Shortcut.new(trigger, shortcut_action)
+                controller.add_shortcut(shortcut)
+            self.add_controller(controller)
+        except Exception as exc:  # shortcuts are a nicety, never fatal
+            _log_gui(f"Could not install shortcuts: {exc}")
+
+    # ------------------------------------------------------------ lifecycle
+    def _bootstrap(self) -> bool:
+        if self._closed:
+            return False
+        try:
+            niri.write_binds(self._cfg["hotkey"])
+        except Exception as exc:
+            _log_gui(f"Could not write niri binds: {exc}")
+        self._refresh_hotkey_banner()
+        self._refresh_clips(force=True)
+        self._status_error = None
+        threading.Thread(target=self._poll_loop, daemon=True, name="bm-status").start()
+        return False
+
+    def _on_close_request(self, *_args) -> bool:
+        self._closed = True
+        self._poll_wake.set()
+        if self._settings_win is not None:
+            try:
+                self._settings_win.close()
+            except Exception:
+                pass
+        if self._player_win is not None:
+            try:
+                self._player_win.close()
+            except Exception:
+                pass
+            self._player_win = None
+        return False
+
+    def _tick(self) -> bool:
+        if self._closed:
+            return False
+        self._refresh_clips(force=False)
+        return True
+
+    def _post(self, callback: Callable[..., Any], *args: Any) -> None:
+        def run() -> bool:
+            if self._closed:
+                return False
+            try:
+                callback(*args)
+            except Exception as exc:  # noqa: BLE001 - UI errors go to gui.log
+                _log_gui(f"Error in UI callback {getattr(callback, '__name__', callback)}: {exc!r}")
+            return False
+
+        GLib.idle_add(run)
+
+    def _toast(self, text: str, timeout: int = 3000) -> None:
+        try:
+            toast = Adw.Toast.new(text)
+            toast.set_timeout(timeout)
+            self._toasts.add_toast(toast)
+        except Exception as exc:
+            _log_gui(f"Toast failed: {exc}")
+
+    # ------------------------------------------------------- config/helpers
+    def _capture_source_display(self, status: dict) -> str:
+        mode = status.get("capture_mode") or self._cfg.get("capture_mode") or "fullscreen"
+        if mode == "window":
+            app = str(
+                status.get("capture_window_app_id")
+                or self._cfg.get("capture_window_app_id")
+                or ""
+            ).strip()
+            title = str(
+                status.get("capture_window_title")
+                or self._cfg.get("capture_window_title")
+                or ""
+            ).strip()
+            if app and title and title.casefold() != app.casefold():
+                target = f"{app} — {title}"
+            else:
+                target = title or app
+            return f"Window: {target}" if target else "Specific App/Game"
+        source = str(
+            status.get("capture_source")
+            or self._cfg.get("capture_source")
+            or "portal"
+        )
+        if source == "portal":
+            return "Full Screen (Portal picker)"
+        if source == "screen":
+            return "Full Screen (First monitor)"
+        if source.startswith("monitor:"):
+            return f"Full Screen ({source.split(':', 1)[1]})"
+        return "Full Screen"
+
+    def _update_cfg_dependent_ui(self) -> None:
+        cfg = self._cfg
+        hotkey = str(cfg.get("hotkey") or "")
+        buffer_seconds = int(cfg.get("buffer_seconds") or 0)
+        self._hotkey_hint.set_label(hotkey)
+        self._hotkey_hint.set_tooltip_text(f"Save clip hotkey: {hotkey}")
+        self._save_btn.set_tooltip_text(
+            f"Save the last {buffer_seconds} seconds (hotkey: {hotkey})"
+        )
+        self._empty_page.set_description(
+            f"Press {hotkey} or click Save Clip during a game to save the last "
+            f"{buffer_seconds} seconds. Saved clips show up here."
+        )
+
+    def _refresh_hotkey_banner(self) -> None:
+        try:
+            status = niri.status()
+            connected = bool(status.get("connected"))
+        except Exception as exc:
+            _log_gui(f"Could not read niri status: {exc}")
+            connected = True
+        if connected:
+            self._hotkey_banner.set_reveal_child(False)
+            return
+        hotkey = str(self._cfg.get("hotkey") or "")
+        self._hotkey_banner_label.set_label(f"Enable {hotkey} in niri")
+        self._hotkey_banner_detail.set_label(
+            "Copy the include line into ~/.config/niri/config.kdl to activate it."
+        )
+        self._hotkey_banner.set_tooltip_text(niri.include_line())
+        self._hotkey_banner.set_reveal_child(True)
+
+    def _copy_include_line(self) -> None:
+        try:
+            niri.write_binds(self._cfg["hotkey"])
+        except Exception:
+            pass
+        line = niri.include_line()
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy")
+            return
+        try:
+            clipboard = display.get_clipboard()
+            clipboard.set(GObject.Value(str, line))
+            self._toast("Include line copied — paste it into your niri config.kdl", 4500)
+        except Exception as exc:
+            self._toast(f"Could not copy include line: {exc}")
+
+    # ------------------------------------------------------------- clips
+    def _refresh_clips(self, force: bool = False) -> None:
+        try:
+            paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        all_clips = scan_clips()
+        category_names = categories.list_categories()
+        if (
+            self._active_category not in (ALL_CATEGORY, "")
+            and self._active_category not in category_names
+        ):
+            self._active_category = ALL_CATEGORY
+        if self._active_category == ALL_CATEGORY:
+            clips = list(all_clips)
+        elif self._active_category == "":
+            clips = [c for c in all_clips if not c.category]
+        else:
+            clips = [c for c in all_clips if c.category == self._active_category]
+        sig = (
+            self._active_category,
+            tuple(category_names),
+            tuple((str(c.path), c.mtime_ns, c.size, c.category) for c in all_clips),
+        )
+        if not force and sig == self._clip_sig:
+            return
+        self._clip_sig = sig
+        self._all_clips = all_clips
+        self._categories = category_names
+        self._clips = clips
+        count = len(clips)
+        self._clip_count_label.set_label(
+            f"{count} clip" if count == 1 else f"{count} clips"
+        )
+        self._rebuild_category_bar()
+        self._rebuild_cards()
+
+    def _rebuild_category_bar(self) -> None:
+        child = self._category_chips.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self._category_chips.remove(child)
+            child = next_child
+
+        total = len(self._all_clips)
+        uncategorized = sum(1 for c in self._all_clips if not c.category)
+        category_counts: dict[str, int] = {name: 0 for name in self._categories}
+        for clip in self._all_clips:
+            if clip.category in category_counts:
+                category_counts[clip.category] += 1
+
+        chips: list[tuple[str, str, int]] = [
+            (ALL_CATEGORY, "All clips", total),
+            ("", "Uncategorized", uncategorized),
+        ]
+        for name in self._categories:
+            chips.append((name, name, category_counts.get(name, 0)))
+
+        for value, label, count in chips:
+            button = Gtk.Button(label=f"{label}  {count}")
+            button.add_css_class("category-chip")
+            if value == self._active_category:
+                button.add_css_class("category-chip-active")
+            button.set_tooltip_text(
+                f"Show {'all clips' if value == ALL_CATEGORY else label} ({count})"
+            )
+            button.connect(
+                "clicked",
+                lambda _button, selected=value: self._select_category(selected),
+            )
+            self._category_chips.append(button)
+
+        editable = self._active_category not in (ALL_CATEGORY, "")
+        self._rename_category_btn.set_visible(editable)
+        self._delete_category_btn.set_visible(editable)
+
+    def _select_category(self, value: str) -> None:
+        if value == self._active_category:
+            return
+        self._active_category = value
+        self._refresh_clips(force=False)
+
+    def _rebuild_cards(self) -> None:
+        previous_keys = set(self._cards_by_key)
+        self._cards_by_key = {}
+        child = self._flow.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self._flow.remove(child)
+            child = next_child
+
+        if not self._clips:
+            if not self._all_clips:
+                self._empty_page.set_title("No clips yet")
+                self._empty_page.set_description("Save a clip to see it here.")
+            elif self._active_category == "":
+                self._empty_page.set_title("No uncategorized clips")
+                self._empty_page.set_description(
+                    "Use Move on a clip to move it back here."
+                )
+            else:
+                self._empty_page.set_title(f"No clips in {self._active_category}")
+                self._empty_page.set_description(
+                    "Use Move on a clip to put it in this category."
+                )
+            self._stack.set_visible_child_name("empty")
+            return
+        self._stack.set_visible_child_name("clips")
+
+        for index, clip in enumerate(self._clips):
+            key = clip.cache_key()
+            card = _ClipCard(self, clip)
+            self._cards_by_key[key] = card
+            cached = self._meta_cache.get(key)
+            if cached is not None:
+                card.set_meta(cached[0], cached[1])
+            else:
+                self._schedule_meta_job(clip, key)
+            self._flow.insert(card.child, -1)
+            if key in previous_keys:
+                card.reveal()
+            else:
+                delay_ms = min(index * 45, 270) if _animations_enabled() else 0
+                GLib.timeout_add(delay_ms, self._reveal_card, card)
+
+    def _reveal_card(self, card: _ClipCard) -> bool:
+        if not self._closed and card.child.get_parent() is self._flow:
+            card.reveal()
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_meta_job(self, clip: Clip, key: tuple[str, int, int]) -> None:
+        if key in self._pending_jobs:
+            return
+        self._pending_jobs.add(key)
+
+        def worker() -> None:
+            try:
+                with self._thumb_sem:
+                    if self._closed:
+                        return
+                    duration = probe_duration(clip.path)
+                    thumb_path = thumbnail_cache_path(clip)
+                    thumb: Optional[Path] = None
+                    try:
+                        if thumb_path.exists() and thumb_path.stat().st_size > 0:
+                            thumb = thumb_path
+                    except OSError:
+                        thumb = None
+                    if thumb is None and not self._closed:
+                        thumb = generate_thumbnail(clip.path, thumb_path, duration)
+                    if self._closed:
+                        return
+                    self._meta_cache[key] = (duration, thumb)
+                self._post(self._meta_ready, key)
+            except Exception as exc:  # noqa: BLE001
+                _log_gui(f"Metadata job failed for {clip.name}: {exc!r}")
+            finally:
+                self._pending_jobs.discard(key)
+
+        threading.Thread(target=worker, daemon=True, name="bm-meta").start()
+
+    def _meta_ready(self, key: tuple[str, int, int]) -> None:
+        meta = self._meta_cache.get(key)
+        card = self._cards_by_key.get(key)
+        if meta is None or card is None:
+            return
+        card.set_meta(meta[0], meta[1])
+
+    def _remove_cached_files(self, clip: Clip) -> None:
+        try:
+            thumbnail_cache_path(clip).unlink()
+        except OSError:
+            pass
+        stale = [k for k in self._meta_cache if k[0] == str(clip.path)]
+        for key in stale:
+            self._meta_cache.pop(key, None)
+
+    # ----------------------------------------------------------- categories
+    def _set_dialog(self, dialog: Adw.Window) -> None:
+        if self._dialog_win is not None:
+            try:
+                self._dialog_win.close()
+            except Exception:
+                pass
+        self._dialog_win = dialog
+
+        def on_close(dlg: Gtk.Window, *_args: Any) -> bool:
+            if self._dialog_win is dlg:
+                self._dialog_win = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        dialog.present()
+
+    def _prompt_new_category(self, then_move_clip: Optional[Clip] = None) -> None:
+        dialog = Adw.Window()
+        dialog.set_title("New category")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(440, -1)
+        dialog.set_resizable(False)
+
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        create_btn = Gtk.Button(label="Create")
+        create_btn.add_css_class("suggested-action")
+        header.pack_end(create_btn)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(18)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        entry_list = Gtk.ListBox()
+        entry_list.add_css_class("boxed-list")
+        entry_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        entry = Adw.EntryRow()
+        entry.set_title("Category name")
+        entry.set_show_apply_button(False)
+        entry_list.append(entry)
+        box.append(entry_list)
+        hint = Gtk.Label(
+            label=(
+                "Categories are folders inside clips/. After creating one, use "
+                "Move on a clip to put it into a category."
+            )
+        )
+        hint.set_xalign(0.0)
+        hint.set_wrap(True)
+        hint.add_css_class("dim")
+        box.append(hint)
+        error_label = Gtk.Label()
+        error_label.add_css_class("dialog-error")
+        error_label.set_xalign(0.0)
+        error_label.set_wrap(True)
+        error_label.set_visible(False)
+        box.append(error_label)
+
+        def do_create(*_args: Any) -> None:
+            try:
+                name = categories.create_category(entry.get_text())
+            except (ValueError, FileExistsError, OSError) as exc:
+                error_label.set_label(str(exc))
+                error_label.set_visible(True)
+                entry.grab_focus()
+                return
+            if self._dialog_win is dialog:
+                self._dialog_win = None
+            dialog.close()
+            if then_move_clip is not None:
+                self._active_category = name
+                self._move_clip_to(then_move_clip, name)
+            else:
+                self._active_category = name
+                self._toast(f"Category created — {name}", 3000)
+                self._refresh_clips(force=True)
+
+        create_btn.connect("clicked", do_create)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(box)
+        dialog.set_content(toolbar)
+        self._set_dialog(dialog)
+        entry.grab_focus()
+
+    def _prune_category_cache(self, category_name: str) -> None:
+        prefix = str(paths.CLIPS_DIR / category_name) + os.sep
+        for key in list(self._meta_cache):
+            if key[0].startswith(prefix):
+                self._meta_cache.pop(key, None)
+
+    def _prompt_rename_category(self) -> None:
+        old_name = self._active_category
+        if old_name in (ALL_CATEGORY, ""):
+            self._toast("Select a category first to rename it", 3000)
+            return
+        dialog = Adw.Window()
+        dialog.set_title("Rename category")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(440, -1)
+        dialog.set_resizable(False)
+
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        rename_btn = Gtk.Button(label="Rename")
+        rename_btn.add_css_class("suggested-action")
+        header.pack_end(rename_btn)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(18)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        entry_list = Gtk.ListBox()
+        entry_list.add_css_class("boxed-list")
+        entry_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        entry = Adw.EntryRow()
+        entry.set_title("Category name")
+        entry.set_text(old_name)
+        entry.set_show_apply_button(False)
+        entry_list.append(entry)
+        box.append(entry_list)
+        hint = Gtk.Label(label="Clips inside this category stay in it; only the category name changes.")
+        hint.set_xalign(0.0)
+        hint.set_wrap(True)
+        hint.add_css_class("dim")
+        box.append(hint)
+        error_label = Gtk.Label()
+        error_label.add_css_class("dialog-error")
+        error_label.set_xalign(0.0)
+        error_label.set_wrap(True)
+        error_label.set_visible(False)
+        box.append(error_label)
+
+        def do_rename(*_args: Any) -> None:
+            ok, err = self._rename_category(old_name, entry.get_text())
+            if not ok:
+                error_label.set_label(err)
+                error_label.set_visible(True)
+                entry.grab_focus()
+                return
+            if self._dialog_win is dialog:
+                self._dialog_win = None
+            dialog.close()
+
+        rename_btn.connect("clicked", do_rename)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(box)
+        dialog.set_content(toolbar)
+        self._set_dialog(dialog)
+        entry.grab_focus()
+
+    def _rename_category(self, old_name: str, new_name: str) -> tuple[bool, str]:
+        try:
+            renamed = categories.rename_category(old_name, new_name)
+        except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+            return False, str(exc)
+        if self._active_category == old_name:
+            self._active_category = renamed
+        self._prune_category_cache(old_name)
+        self._toast(f"Renamed category to {renamed}", 3000)
+        self._refresh_clips(force=True)
+        return True, ""
+
+    def _prompt_delete_category(self) -> None:
+        name = self._active_category
+        if name in (ALL_CATEGORY, ""):
+            self._toast("Select a category first to delete it", 3000)
+            return
+        count = sum(1 for clip in self._all_clips if clip.category == name)
+        dialog = Gtk.AlertDialog()
+        dialog.set_message(f"Delete category “{name}”?")
+        if count:
+            noun = "clip" if count == 1 else "clips"
+            dialog.set_detail(
+                f"{count} {noun} inside will be moved to Uncategorized. "
+                "Clips are not deleted."
+            )
+        else:
+            dialog.set_detail("This empty category will be removed.")
+        dialog.set_buttons(["Cancel", "Delete category"])
+        dialog.set_cancel_button(0)
+        dialog.set_default_button(0)
+        dialog.set_modal(True)
+        try:
+            dialog.choose(self, None, self._on_delete_category_response, name)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not show delete dialog: {exc}")
+
+    def _on_delete_category_response(
+        self, dialog: Gtk.AlertDialog, result: Gio.AsyncResult, name: str
+    ) -> None:
+        try:
+            response = dialog.choose_finish(result)
+        except GLib.Error:
+            return
+        if response != 1:
+            return
+        ok, err = self._delete_category(name)
+        if not ok:
+            self._toast(f"Could not delete category: {err}", 5000)
+
+    def _delete_category(self, name: str) -> tuple[bool, str]:
+        try:
+            moved = categories.delete_category(name)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            return False, str(exc)
+        if self._active_category == name:
+            self._active_category = ALL_CATEGORY
+        self._prune_category_cache(name)
+        if moved:
+            noun = "clip" if len(moved) == 1 else "clips"
+            self._toast(
+                f"Moved {len(moved)} {noun} to Uncategorized and deleted category {name}",
+                4500,
+            )
+        else:
+            self._toast(f"Deleted category {name}", 3000)
+        self._refresh_clips(force=True)
+        return True, ""
+
+    def _prompt_move_clip(self, clip: Clip) -> None:
+        if not clip.path.exists():
+            self._toast("Clip file no longer exists")
+            self._refresh_clips(force=True)
+            return
+        dialog = Adw.Window()
+        dialog.set_title("Move clip")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(460, 560)
+
+        header = Adw.HeaderBar()
+        close_btn = Gtk.Button(label="Close")
+        close_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(close_btn)
+
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup()
+        group.set_title("Move to category")
+        group.set_description(clip.name)
+
+        destinations: list[str] = [""] + [
+            name for name in categories.list_categories() if name != clip.category
+        ]
+        if clip.category:
+            destinations.append(clip.category)
+
+        for dest in destinations:
+            row = Adw.ActionRow()
+            row.set_title(dest if dest else "Uncategorized")
+            if dest == clip.category:
+                row.set_subtitle("Current category")
+                row.set_activatable(False)
+                row.set_sensitive(False)
+            else:
+                row.set_subtitle("Move here")
+                row.set_activatable(True)
+                arrow = Gtk.Image.new_from_icon_name("go-next-symbolic")
+                arrow.add_css_class("dim")
+                row.add_suffix(arrow)
+                row.connect(
+                    "activated",
+                    lambda _row, target=dest, dlg=dialog: self._move_from_dialog(
+                        dlg, clip, target
+                    ),
+                )
+            group.add(row)
+
+        new_row = Adw.ActionRow()
+        new_row.set_title("New category…")
+        new_row.set_subtitle("Create a category and move this clip into it")
+        new_row.set_activatable(True)
+        plus = Gtk.Image.new_from_icon_name("list-add-symbolic")
+        plus.add_css_class("dim")
+        new_row.add_suffix(plus)
+        new_row.connect(
+            "activated",
+            lambda _row, dlg=dialog: self._new_category_for_clip(dlg, clip),
+        )
+        group.add(new_row)
+
+        page.add(group)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(page)
+        dialog.set_content(toolbar)
+        self._set_dialog(dialog)
+
+    def _move_from_dialog(self, dialog: Adw.Window, clip: Clip, target: str) -> None:
+        if self._dialog_win is dialog:
+            self._dialog_win = None
+        dialog.close()
+        self._move_clip_to(clip, target)
+
+    def _new_category_for_clip(self, dialog: Adw.Window, clip: Clip) -> None:
+        if self._dialog_win is dialog:
+            self._dialog_win = None
+        dialog.close()
+        self._prompt_new_category(then_move_clip=clip)
+
+    def _move_clip_to(self, clip: Clip, category: str) -> bool:
+        try:
+            new_path = categories.move_clip(clip.path, category or None)
+        except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+            self._toast(f"Could not move {clip.name}: {exc}", 5000)
+            return False
+        if new_path != clip.path:
+            self._remove_cached_files(clip)
+        dest_label = category or "Uncategorized"
+        self._toast(f"Moved {clip.name} to {dest_label}", 3000)
+        self._refresh_clips(force=True)
+        return True
+
+    # --------------------------------------------------------- clip actions
+    def _play_clip(self, clip: Clip) -> None:
+        if not clip.path.exists():
+            self._toast("Clip file no longer exists")
+            self._refresh_clips(force=True)
+            return
+        if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+            if self._player_win is not None:
+                try:
+                    self._player_win.close()
+                except Exception:
+                    pass
+                self._player_win = None
+            try:
+                from .player import PlayerWindow
+
+                win = PlayerWindow(clip.path, clip.name, parent=self)
+                self._player_win = win
+
+                def on_player_close(*_args: Any) -> bool:
+                    if self._player_win is win:
+                        self._player_win = None
+                    return False
+
+                win.connect("close-request", on_player_close)
+                win.present()
+                return
+            except Exception as exc:  # noqa: BLE001 - fall back to external player
+                self._player_win = None
+                _log_gui(f"Could not open built-in player: {exc!r}")
+                self._toast(f"Built-in player unavailable: {exc}", 5000)
+        ffplay = shutil.which("ffplay")
+        mpv = shutil.which("mpv")
+        try:
+            paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+            log_fh = open(paths.LOG_DIR / "ffplay.log", "ab", buffering=0)
+        except OSError:
+            log_fh = None
+        try:
+            if ffplay:
+                cmd = [
+                    ffplay,
+                    "-autoexit",
+                    "-loglevel",
+                    "error",
+                    "-window_title",
+                    f"Clippiz — {clip.name}",
+                    str(clip.path),
+                ]
+            elif mpv:
+                cmd = [mpv, f"--title=Clippiz — {clip.name}", str(clip.path)]
+            elif shutil.which("xdg-open"):
+                cmd = ["xdg-open", str(clip.path)]
+            else:
+                self._toast("No video player found (ffplay or mpv is needed)")
+                return
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh if log_fh is not None else subprocess.DEVNULL,
+                stderr=subprocess.STDOUT if log_fh is not None else subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not start player: {exc}")
+            return
+        finally:
+            if log_fh is not None:
+                try:
+                    log_fh.close()
+                except OSError:
+                    pass
+        self._toast(f"Playing {clip.name}", 2000)
+
+        def watch() -> None:
+            try:
+                rc = proc.wait()
+            except OSError:
+                return
+            if rc not in (0, None) and not self._closed:
+                self._post(
+                    self._toast,
+                    f"Player exited with code {rc} (see logs/ffplay.log)",
+                    4000,
+                )
+
+        threading.Thread(target=watch, daemon=True, name="bm-ffplay-watch").start()
+
+    def _open_clips_folder(self) -> None:
+        try:
+            paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.CLIPS_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open clips folder: {exc}")
+
+    def _confirm_delete(self, clip: Clip) -> None:
+        dialog = Gtk.AlertDialog()
+        dialog.set_message("Delete clip?")
+        dialog.set_detail(f"{clip.name} will be permanently deleted.")
+        dialog.set_buttons(["Cancel", "Delete"])
+        dialog.set_cancel_button(0)
+        dialog.set_default_button(0)
+        dialog.set_modal(True)
+        try:
+            dialog.choose(self, None, self._on_delete_response, clip)
+        except Exception as exc:
+            self._toast(f"Could not show delete dialog: {exc}")
+
+    def _on_delete_response(
+        self, dialog: Gtk.AlertDialog, result: Gio.AsyncResult, clip: Clip
+    ) -> None:
+        try:
+            response = dialog.choose_finish(result)
+        except GLib.Error:
+            return
+        if response != 1:
+            return
+        try:
+            if clip.path.exists():
+                clip.path.unlink()
+        except OSError as exc:
+            self._toast(f"Could not delete {clip.name}: {exc}", 5000)
+            return
+        self._remove_cached_files(clip)
+        self._toast(f"Deleted {clip.name}")
+        self._refresh_clips(force=True)
+
+    # --------------------------------------------------------------- saving
+    def _on_save(self) -> None:
+        if self._saving:
+            return
+        self._saving = True
+        self._sync_busy()
+        status_at_click = self._status
+
+        def worker() -> None:
+            error: Optional[str] = None
+            clip: Optional[dict] = None
+            try:
+                status = status_at_click
+                if status is None:
+                    if NO_AUTOSTART:
+                        raise client.DaemonUnavailable("Capture daemon is not running")
+                    status = client.ensure_daemon(wait=10.0)
+                    self._post(self._apply_status, status, None)
+                clip = client.request("save", None, timeout=240.0)
+            except Exception as exc:  # noqa: BLE001 - surfaced to the user
+                error = str(exc) or exc.__class__.__name__
+            self._post(self._save_done, clip, error)
+
+        threading.Thread(target=worker, daemon=True, name="bm-save").start()
+
+    def _save_done(self, clip: Optional[dict], error: Optional[str]) -> None:
+        self._saving = False
+        self._sync_busy()
+        if error:
+            self._toast(f"Clip not saved: {error}", 6000)
+        else:
+            name = ""
+            if isinstance(clip, dict):
+                name = str(clip.get("filename") or "")
+                if not name and clip.get("path"):
+                    name = Path(str(clip["path"])).name
+            self._toast(f"Clip saved — {name}" if name else "Clip saved", 4000)
+            self._refresh_clips(force=True)
+        self._poll_wake.set()
+
+    def _sync_busy(self) -> None:
+        status_saving = bool(self._status and self._status.get("save_in_progress"))
+        busy = self._saving or status_saving
+        stopped = bool(self._status and self._status.get("state") == "stopped")
+        try:
+            self._save_btn.set_sensitive(not busy and not self._stopping and not stopped)
+            self._save_label.set_label("Saving…" if busy else "Save Clip")
+            capture_starting = bool(
+                self._status and self._status.get("state") == "starting"
+            )
+            show_spinner = (
+                busy or self._retrying or self._stopping or capture_starting
+            )
+            self._spinner.set_visible(show_spinner)
+            if show_spinner:
+                self._spinner.start()
+            else:
+                self._spinner.stop()
+        except Exception:
+            pass
+
+    # --------------------------------------------------------------- status
+    def _poll_loop(self) -> None:
+        first = True
+        boot_error: Optional[str] = None
+        while not self._closed:
+            status = client.daemon_status(timeout=0.5)
+            if first:
+                first = False
+                if status is None and not NO_AUTOSTART:
+                    try:
+                        # Opening the gallery starts the background daemon
+                        # (tray/hotkey service) but never starts recording by
+                        # itself; the user presses Start capture when ready.
+                        status = client.ensure_daemon(wait=12.0, start_capture=False)
+                    except Exception as exc:  # noqa: BLE001
+                        boot_error = str(exc)
+                        status = None
+            if self._closed:
+                break
+            self._post(self._apply_status, status, boot_error if status is None else None)
+            boot_error = None
+            self._poll_wake.wait(1.0)
+            self._poll_wake.clear()
+
+    def _apply_status(
+        self,
+        status: Optional[dict],
+        error: Optional[str] = None,
+        initial: bool = False,
+    ) -> None:
+        self._status = status
+        self._status_error = error
+        dot = self._dot
+        status_bar = self._status_bar
+        for css in ("running", "starting", "error", "stopped", "offline"):
+            dot.remove_css_class(css)
+            status_bar.remove_css_class(css)
+
+        if status is None:
+            visual_state = "starting" if initial else "offline"
+            dot.add_css_class(visual_state)
+            status_bar.add_css_class(visual_state)
+            if initial:
+                message = "Starting capture service…"
+            elif error:
+                message = f"Capture service error: {error}"
+            else:
+                message = "Capture service is not running"
+            self._status_label.set_label(message)
+            self._status_label.set_tooltip_text(message)
+            self._stop_btn.set_visible(False)
+            if not initial:
+                self._retry_btn.set_label("Start capture")
+                self._retry_btn.set_visible(True)
+                self._retry_btn.set_sensitive(not self._retrying)
+            else:
+                self._retry_btn.set_visible(False)
+            self._sync_busy()
+            return
+
+        state = str(status.get("state") or "unknown")
+        msg = str(status.get("message") or "")
+        last_error = str(status.get("last_error") or "")
+        tooltip = ""
+
+        # Keep config in sync if it was changed externally (e.g. CLI reload).
+        try:
+            sync_keys = (
+                "hotkey",
+                "buffer_seconds",
+                "fps",
+                "encoder",
+                "codec",
+                "capture_mode",
+                "capture_window_id",
+                "capture_window_app_id",
+                "capture_window_title",
+            )
+            if any(
+                status.get(key) is not None and status.get(key) != self._cfg.get(key)
+                for key in sync_keys
+            ):
+                self._cfg = config.load_config()
+                self._update_cfg_dependent_ui()
+                self._refresh_hotkey_banner()
+        except Exception:
+            pass
+
+        if state == "running":
+            dot.add_css_class("running")
+            status_bar.add_css_class("running")
+            uptime = format_uptime(status.get("uptime"))
+            encoder = status.get("encoder") or self._cfg.get("encoder")
+            codec = status.get("codec") or self._cfg.get("codec")
+            buffer_seconds = status.get("buffer_seconds") or self._cfg.get("buffer_seconds")
+            fps = status.get("fps") or self._cfg.get("fps")
+            source_display = self._capture_source_display(status)
+            message = (
+                f"Capturing — {source_display} · {uptime} · "
+                f"{buffer_seconds}s buffer · {fps} fps · {encoder}/{codec}"
+            )
+            if status.get("save_in_progress"):
+                message += " · saving clip…"
+            self._stop_btn.set_visible(True)
+            self._stop_btn.set_sensitive(
+                not self._stopping and not status.get("save_in_progress")
+            )
+            self._retry_btn.set_visible(False)
+        elif state == "starting":
+            dot.add_css_class("starting")
+            status_bar.add_css_class("starting")
+            message = msg or "Starting capture…"
+            self._stop_btn.set_visible(True)
+            self._stop_btn.set_sensitive(
+                not self._stopping and not status.get("save_in_progress")
+            )
+            self._retry_btn.set_visible(False)
+            tooltip = msg
+        elif state == "stopped":
+            dot.add_css_class("stopped")
+            status_bar.add_css_class("stopped")
+            message = msg or "Capture stopped"
+            self._stop_btn.set_visible(False)
+            self._retry_btn.set_label("Start capture")
+            self._retry_btn.set_visible(True)
+            self._retry_btn.set_sensitive(not self._retrying)
+            tooltip = (
+                "Recording is stopped. Click Start capture to choose a screen "
+                "and resume."
+            )
+        elif state == "error":
+            dot.add_css_class("error")
+            status_bar.add_css_class("error")
+            detail = last_error or msg or "Unknown error"
+            if msg and msg.lower() not in detail.lower():
+                message = f"{msg}: {detail}"
+            else:
+                message = detail
+            self._stop_btn.set_visible(False)
+            self._retry_btn.set_label("Retry capture")
+            self._retry_btn.set_visible(True)
+            self._retry_btn.set_sensitive(not self._retrying)
+            tooltip = message
+        else:
+            dot.add_css_class("offline")
+            status_bar.add_css_class("offline")
+            message = msg or f"Capture state: {state}"
+            self._stop_btn.set_visible(False)
+            self._retry_btn.set_label("Start capture")
+            self._retry_btn.set_visible(True)
+            self._retry_btn.set_sensitive(not self._retrying)
+            tooltip = message
+
+        self._status_label.set_label(message)
+        self._status_label.set_tooltip_text(tooltip or message)
+        self._sync_busy()
+
+    def _on_stop_capture(self) -> None:
+        if self._stopping:
+            return
+        if self._status is None:
+            self._toast("Capture service is not running", 3000)
+            return
+        self._stopping = True
+        self._stop_btn.set_sensitive(False)
+        self._sync_busy()
+
+        def worker() -> None:
+            err: Optional[str] = None
+            try:
+                client.request("stop-capture", timeout=20.0)
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc) or exc.__class__.__name__
+            self._post(self._stop_done, err)
+
+        threading.Thread(target=worker, daemon=True, name="bm-stop-capture").start()
+
+    def _stop_done(self, error: Optional[str]) -> None:
+        self._stopping = False
+        if error:
+            self._toast(f"Could not stop capture: {error}", 6000)
+        else:
+            self._toast("Capture stopped — replay buffer cleared", 3500)
+        self._sync_busy()
+        self._poll_wake.set()
+
+    def _on_retry(self) -> None:
+        if self._retrying:
+            return
+        self._retrying = True
+        self._retry_btn.set_sensitive(False)
+        self._sync_busy()
+        status = self._status
+        was_stopped = bool(status and status.get("state") == "stopped")
+
+        def worker() -> None:
+            err: Optional[str] = None
+            try:
+                if status is None:
+                    if NO_AUTOSTART:
+                        raise client.DaemonUnavailable("Capture daemon is not running")
+                    client.ensure_daemon(wait=10.0)
+                else:
+                    client.request("restart", timeout=8.0)
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc) or exc.__class__.__name__
+            self._post(self._retry_done, err, was_stopped)
+
+        threading.Thread(target=worker, daemon=True, name="bm-retry").start()
+
+    def _retry_done(
+        self, error: Optional[str], was_stopped: bool = False
+    ) -> None:
+        self._retrying = False
+        if error:
+            self._toast(f"Could not restart capture: {error}", 6000)
+        elif was_stopped:
+            self._toast("Starting capture — pick a screen if prompted", 3500)
+        else:
+            self._toast("Restarting capture — pick a screen if prompted", 3500)
+        self._sync_busy()
+        self._poll_wake.set()
+
+    # -------------------------------------------------------------- settings
+    def _open_settings(self) -> None:
+        if self._settings_win is not None:
+            try:
+                self._settings_win.present()
+                return
+            except Exception:
+                self._settings_win = None
+        try:
+            from .settings import SettingsWindow
+        except Exception as exc:
+            self._toast(f"Could not open settings: {exc}", 6000)
+            return
+        try:
+            win = SettingsWindow(parent=self, on_applied=self._on_settings_applied)
+            self._settings_win = win
+
+            def on_close(*_args: Any) -> bool:
+                self._settings_win = None
+                return False
+
+            win.connect("close-request", on_close)
+            win.present()
+        except Exception as exc:
+            self._settings_win = None
+            _log_gui(f"Could not build settings window: {exc!r}")
+            self._toast(f"Could not open settings: {exc}", 6000)
+
+    def _on_settings_applied(self, cfg: dict, message: Optional[str]) -> None:
+        try:
+            self._cfg = config.load_config()
+        except Exception:
+            self._cfg = cfg
+        if self._player_win is not None:
+            try:
+                self._player_win.reload_hotkeys(self._cfg)
+            except Exception:
+                pass
+        self._update_cfg_dependent_ui()
+        self._refresh_hotkey_banner()
+        self._refresh_clips(force=False)
+        self._toast(message or "Settings saved", 4000)
+        self._poll_wake.set()
+
+    def _on_refresh(self) -> None:
+        self._refresh_clips(force=True)
+        self._poll_wake.set()
+        self._toast("Clips refreshed", 1500)
+
+
+# ------------------------------------------------------------------- app
+class ClippizApp(Adw.Application):
+    def __init__(self) -> None:
+        flags = (
+            Gio.ApplicationFlags.NON_UNIQUE
+            if NON_UNIQUE
+            else Gio.ApplicationFlags.DEFAULT_FLAGS
+        )
+        super().__init__(application_id=APP_ID, flags=flags)
+        self.window: Optional[GalleryWindow] = None
+
+    def do_activate(self) -> None:
+        if self.window is None:
+            self.window = GalleryWindow(self)
+        self.window.present()
+
+
+def run(argv: Optional[list[str]] = None) -> int:
+    """Launch the gallery window (blocks until it is closed)."""
+    try:
+        paths.ensure_dirs()
+    except OSError:
+        pass
+    app = ClippizApp()
+
+    def on_terminate(*_args: Any) -> bool:
+        # Tray Quit / SIGTERM: close the gallery (and player) cleanly.
+        if app.window is not None:
+            try:
+                app.window.close()
+            except Exception:
+                pass
+        app.quit()
+        return GLib.SOURCE_REMOVE
+
+    try:
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, on_terminate)
+    except Exception:
+        pass
+    return int(app.run(argv if argv is not None else sys.argv[:1]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

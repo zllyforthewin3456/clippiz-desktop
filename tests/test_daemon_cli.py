@@ -1,0 +1,403 @@
+"""CLI and daemon end-to-end tests using a fake gpu-screen-recorder engine.
+
+The fake engine implements just enough of gsr's replay-mode IPC (prints the
+portal-ready log marker, listens on the -ipc socket, answers save-replay
+requests by creating files in -o).  Everything runs with CLIPPIZ_ROOT
+pointing inside tests/tmp, so the real app data, config and portal are never
+touched. notify-send is hidden from PATH to avoid desktop notifications.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parent.parent
+if str(PROJECT / "src") not in sys.path:
+    sys.path.insert(0, str(PROJECT / "src"))
+ENTRYPOINT = PROJECT / "clippiz"
+TESTS_TMP = PROJECT / "tests" / "tmp"
+
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from fake_engine import install_fake_gsr  # noqa: E402
+
+
+class DaemonCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        TESTS_TMP.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix="daemon_e2e_", dir=TESTS_TMP))
+        self.stub_bin = self.root / "stub-bin"
+        self.stub_bin.mkdir()
+        os.symlink(sys.executable, self.stub_bin / "python3")
+        self.env = {
+            **os.environ,
+            "CLIPPIZ_ROOT": str(self.root),
+            "CLIPPIZ_NO_AUTOSTART": "1",
+            "CLIPPIZ_NO_TRAY": "1",
+            "CLIPPIZ_NO_SOUND": "1",
+            "XDG_CONFIG_HOME": str(self.root / "xdg-config"),
+            "PATH": str(self.stub_bin),
+            "FAKE_GSR_ARGS_LOG": str(self.root / "gsr-args.log"),
+            "FAKE_GSR_REQUEST_LOG": str(self.root / "gsr-requests.log"),
+        }
+
+    def tearDown(self) -> None:
+        self._stop_daemon()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    # ------------------------------------------------------------- helpers
+    def _install_fake_gsr(self) -> None:
+        install_fake_gsr(self.root)
+
+    def run_cli(self, *args: str, timeout: float = 30.0) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [str(ENTRYPOINT), *args],
+            cwd=str(PROJECT),
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+
+    def _stop_daemon(self) -> None:
+        sock = self.root / "run" / "daemon.sock"
+        if sock.exists():
+            try:
+                self.run_cli("stop-daemon", timeout=10.0)
+            except Exception:
+                pass
+            deadline = time.monotonic() + 8.0
+            while sock.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+
+    def _status_json(self) -> dict:
+        result = self.run_cli("status", "--json", timeout=10.0)
+        try:
+            return json.loads(result.stdout)
+        except ValueError:
+            return {"_raw": result.stdout, "_stderr": result.stderr, "_rc": result.returncode}
+
+    def _wait_state(self, wanted: tuple[str, ...], timeout: float = 10.0) -> dict:
+        deadline = time.monotonic() + timeout
+        last: dict = {}
+        while time.monotonic() < deadline:
+            last = self._status_json()
+            if last.get("running") is False and "running" in wanted:
+                pass
+            elif last.get("state") in wanted:
+                return last
+            time.sleep(0.2)
+        self.fail(f"daemon did not reach state {wanted}; last status: {last}")
+
+    # --------------------------------------------------------------- tests
+    def test_cli_basics_without_daemon(self) -> None:
+        res = self.run_cli("--version")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("Clippiz", res.stdout)
+
+        res = self.run_cli("include-line")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        include_line = res.stdout.strip()
+        self.assertTrue(include_line.startswith("include optional=true "), include_line)
+        binds = self.root / "integrations" / "niri-binds.kdl"
+        self.assertIn(str(binds), include_line)
+        self.assertTrue(binds.exists())
+        text = binds.read_text(encoding="utf-8")
+        self.assertIn("Mod+Shift+S {", text)
+        self.assertIn(str(ENTRYPOINT), text)
+
+        res = self.run_cli("hotkey-status", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        hk_status = json.loads(res.stdout)
+        self.assertEqual(hk_status["binds_file"], str(binds))
+        self.assertEqual(hk_status["include_line"], include_line)
+
+        res = self.run_cli("status")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("not running", res.stdout.lower())
+        res = self.run_cli("status", "--json")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(json.loads(res.stdout), {"running": False})
+
+        # Empty clips listing: --json must print [] (not human text).
+        res = self.run_cli("clips", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), [])
+        res = self.run_cli("clips")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("No clips in", res.stdout)
+
+        # F1: save auto-starts the daemon.  No engine is installed in this
+        # root, so capture fails fast with a helpful error (rc 1), and the
+        # daemon it spawned is then stopped cleanly below.
+        res = self.run_cli("save", timeout=30.0)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(
+            "Capture is not running" in res.stderr or "gpu-screen-recorder" in res.stderr,
+            res.stderr,
+        )
+        # stops cleanly (whether the failed daemon is still alive or gone)
+        res = self.run_cli("stop-daemon")
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        clips_dir = self.root / "clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        (clips_dir / "Older.mp4").write_bytes(b"x" * 10)
+        time.sleep(0.02)
+        (clips_dir / "Newer.mp4").write_bytes(b"y" * 20)
+        (clips_dir / "not_a_clip.txt").write_text("ignore me", encoding="utf-8")
+        res = self.run_cli("clips", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        listed = json.loads(res.stdout)
+        self.assertEqual([Path(item["name"]).name for item in listed], ["Newer.mp4", "Older.mp4"])
+        self.assertEqual(listed[0]["size"], 20)
+        res = self.run_cli("clips")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("Newer.mp4", res.stdout)
+        self.assertNotIn("not_a_clip.txt", res.stdout)
+
+    def test_save_hotkey_autostarts_daemon(self) -> None:
+        self._install_fake_gsr()
+        res = self.run_cli("save", "--quiet", timeout=40.0)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "")
+        clips = sorted((self.root / "clips").glob("*.mp4"))
+        self.assertTrue(clips, f"clip not saved; stderr={res.stderr}")
+        reqs = [
+            json.loads(line)
+            for line in (self.root / "gsr-requests.log").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(reqs[-1].get("name"), "save-replay")
+        status = self._status_json()
+        self.assertEqual(status.get("state"), "running", status)
+
+    def test_stop_and_start_capture(self) -> None:
+        self._install_fake_gsr()
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        running = self._wait_state(("running",), timeout=10.0)
+        pid1 = running.get("gsr_pid")
+        self.assertTrue(pid1, running)
+
+        stop = self.run_cli("stop-capture", timeout=20.0)
+        self.assertEqual(stop.returncode, 0, stop.stderr + stop.stdout)
+        self.assertIn("Capture stopped", stop.stdout)
+        stopped = self._wait_state(("stopped",), timeout=10.0)
+        self.assertEqual(stopped.get("state"), "stopped")
+        self.assertEqual(stopped.get("message"), "Capture stopped")
+        self.assertIsNone(stopped.get("gsr_pid"), stopped)
+        status_text = self.run_cli("status", timeout=10.0).stdout
+        self.assertIn("Stopped", status_text)
+
+        # Intentional stop must not be mistaken for a crash / auto-recovery.
+        time.sleep(1.8)
+        still = self._status_json()
+        self.assertEqual(still.get("state"), "stopped", still)
+        ps = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=False).stdout
+        lingering = [
+            line for line in ps.splitlines()
+            if str(self.root) in line and "gpu-screen-recorder" in line
+        ]
+        self.assertEqual(lingering, [], f"gsr survived stop-capture: {lingering}")
+
+        # Saving while stopped fails cleanly and does not auto-start anything.
+        saved = self.run_cli("save", "--quiet", timeout=15.0)
+        self.assertEqual(saved.returncode, 1)
+        self.assertIn("Capture is not running", saved.stderr)
+        self.assertEqual(self._status_json().get("state"), "stopped")
+
+        # Changing settings while stopped reloads config without starting capture.
+        cfg_path = self.root / "config" / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["buffer_seconds"] = 35
+        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        reloaded = self.run_cli("reload", timeout=20.0)
+        self.assertEqual(reloaded.returncode, 0, reloaded.stderr)
+        self.assertIn("capture is stopped", reloaded.stdout.lower())
+        after_reload = self._status_json()
+        self.assertEqual(after_reload.get("state"), "stopped", after_reload)
+        self.assertEqual(after_reload.get("buffer_seconds"), 35, after_reload)
+        launches_before = (self.root / "gsr-args.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(launches_before), 1, launches_before)
+
+        # start-capture resumes with the new config.
+        resumed = self.run_cli("start-capture", timeout=15.0)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        running2 = self._wait_state(("running",), timeout=10.0)
+        self.assertNotEqual(running2.get("gsr_pid"), pid1)
+        self.assertEqual(running2.get("buffer_seconds"), 35)
+        launches_after = (self.root / "gsr-args.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(launches_after), 2, launches_after)
+        self.assertIn("-r 35", " ".join(json.loads(launches_after[-1])))
+
+    def test_daemon_recovers_once_after_capture_crash(self) -> None:
+        self._install_fake_gsr()
+        self.env["FAKE_GSR_CRASH_ONCE_FILE"] = str(self.root / "fake-crash-once")
+
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        first = self._wait_state(("running",), timeout=10.0)
+        first_pid = first.get("gsr_pid")
+        self.assertTrue(first_pid, first)
+
+        args_log = self.root / "gsr-args.log"
+        deadline = time.monotonic() + 15.0
+        recovered: dict = {}
+        while time.monotonic() < deadline:
+            launches = args_log.read_text(encoding="utf-8").splitlines() if args_log.exists() else []
+            recovered = self._status_json()
+            if len(launches) >= 2 and recovered.get("state") == "running":
+                break
+            time.sleep(0.2)
+
+        launches = args_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(launches), 2, f"expected one recovery, got {len(launches)} starts")
+        self.assertEqual(recovered.get("state"), "running", recovered)
+        self.assertTrue(recovered.get("gsr_pid"), recovered)
+        self.assertNotEqual(recovered.get("gsr_pid"), first_pid)
+
+    def test_daemon_e2e_fake_engine(self) -> None:
+        self._install_fake_gsr()
+        self.env.pop("CLIPPIZ_NO_SOUND", None)
+        sound_log = self.root / "sound.log"
+        pw_play = self.stub_bin / "pw-play"
+        pw_play.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shlex.quote(str(sound_log)) + "\n",
+            encoding="utf-8",
+        )
+        pw_play.chmod(0o755)
+
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        start_status = json.loads(start.stdout)
+        self.assertTrue(start_status.get("message"))
+
+        running = self._wait_state(("running",), timeout=10.0)
+        self.assertEqual(running["state"], "running")
+        pid1 = running["gsr_pid"]
+        self.assertTrue(pid1)
+
+        # Status note about the niri include line appears only when not connected.
+        status_text = self.run_cli("status", timeout=10.0).stdout
+        self.assertIn("add the niri include line once", status_text)
+        niri_dir = Path(self.env["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        (niri_dir / "config.kdl").write_text(
+            'include optional=true "%s"\n' % (self.root / "integrations" / "niri-binds.kdl"),
+            encoding="utf-8",
+        )
+        status_text = self.run_cli("status", timeout=10.0).stdout
+        self.assertNotIn("add the niri include line once", status_text)
+        self.assertIn("Hotkey:", status_text)
+
+        # Save full buffer.
+        saved = self.run_cli("save", "--quiet", timeout=30.0)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        sound_deadline = time.monotonic() + 3.0
+        while not sound_log.exists() and time.monotonic() < sound_deadline:
+            time.sleep(0.05)
+        self.assertTrue(sound_log.exists(), "clip-saved sound player was not invoked")
+        self.assertIn("chime.wav", sound_log.read_text(encoding="utf-8"))
+        reqs = [json.loads(line) for line in (self.root / "gsr-requests.log").read_text().splitlines()]
+        self.assertEqual(reqs[-1].get("name"), "save-replay")
+        self.assertNotIn("seconds", reqs[-1].get("data", {}) or {})
+
+        saved = self.run_cli("save", "--seconds", "10", timeout=30.0)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        clip_path = Path(saved.stdout.strip().splitlines()[0])
+        self.assertTrue(clip_path.exists(), clip_path)
+        self.assertEqual(clip_path.parent.resolve(), (self.root / "clips").resolve())
+        reqs = [json.loads(line) for line in (self.root / "gsr-requests.log").read_text().splitlines()]
+        self.assertEqual(reqs[-1].get("data", {}).get("seconds"), 10)
+
+        status = self._status_json()
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["last_clip"]["path"], str(clip_path))
+        self.assertEqual(status["hotkey"], "Mod+Shift+S")
+        self.assertEqual(status["buffer_seconds"], 60)
+
+        # Change capture settings + hotkey, then reload.
+        cfg_path = self.root / "config" / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg.update(
+            {
+                "hotkey": "Alt+F9",
+                "buffer_seconds": 45,
+                "codec": "hevc",
+                "rate_mode": "auto",
+                "quality": "ultra",
+                "fps": 30,
+                "save_sound": "pop",
+            }
+        )
+        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+        reload_res = self.run_cli("reload", timeout=25.0)
+        self.assertEqual(reload_res.returncode, 0, reload_res.stderr)
+        self.assertIn("restart", reload_res.stdout.lower())
+
+        running2 = self._wait_state(("running",), timeout=10.0)
+        self.assertNotEqual(running2["gsr_pid"], pid1)
+        self.assertEqual(running2["hotkey"], "Alt+F9")
+        self.assertEqual(running2["buffer_seconds"], 45)
+
+        binds_text = (self.root / "integrations" / "niri-binds.kdl").read_text(encoding="utf-8")
+        self.assertIn("Alt+F9 {", binds_text)
+        self.assertIn(str(ENTRYPOINT), binds_text)
+
+        launches = [json.loads(line) for line in (self.root / "gsr-args.log").read_text().splitlines()]
+        self.assertGreaterEqual(len(launches), 2)
+        second = launches[-1]
+        joined = " ".join(second)
+        self.assertIn("-r 45", joined)
+        self.assertIn("-f 30", joined)
+        self.assertIn("-k hevc", joined)
+        self.assertIn("-bm auto -q ultra", joined)
+        self.assertIn("-w portal -restore-portal-session yes", joined)
+
+        # Save again after reload: new clip in the same folder.
+        saved2 = self.run_cli("save", "15", timeout=30.0)
+        self.assertEqual(saved2.returncode, 0, saved2.stderr)
+        path2 = Path(saved2.stdout.strip().splitlines()[0])
+        self.assertTrue(path2.exists())
+        self.assertNotEqual(path2, clip_path)
+        sound_deadline = time.monotonic() + 3.0
+        while time.monotonic() < sound_deadline:
+            if "pop.wav" in sound_log.read_text(encoding="utf-8"):
+                break
+            time.sleep(0.05)
+        self.assertIn("pop.wav", sound_log.read_text(encoding="utf-8"))
+
+        stop = self.run_cli("stop-daemon", timeout=10.0)
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        sock = self.root / "run" / "daemon.sock"
+        deadline = time.monotonic() + 8.0
+        while sock.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(sock.exists(), "daemon socket should be removed on stop")
+        res = self.run_cli("status", "--json")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(json.loads(res.stdout), {"running": False})
+        # No gsr processes under the isolated root remain.
+        ps = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=False).stdout
+        lingering = [
+            line for line in ps.splitlines()
+            if str(self.root) in line and ("gpu-screen-recorder" in line or "clippiz daemon" in line)
+        ]
+        self.assertEqual(lingering, [], f"lingering processes: {lingering}")
+
+
+if __name__ == "__main__":
+    unittest.main()
