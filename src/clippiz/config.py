@@ -140,9 +140,13 @@ DEFAULTS: dict = {
     "quality": "very_high",  # "medium" | "high" | "very_high" | "ultra"
     "rate_mode": "cbr",     # "cbr" (recommended for replay buffer) | "auto" (QP)
     "bitrate_kbps": 20000,
-    # Audio: desktop output and/or microphone.
+    # Audio: desktop output and/or microphone. Device IDs come from
+    # `gpu-screen-recorder --list-audio-devices`; defaults follow the system
+    # default output/input automatically.
     "audio_output": True,
     "audio_mic": False,
+    "audio_output_device": "default_output",
+    "audio_input_device": "default_input",
     # Built-in player keyboard shortcuts (optional and editable in Settings).
     "player_hotkeys_enabled": True,
     **{
@@ -237,6 +241,20 @@ def _int_in(value: object, low: int, high: int, default: int) -> int:
     return max(low, min(high, number))
 
 
+def _audio_device(value: object, default: str) -> str:
+    if not isinstance(value, str):
+        return default
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > 256
+        or cleaned.startswith("-")
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+    ):
+        return default
+    return cleaned
+
+
 def _bool(value: object, default: bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -270,6 +288,12 @@ def normalize_config(raw: object) -> dict:
     cfg["cursor"] = _bool(cfg.get("cursor"), True)
     cfg["audio_output"] = _bool(cfg.get("audio_output"), True)
     cfg["audio_mic"] = _bool(cfg.get("audio_mic"), False)
+    cfg["audio_output_device"] = _audio_device(
+        cfg.get("audio_output_device"), "default_output"
+    )
+    cfg["audio_input_device"] = _audio_device(
+        cfg.get("audio_input_device"), "default_input"
+    )
 
     source = cfg.get("capture_source")
     if not isinstance(source, str) or not (

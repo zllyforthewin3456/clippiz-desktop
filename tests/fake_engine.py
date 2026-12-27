@@ -20,6 +20,12 @@ if "--version" in args:
 if "--list-monitors" in args:
     print("HDMI-A-1|1920x1080")
     sys.exit(0)
+if "--list-audio-devices" in args:
+    print("default_output|Default output")
+    print("default_input|Default input")
+    print("alsa_output.pci.monitor|Monitor of Built-in Audio")
+    print("alsa_input.pci|Built-in Microphone")
+    sys.exit(0)
 if "--info" in args:
     print("section=video_codecs")
     for codec in ("h264", "hevc", "av1", "h264_software"):

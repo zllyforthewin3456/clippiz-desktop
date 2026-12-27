@@ -175,7 +175,10 @@ returned.
 - Encoder: `-encoder gpu -k h264|hevc|av1` or `-encoder cpu -k h264`
   (config normalization forces h264 for CPU).
 - Rate control: `-bm cbr -q <bitrate_kbps>` or `-bm auto -q <quality>`.
-- Audio: `-a default_output` and/or `-a default_input`; when any audio is on,
+- Audio: `-a <audio_output_device>` (default `default_output`) and/or
+  `-a <audio_input_device>` (default `default_input`); specific PulseAudio/
+  PipeWire device IDs are chosen from `gsr --list-audio-devices` (monitor
+  sources for output, non-monitor sources for input). When any audio is on,
   `-ac aac -ab 160` (AAC in MP4 for broad compatibility).
 - Control/privacy: `-ipc <root>/run/gsr.sock -exclude-metadata yes -v no`.
 
@@ -200,8 +203,10 @@ Defaults written on first load:
 | `quality` | `"very_high"` | `medium`, `high`, `very_high`, `ultra` (auto mode) |
 | `rate_mode` | `"cbr"` | `cbr` or `auto` |
 | `bitrate_kbps` | `20000` | 500–200000, CBR mode |
-| `audio_output` | `true` | desktop audio (`default_output`) |
-| `audio_mic` | `false` | microphone (`default_input`) |
+| `audio_output` | `true` | record desktop audio |
+| `audio_output_device` | `"default_output"` | output/monitor source name, or `default_output` |
+| `audio_mic` | `false` | record microphone |
+| `audio_input_device` | `"default_input"` | input source name, or `default_input` |
 
 Invalid values are normalized silently; invalid hotkeys fall back to the
 default.  Writes use a temp file in `config/` + `fsync` + atomic rename.

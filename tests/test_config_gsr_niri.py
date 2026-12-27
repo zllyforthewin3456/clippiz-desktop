@@ -70,6 +70,8 @@ class ConfigTests(IsolatedCase):
         self.assertEqual(cfg["bitrate_kbps"], 20000)
         self.assertEqual(cfg["audio_output"], True)
         self.assertEqual(cfg["audio_mic"], False)
+        self.assertEqual(cfg["audio_output_device"], "default_output")
+        self.assertEqual(cfg["audio_input_device"], "default_input")
 
     def test_private_runtime_paths_get_restricted_modes(self) -> None:
         paths.ensure_dirs()
@@ -267,6 +269,24 @@ class ConfigTests(IsolatedCase):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 config.validate_hotkey(bad)
 
+    def test_audio_device_config_validation(self) -> None:
+        cfg = config.normalize_config(
+            {
+                "audio_output_device": "  alsa_output.pci.monitor  ",
+                "audio_input_device": "alsa_input.usb",
+            }
+        )
+        self.assertEqual(cfg["audio_output_device"], "alsa_output.pci.monitor")
+        self.assertEqual(cfg["audio_input_device"], "alsa_input.usb")
+        for bad in ("", "   ", "\n", "bad\x00name", "-flag", 123, None):
+            normalized = config.normalize_config(
+                {"audio_output_device": bad, "audio_input_device": bad}
+            )
+            self.assertEqual(normalized["audio_output_device"], "default_output")
+            self.assertEqual(normalized["audio_input_device"], "default_input")
+        self.assertIn("audio_output_device", config.RESTART_KEYS)
+        self.assertIn("audio_input_device", config.RESTART_KEYS)
+
     def test_encoder_choice_id(self) -> None:
         self.assertEqual(config.encoder_choice_id({"encoder": "cpu", "codec": "h264"}), "cpu-h264")
         self.assertEqual(config.encoder_choice_id({"encoder": "gpu", "codec": "hevc"}), "gpu-hevc")
@@ -340,6 +360,51 @@ class GsrCommandTests(IsolatedCase):
     def test_screen_source(self) -> None:
         cmd = self._cmd(capture_source="screen")
         self.assertIn("-w screen", " ".join(cmd))
+
+    def test_custom_audio_devices(self) -> None:
+        cmd = self._cmd(
+            audio_mic=True,
+            audio_output_device="alsa_output.pci.monitor",
+            audio_input_device="alsa_input.usb.mic",
+        )
+        joined = " ".join(cmd)
+        self.assertIn("-a alsa_output.pci.monitor", joined)
+        self.assertIn("-a alsa_input.usb.mic", joined)
+        self.assertNotIn("-a default_output", joined)
+        self.assertNotIn("-a default_input", joined)
+
+    def test_audio_device_parsing_and_options(self) -> None:
+        devices = gsr.parse_audio_devices(
+            "default_output|Default output\n"
+            "default_input|Default input\n"
+            "alsa_output.pci.monitor|Monitor of Built-in Audio\n"
+            "alsa_input.pci|Built-in Microphone\n"
+            "bad line without separator\n"
+            " | Empty\n"
+        )
+        self.assertEqual(
+            devices,
+            [
+                ("default_output", "Default output"),
+                ("default_input", "Default input"),
+                ("alsa_output.pci.monitor", "Monitor of Built-in Audio"),
+                ("alsa_input.pci", "Built-in Microphone"),
+            ],
+        )
+        outputs = gsr.audio_device_options(devices, "output", "custom.out.monitor")
+        self.assertEqual(outputs[0][0], "default_output")
+        self.assertIn("alsa_output.pci.monitor", [item[0] for item in outputs])
+        self.assertNotIn("alsa_input.pci", [item[0] for item in outputs])
+        self.assertEqual(outputs[-1], ("custom.out.monitor", "custom.out.monitor (saved / custom)"))
+        inputs = gsr.audio_device_options(devices, "input", "default_input")
+        self.assertEqual(inputs[0][0], "default_input")
+        self.assertIn("alsa_input.pci", [item[0] for item in inputs])
+        self.assertNotIn("alsa_output.pci.monitor", [item[0] for item in inputs])
+        # Saved device appears once even if listed by gsr.
+        listed_inputs = gsr.audio_device_options(devices, "input", "alsa_input.pci")
+        self.assertEqual(
+            [item[0] for item in listed_inputs].count("alsa_input.pci"), 1
+        )
 
 
 class NiriTests(IsolatedCase):

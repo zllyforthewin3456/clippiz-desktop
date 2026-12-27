@@ -77,18 +77,20 @@ class SettingsWindow(Adw.Window):
 
         gsr_info: dict = {}
         monitors: list[tuple[str, str]] = []
+        audio_devices: list[tuple[str, str]] = []
         gsr_version = "unknown"
         try:
             if paths.GSR_BIN.exists():
                 gsr_info = gsr.gsr_info()
                 monitors = gsr.list_monitors()
+                audio_devices = gsr.list_audio_devices()
                 gsr_version = gsr.gsr_version()
         except Exception as exc:  # noqa: BLE001 - settings must still open
             _log_setting_error(f"gsr probe failed: {exc!r}")
         self._gsr_codecs = set(gsr_info.get("video_codecs") or [])
         self._gsr_version = gsr_version
 
-        self._build_ui(monitors)
+        self._build_ui(monitors, audio_devices)
         self._load_into_widgets(self._cfg)
         self._update_niri_status()
         self._sync_sensitivity()
@@ -97,7 +99,9 @@ class SettingsWindow(Adw.Window):
         self.connect("close-request", self._on_close_request)
 
     # ------------------------------------------------------------- UI build
-    def _build_ui(self, monitors: list[tuple[str, str]]) -> None:
+    def _build_ui(
+        self, monitors: list[tuple[str, str]], audio_devices: list[tuple[str, str]]
+    ) -> None:
         header = Adw.HeaderBar()
         header.add_css_class("app-header")
         header.set_title_widget(Gtk.Label(label="Settings"))
@@ -334,8 +338,46 @@ class SettingsWindow(Adw.Window):
 
         self._audio_mic_row = Adw.SwitchRow()
         self._audio_mic_row.set_title("Record microphone")
-        self._audio_mic_row.set_subtitle("Voice chat (default input).")
+        self._audio_mic_row.set_subtitle("Voice chat input.")
         audio_group.add(self._audio_mic_row)
+        self._audio_output_row.connect(
+            "notify::active", lambda *_: self._sync_sensitivity()
+        )
+        self._audio_mic_row.connect(
+            "notify::active", lambda *_: self._sync_sensitivity()
+        )
+
+        self._audio_output_devices = gsr.audio_device_options(
+            audio_devices,
+            "output",
+            str(self._cfg.get("audio_output_device") or "default_output"),
+        )
+        self._audio_output_device_row = Adw.ComboRow()
+        self._audio_output_device_row.set_title("Desktop audio device")
+        self._audio_output_device_row.set_use_subtitle(True)
+        self._audio_output_device_row.set_subtitle(
+            "Default follows the system output; monitor sources are listed too."
+        )
+        self._audio_output_device_row.set_model(
+            Gtk.StringList.new([label for _, label in self._audio_output_devices])
+        )
+        audio_group.add(self._audio_output_device_row)
+
+        self._audio_input_devices = gsr.audio_device_options(
+            audio_devices,
+            "input",
+            str(self._cfg.get("audio_input_device") or "default_input"),
+        )
+        self._audio_input_device_row = Adw.ComboRow()
+        self._audio_input_device_row.set_title("Microphone device")
+        self._audio_input_device_row.set_use_subtitle(True)
+        self._audio_input_device_row.set_subtitle(
+            "Default follows the system input; or pick a specific microphone."
+        )
+        self._audio_input_device_row.set_model(
+            Gtk.StringList.new([label for _, label in self._audio_input_devices])
+        )
+        audio_group.add(self._audio_input_device_row)
 
         # -- Sounds -------------------------------------------------------
         sound_group = Adw.PreferencesGroup()
@@ -630,6 +672,18 @@ class SettingsWindow(Adw.Window):
 
         self._audio_output_row.set_active(bool(cfg.get("audio_output")))
         self._audio_mic_row.set_active(bool(cfg.get("audio_mic")))
+        self._audio_output_device_row.set_selected(
+            self._choice_index(
+                self._audio_output_devices,
+                str(cfg.get("audio_output_device") or "default_output"),
+            )
+        )
+        self._audio_input_device_row.set_selected(
+            self._choice_index(
+                self._audio_input_devices,
+                str(cfg.get("audio_input_device") or "default_input"),
+            )
+        )
 
         sound_name = str(cfg.get("save_sound") or "chime")
         try:
@@ -663,6 +717,13 @@ class SettingsWindow(Adw.Window):
             self._free_space_row, int(cfg.get("min_free_space_gb") or 0)
         )
         self._loading_settings = False
+
+    @staticmethod
+    def _choice_index(choices: list[tuple[str, str]], value: str) -> int:
+        for index, (choice_id, _label) in enumerate(choices):
+            if choice_id == value:
+                return index
+        return 0
 
     # --------------------------------------------------- recording source UI
     def _window_mode(self) -> bool:
@@ -918,6 +979,16 @@ class SettingsWindow(Adw.Window):
         cfg["bitrate_kbps"] = int(round(self._bitrate_row.get_value()))
         cfg["audio_output"] = bool(self._audio_output_row.get_active())
         cfg["audio_mic"] = bool(self._audio_mic_row.get_active())
+        out_device_idx = int(self._audio_output_device_row.get_selected())
+        if 0 <= out_device_idx < len(self._audio_output_devices):
+            cfg["audio_output_device"] = self._audio_output_devices[out_device_idx][0]
+        else:
+            cfg["audio_output_device"] = "default_output"
+        in_device_idx = int(self._audio_input_device_row.get_selected())
+        if 0 <= in_device_idx < len(self._audio_input_devices):
+            cfg["audio_input_device"] = self._audio_input_devices[in_device_idx][0]
+        else:
+            cfg["audio_input_device"] = "default_input"
 
         sound_idx = int(self._sound_row.get_selected())
         if 0 <= sound_idx < len(config.SAVE_SOUND_CHOICES):
@@ -974,6 +1045,12 @@ class SettingsWindow(Adw.Window):
         cbr = int(self._rate_row.get_selected()) == 1
         self._quality_row.set_sensitive(not cbr)
         self._bitrate_row.set_sensitive(cbr)
+        self._audio_output_device_row.set_sensitive(
+            bool(self._audio_output_row.get_active())
+        )
+        self._audio_input_device_row.set_sensitive(
+            bool(self._audio_mic_row.get_active())
+        )
         window_mode = self._window_mode()
         self._source_row.set_visible(not window_mode)
         self._source_row.set_sensitive(not window_mode)

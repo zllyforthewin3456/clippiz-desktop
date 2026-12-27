@@ -82,7 +82,7 @@ installation; the app itself makes no network calls.
 - **Settings window**: capture source (Portal picker recommended, or direct
   monitor), replay buffer length, FPS, cursor, encoder
   (GPU H.264 / HEVC / AV1, CPU H.264), quality vs CBR bitrate, desktop audio
-  and microphone, clip-saved sound, clips folder info, storage retention and
+  and microphone device selection, clip-saved sound, clips folder info, storage retention and
   low-disk warning settings, hotkey change with live validation, and
   optional/changeable built-in player shortcuts.
 - **niri hotkey integration**: a generated binds file inside the project folder
@@ -344,8 +344,11 @@ only; changing only the hotkey does not restart capture.
   `gsr --info` does not report a codec it is marked unavailable. Rate control:
   **Auto (constant quality)** with quality preset, or **CBR** with bitrate in
   kbps. Default is CBR 20000 kbps. Changing the encoder restarts capture.
-- **Audio**: record desktop audio (default output), record microphone (default
-  input). AAC 160 kbps is used when any audio is enabled.
+- **Audio**: record desktop audio and/or microphone, with optional specific
+  device selection (default output/input follow the system defaults; outputs
+  and microphones are listed via `gpu-screen-recorder --list-audio-devices`).
+  AAC 160 kbps is used when any audio is enabled; changing audio devices
+  restarts capture.
 - **Sounds**: choose the sound played on every successful clip save (Chime,
   Pop, Success, Custom MP3/audio file, or Off), pick an MP3/audio file with
   **Choose…** / **Clear** for the custom option, and use **Play** to preview
@@ -474,7 +477,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 68 tests run in ~70 seconds; all artifacts stay under `tests/tmp/` and are
+- 71 tests run in ~70 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
