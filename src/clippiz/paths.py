@@ -11,14 +11,21 @@ from pathlib import Path
 # Folder that holds code + runtime state. Tests can point this at a temp folder
 # inside the project via CLIPPIZ_ROOT without touching the real data.
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent.parent
+PACKAGE_ROOT = _PACKAGE_ROOT
 ROOT = Path(os.environ.get("CLIPPIZ_ROOT", str(_PACKAGE_ROOT))).resolve()
 
 # The launcher always lives next to the package in the real project folder,
-# even when ROOT is redirected for tests. niri binds spawn this path.
-ENTRYPOINT = _PACKAGE_ROOT / "clippiz"
+# even when ROOT is redirected for tests. niri binds spawn this path. A system
+# package wrapper can override it with CLIPPIZ_ENTRYPOINT.
+ENTRYPOINT = Path(
+    os.environ.get("CLIPPIZ_ENTRYPOINT") or str(_PACKAGE_ROOT / "clippiz")
+)
 
-# Vendored gpu-screen-recorder (extracted from the Arch package into vendor/)
-VENDOR_BIN = ROOT / "vendor" / "usr" / "bin"
+# Vendored gpu-screen-recorder (extracted from the Arch package into vendor/).
+# A system package wrapper sets CLIPPIZ_VENDOR_PACKAGE=1 so the read-only
+# package files under /usr/lib/clippiz are used while user data stays in ROOT.
+_VENDOR_ROOT = _PACKAGE_ROOT if os.environ.get("CLIPPIZ_VENDOR_PACKAGE") == "1" else ROOT
+VENDOR_BIN = _VENDOR_ROOT / "vendor" / "usr" / "bin"
 GSR_BIN = VENDOR_BIN / "gpu-screen-recorder"
 GSR_CLI = VENDOR_BIN / "gsr-cli"
 GSR_KMS_SERVER = VENDOR_BIN / "gsr-kms-server"
@@ -82,8 +89,12 @@ def ensure_dirs() -> None:
         except OSError:
             pass
 
-    # Likewise tighten existing files (e.g. logs created before the daemon
-    # switched to umask 077). Never follow a user-provided symlink here.
+    tighten_private_files()
+    prepare_portal_tokens()
+
+
+def tighten_private_files() -> None:
+    """Keep sensitive runtime files owner-only without following symlinks."""
     for p in (
         CONFIG_FILE,
         PORTAL_TOKEN_FILE,
@@ -96,6 +107,48 @@ def ensure_dirs() -> None:
                 p.chmod(0o600)
         except OSError:
             pass
+
+
+def portal_token_file(mode: str = "fullscreen") -> Path:
+    """Return the portal restore-token path for the given capture mode."""
+    return WINDOW_PORTAL_TOKEN_FILE if mode == "window" else PORTAL_TOKEN_FILE
+
+
+def portal_token_ready(mode: str = "fullscreen") -> bool:
+    """Return True when a non-empty, gsr-readable restore token is saved."""
+    path = portal_token_file(mode)
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        return 0 < path.stat().st_size < 1024
+    except OSError:
+        return False
+
+
+def prepare_portal_tokens() -> list[Path]:
+    """Remove empty, oversized or symlinked portal token files.
+
+    gpu-screen-recorder reads the restore token from this app-private file and
+    rewrites it after a successful portal picker session. Cleaning invalid
+    leftovers prevents a stale token from confusing the portal while keeping
+    valid tokens for the next capture start. Returns removed paths.
+    """
+    removed: list[Path] = []
+    for path in (PORTAL_TOKEN_FILE, WINDOW_PORTAL_TOKEN_FILE):
+        try:
+            if path.is_symlink():
+                path.unlink()
+                removed.append(path)
+                continue
+            if not path.exists() or not path.is_file():
+                continue
+            size = path.stat().st_size
+            if size == 0 or size >= 1024:
+                path.unlink()
+                removed.append(path)
+        except OSError:
+            pass
+    return removed
 
 
 def child_env() -> dict[str, str]:

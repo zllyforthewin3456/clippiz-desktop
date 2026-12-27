@@ -476,6 +476,47 @@ class SettingsWindow(Adw.Window):
         folder_row.add_suffix(open_btn)
         output_group.add(folder_row)
 
+        # -- Storage / retention -----------------------------------------
+        storage_group = Adw.PreferencesGroup()
+        storage_group.set_title("Storage")
+        storage_group.set_description(
+            "Automatic cleanup and low-disk warnings for the clips folder. "
+            "Retention only removes regular clip files and never touches "
+            "categories or other files."
+        )
+        self._retention_row = self._make_spin_row(
+            "Delete clips older than (days)",
+            "0 = keep all clips forever.",
+            int(self._cfg.get("retention_days") or 0),
+            0,
+            3650,
+            1,
+            30,
+        )
+        storage_group.add(self._retention_row)
+
+        self._max_clips_row = self._make_spin_row(
+            "Keep at most (clips)",
+            "0 = unlimited. Oldest clips beyond this count are removed.",
+            int(self._cfg.get("max_clips") or 0),
+            0,
+            100000,
+            10,
+            100,
+        )
+        storage_group.add(self._max_clips_row)
+
+        self._free_space_row = self._make_spin_row(
+            "Low disk space warning (GB)",
+            "Show a warning when free space in the clips folder drops below this; 0 = off.",
+            int(self._cfg.get("min_free_space_gb") or 1),
+            0,
+            100000,
+            1,
+            10,
+        )
+        storage_group.add(self._free_space_row)
+
         # -- About / reset -----------------------------------------------
         about_group = Adw.PreferencesGroup()
         about_group.set_title("About")
@@ -504,6 +545,7 @@ class SettingsWindow(Adw.Window):
             hotkey_group,
             player_group,
             output_group,
+            storage_group,
             about_group,
         ):
             page.add(group)
@@ -615,6 +657,11 @@ class SettingsWindow(Adw.Window):
             except ValueError:
                 index = self._player_hotkey_choices.index("None")
             self._player_hotkey_rows[action].set_selected(index)
+        self._set_spin(self._retention_row, int(cfg.get("retention_days") or 0))
+        self._set_spin(self._max_clips_row, int(cfg.get("max_clips") or 0))
+        self._set_spin(
+            self._free_space_row, int(cfg.get("min_free_space_gb") or 0)
+        )
         self._loading_settings = False
 
     # --------------------------------------------------- recording source UI
@@ -886,6 +933,10 @@ class SettingsWindow(Adw.Window):
                 raise ValueError(f"Custom clip sound: {exc}") from exc
         else:
             cfg["save_sound_file"] = self._custom_sound_file.strip()
+
+        cfg["retention_days"] = int(round(self._retention_row.get_value()))
+        cfg["max_clips"] = int(round(self._max_clips_row.get_value()))
+        cfg["min_free_space_gb"] = int(round(self._free_space_row.get_value()))
 
         # Raises ValueError with a useful message if invalid.
         cfg["hotkey"] = config.validate_hotkey(self._hotkey_row.get_text())

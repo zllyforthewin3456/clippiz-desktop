@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, config, gsr, niri, paths, sounds, window_capture
+from . import __version__, config, gsr, maintenance, niri, paths, sounds, window_capture
 
 log = logging.getLogger("clippiz.daemon")
 
@@ -64,6 +64,43 @@ def notify_clip(path: str | Path, *, error: str | None = None) -> None:
         pass
 
 
+def gallery_process_matches(
+    args: list[str],
+    proc_cwd: str | None,
+    proc_root: str | None,
+    entry: str,
+    root: str,
+    package_root: str,
+) -> bool:
+    """Return True when a /proc entry is a gallery process for this install."""
+    if not args:
+        return False
+    entry_idx = None
+    for idx, arg in enumerate(args):
+        try:
+            candidate = arg
+            if not os.path.isabs(candidate) and proc_cwd:
+                candidate = os.path.join(proc_cwd, candidate)
+            if os.path.realpath(candidate) == entry:
+                entry_idx = idx
+                break
+        except (OSError, ValueError):
+            continue
+    if entry_idx is None:
+        return False
+    rest = args[entry_idx + 1 :]
+    if rest and rest[0] != "gui":
+        return False
+    if proc_root:
+        try:
+            return os.path.realpath(proc_root) == root
+        except (OSError, ValueError):
+            return False
+    # No CLIPPIZ_ROOT override: only accept the default install root where the
+    # package's code root and writable data root are the same directory.
+    return package_root == root
+
+
 class CaptureDaemon:
     def __init__(self) -> None:
         paths.ensure_dirs()
@@ -98,8 +135,28 @@ class CaptureDaemon:
         self._window_bound_generation: int | None = None
         self._window_bind_pending_generation: int | None = None
         self._window_check_at = 0.0
+        self._run_storage_maintenance("startup")
 
     # ---------- helpers ----------
+
+    def _run_storage_maintenance(self, reason: str) -> list[Path]:
+        """Apply clip retention and log low-disk warnings (best effort)."""
+        try:
+            removed = maintenance.enforce_retention(self.cfg)
+        except Exception:  # noqa: BLE001 - cleanup must never break capture
+            log.exception("Storage retention failed (%s)", reason)
+            removed = []
+        if removed:
+            log.info(
+                "Retention (%s) deleted %d clip(s): %s",
+                reason,
+                len(removed),
+                ", ".join(p.name for p in removed[:5]),
+            )
+        warning = maintenance.disk_space_warning(self.cfg)
+        if warning:
+            log.warning("Storage (%s): %s", reason, warning)
+        return removed
 
     def _set_state(self, state: str, message: str, last_error: str | None = None) -> None:
         with self._state_lock:
@@ -206,7 +263,7 @@ class CaptureDaemon:
         """SIGTERM gallery processes belonging to this exact app root."""
         entry = os.path.realpath(str(paths.ENTRYPOINT))
         root = os.path.realpath(str(paths.ROOT))
-        package_root = os.path.realpath(str(Path(__file__).resolve().parent.parent))
+        package_root = os.path.realpath(str(paths.PACKAGE_ROOT))
         my_pid = os.getpid()
         try:
             proc_entries = list(Path("/proc").iterdir())
@@ -233,22 +290,6 @@ class CaptureDaemon:
                 proc_cwd = os.readlink(pid_dir / "cwd")
             except OSError:
                 proc_cwd = None
-            entry_idx = None
-            for idx, arg in enumerate(args):
-                try:
-                    candidate = arg
-                    if not os.path.isabs(candidate) and proc_cwd:
-                        candidate = os.path.join(proc_cwd, candidate)
-                    if os.path.realpath(candidate) == entry:
-                        entry_idx = idx
-                        break
-                except (OSError, ValueError):
-                    continue
-            if entry_idx is None:
-                continue
-            rest = args[entry_idx + 1 :]
-            if rest and rest[0] != "gui":
-                continue
             try:
                 env_raw = (pid_dir / "environ").read_bytes()
             except OSError:
@@ -260,14 +301,14 @@ class CaptureDaemon:
                     env_map[key.decode("utf-8", "replace")] = value.decode(
                         "utf-8", "replace"
                     )
-            proc_root = env_map.get("CLIPPIZ_ROOT")
-            if proc_root:
-                try:
-                    if os.path.realpath(proc_root) != root:
-                        continue
-                except (OSError, ValueError):
-                    continue
-            elif package_root != root:
+            if not gallery_process_matches(
+                args,
+                proc_cwd,
+                env_map.get("CLIPPIZ_ROOT"),
+                entry,
+                root,
+                package_root,
+            ):
                 continue
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -383,6 +424,10 @@ class CaptureDaemon:
                     log.error("Selected window unavailable: %s", message)
                     return
 
+            # Invalid/empty/oversized leftover tokens would make gsr log a
+            # useless restored-token attempt; drop them before each start so a
+            # successful picker can save a fresh token.
+            paths.prepare_portal_tokens()
             cmd = gsr.build_command(cfg)
             portal = mode == "window" or cfg["capture_source"] == "portal"
             if mode == "window" and target is not None:
@@ -604,6 +649,10 @@ class CaptureDaemon:
                     if self._state == "starting":
                         text = self._log_buf
                         if any(marker in text for marker in _PORTAL_READY_MARKERS):
+                            # gsr has written the restore token by this point.
+                            # Tighten it immediately even if an old daemon
+                            # version was running with a permissive umask.
+                            paths.tighten_private_files()
                             if self.cfg.get("capture_mode") == "window":
                                 target = self._window_target
                                 if target is None:
@@ -746,6 +795,9 @@ class CaptureDaemon:
                 "fps": self.cfg.get("fps"),
                 "encoder": self.cfg.get("encoder"),
                 "codec": self.cfg.get("codec"),
+                "portal_token_saved": paths.portal_token_ready(
+                    self.cfg.get("capture_mode", "fullscreen")
+                ),
                 "failures_recent": len(self._crash_times),
                 "shutting_down": self._shutting_down,
             }
@@ -801,6 +853,7 @@ class CaptureDaemon:
                 )
             except Exception:  # noqa: BLE001 - sound is best effort
                 log.debug("Could not play clip-saved sound")
+            self._run_storage_maintenance("save")
             return clip
         finally:
             with self._state_lock:
@@ -827,6 +880,7 @@ class CaptureDaemon:
         if changed and not stopped:
             self.restart_capture("config changed: " + ", ".join(changed))
             result["restarted"] = True
+        self._run_storage_maintenance("reload")
         log.info("Config reloaded: %s", result)
         return result
 

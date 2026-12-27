@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Clippiz
+Comment=Local game clipping software
+Exec=clippiz
+Icon=clippiz
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=clip;recorder;replay;game;capture;
+StartupNotify=true
+StartupWMClass=app.clippiz.Clippiz

@@ -183,6 +183,63 @@ class DaemonCliTests(unittest.TestCase):
         status = self._status_json()
         self.assertEqual(status.get("state"), "running", status)
 
+    def test_portal_token_saved_and_reused_across_restart(self) -> None:
+        self._install_fake_gsr()
+        self.env["FAKE_GSR_WRITE_PORTAL_TOKEN"] = "1"
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self._wait_state(("running",), timeout=10.0)
+        token_path = self.root / "config" / "portal_token"
+        deadline = time.monotonic() + 3.0
+        while not token_path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(token_path.is_file(), "fake gsr did not save a portal token")
+        self.assertEqual(token_path.read_bytes(), b"fake-portal-restore-token")
+        self.assertEqual(token_path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self._status_json().get("portal_token_saved"))
+
+        stop = self.run_cli("stop-capture", timeout=20.0)
+        self.assertEqual(stop.returncode, 0, stop.stderr + stop.stdout)
+        self._wait_state(("stopped",), timeout=10.0)
+        resume = self.run_cli("start-capture", timeout=20.0)
+        self.assertEqual(resume.returncode, 0, resume.stderr + resume.stdout)
+        self._wait_state(("running",), timeout=10.0)
+        launches = [
+            json.loads(line)
+            for line in (self.root / "gsr-args.log").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertGreaterEqual(len(launches), 2)
+        for args in launches:
+            self.assertIn("-restore-portal-session", args)
+            self.assertEqual(args[args.index("-restore-portal-session") + 1], "yes")
+            self.assertIn("-portal-session-token-filepath", args)
+            self.assertEqual(
+                args[args.index("-portal-session-token-filepath") + 1],
+                str(token_path),
+            )
+
+    def test_retention_removes_old_clips_on_start_and_after_save(self) -> None:
+        self._install_fake_gsr()
+        clips_dir = self.root / "clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        old_clip = clips_dir / "old.mp4"
+        old_clip.write_bytes(b"old-clip-data")
+        old_time = time.time() - 2 * 86400
+        os.utime(old_clip, (old_time, old_time))
+        config_dir = self.root / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "config.json").write_text(
+            json.dumps({"retention_days": 1, "max_clips": 0}), encoding="utf-8"
+        )
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr + start.stdout)
+        self._wait_state(("running",), timeout=10.0)
+        self.assertFalse(old_clip.exists(), "expired clip was not removed")
+        save = self.run_cli("save", "--quiet", timeout=40.0)
+        self.assertEqual(save.returncode, 0, save.stderr)
+        clips = sorted(clips_dir.glob("*.mp4"))
+        self.assertTrue(clips, "new clip should be kept despite retention")
+
     def test_stop_and_start_capture(self) -> None:
         self._install_fake_gsr()
         start = self.run_cli("start-daemon", "--json", timeout=20.0)

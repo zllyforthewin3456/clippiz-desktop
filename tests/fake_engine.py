@@ -72,6 +72,15 @@ signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 
 print("gsr info: gsr_capture_portal_start: pipewire negotiation finished", flush=True)
+if os.environ.get("FAKE_GSR_WRITE_PORTAL_TOKEN") == "1":
+    token_path = opt("-portal-session-token-filepath")
+    if token_path:
+        try:
+            os.makedirs(os.path.dirname(token_path), exist_ok=True)
+            with open(token_path, "wb") as fh:
+                fh.write(b"fake-portal-restore-token")
+        except OSError:
+            pass
 counter = 0
 while running:
     if crash_after is not None and time.monotonic() >= crash_after:

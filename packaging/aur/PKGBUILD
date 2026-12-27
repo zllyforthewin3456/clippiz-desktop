@@ -1,0 +1,48 @@
+# Maintainer: zllyforthewin3456
+# AUR package for the current main branch. Stable release packages should pin
+# a tagged tarball and checksum instead of using git.
+pkgname=clippiz-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Local game clipping software for Arch Linux + niri'
+arch=('x86_64')
+url='https://github.com/zllyforthewin3456/clippiz'
+license=('GPL-3.0-only')
+depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg')
+optdepends=(
+    'libnotify: desktop notifications'
+    'xdg-desktop-portal: screen capture portal'
+    'xdg-desktop-portal-gnome: recommended portal backend on niri'
+    'niri: Specific App/Game capture and hotkey integration'
+)
+makedepends=('git')
+provides=('clippiz')
+conflicts=('clippiz')
+source=("$pkgname::git+https://github.com/zllyforthewin3456/clippiz.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$srcdir/$pkgname"
+    git describe --long --tags --abbrev=7 2>/dev/null \
+        | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+        || printf '0.1.0.r%s.g%s' \
+            "$(git rev-list --count HEAD)" \
+            "$(git rev-parse --short=7 HEAD)"
+}
+
+package() {
+    cd "$srcdir/$pkgname"
+    install -d "$pkgdir/usr/lib/clippiz" "$pkgdir/usr/bin"
+    cp -a src vendor "$pkgdir/usr/lib/clippiz/"
+    install -Dm644 README.md LICENSE THIRD_PARTY_NOTICES.md \
+        -t "$pkgdir/usr/lib/clippiz/"
+    install -Dm755 packaging/aur/clippiz "$pkgdir/usr/bin/clippiz"
+    install -Dm644 packaging/aur/clippiz.desktop \
+        "$pkgdir/usr/share/applications/clippiz.desktop"
+    install -Dm644 src/clippiz/assets/clippiz.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/clippiz.svg"
+    install -Dm644 LICENSE \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 THIRD_PARTY_NOTICES.md \
+        "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+}

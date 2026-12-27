@@ -119,6 +119,59 @@ class GalleryNonGuiTests(unittest.TestCase):
         self.assertEqual([c.name for c in clips], ["new.MP4", "old.mkv", "old.mp4"])
         self.assertEqual(clips[0].size, 20)
 
+    def test_filter_sort_clips(self) -> None:
+        clips_dir = paths.CLIPS_DIR
+        now = 1_700_000_000
+        for name, size, mtime, in_category in (
+            ("Beta.MP4", 30, now + 10, False),
+            ("alpha.mkv", 10, now + 20, False),
+            ("Gamma.mov", 20, now + 30, True),
+        ):
+            folder = clips_dir / "Funny" if in_category else clips_dir
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / name
+            path.write_bytes(b"x" * size)
+            os.utime(path, (mtime, mtime))
+        clips = gallery.scan_clips()
+
+        def names(items):
+            return [clip.name for clip in items]
+
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "newest")),
+            ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "oldest")),
+            ["Beta.MP4", "alpha.mkv", "Gamma.mov"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "name_asc")),
+            ["alpha.mkv", "Beta.MP4", "Gamma.mov"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "name_desc")),
+            ["Gamma.mov", "Beta.MP4", "alpha.mkv"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "largest")),
+            ["Beta.MP4", "Gamma.mov", "alpha.mkv"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "smallest")),
+            ["alpha.mkv", "Gamma.mov", "Beta.MP4"],
+        )
+        # Search matches clip name or category name, case-insensitively.
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "ALPHA", "newest")),
+            ["alpha.mkv"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "funny", "newest")),
+            ["Gamma.mov"],
+        )
+        self.assertEqual(gallery.filter_sort_clips(clips, "missing", "newest"), [])
+
     def test_probe_duration_and_thumbnail(self) -> None:
         if not make_test_clip(paths.CLIPS_DIR / "sample.mp4"):
             self.skipTest("ffmpeg/libx264 not available")
@@ -198,6 +251,33 @@ def after_boot():
         assert first_card.picture is not None
         if first_card.picture.get_opacity() < 0.98:
             fail("thumbnail fade-in should complete after the card appears")
+        # Search filters the grid and shows an empty state; clearing restores it.
+        win._search_entry.set_text("no-such-clip")
+        win._on_search_changed(win._search_entry)
+        if len(win._clips) != 0 or win._stack.get_visible_child_name() != "empty":
+            fail("search did not filter the clip grid")
+        if win._clip_count_label.get_label() != "0 of 1 clip":
+            fail("unexpected filtered count: " + win._clip_count_label.get_label())
+        win._search_entry.set_text("smoke")
+        win._on_search_changed(win._search_entry)
+        if len(win._clips) != 1:
+            fail("search did not match the clip by name")
+        win._search_entry.set_text("")
+        win._on_search_changed(win._search_entry)
+        if len(win._clips) != 1:
+            fail("clearing search did not restore clips")
+        # Multi-select toggle and clear.
+        first_card = next(iter(win._cards_by_key.values()))
+        first_card.select_check.set_active(True)
+        if len(win._selected_paths) != 1:
+            fail("clip selection did not register")
+        if not win._selection_bar.get_reveal_child():
+            fail("selection action bar should be visible")
+        win._clear_selection()
+        if win._selected_paths or first_card.select_check.get_active():
+            fail("clearing selection failed")
+        if win._selection_bar.get_reveal_child():
+            fail("selection action bar should hide after clearing")
         print("status_label=", win._status_label.get_label(), flush=True)
         # NO_AUTOSTART must also block the Save Clip button from spawning a daemon.
         win._on_save()
@@ -219,6 +299,9 @@ def after_boot():
         sw._buffer_row.set_value(45)
         sw._fps_row.set_value(30)
         sw._audio_mic_row.set_active(True)
+        sw._retention_row.set_value(30)
+        sw._max_clips_row.set_value(500)
+        sw._free_space_row.set_value(2)
         custom_sound = paths.ROOT / "custom_sound.mp3"
         custom_sound.write_bytes(b"ID3 fake mp3 sample")
         if not sw._set_custom_sound_path(str(custom_sound)):
@@ -252,6 +335,9 @@ def check_done():
         assert cfg["player_hotkey_skip_forward"] == "X", cfg["player_hotkey_skip_forward"]
         assert cfg["player_hotkey_mute"] == "None", cfg["player_hotkey_mute"]
         assert cfg["player_hotkey_play_pause"] == "Space"
+        assert cfg["retention_days"] == 30, cfg["retention_days"]
+        assert cfg["max_clips"] == 500, cfg["max_clips"]
+        assert cfg["min_free_space_gb"] == 2, cfg["min_free_space_gb"]
         binds = paths.NIRI_BINDS_FILE.read_text(encoding="utf-8")
         assert "Ctrl+Alt+F10 {" in binds, binds
         assert str(paths.ENTRYPOINT) in binds, binds
@@ -322,6 +408,9 @@ sys.exit(1 if failed["v"] else 0)
         self.assertEqual(
             saved["save_sound_file"], str((self.root / "custom_sound.mp3").resolve())
         )
+        self.assertEqual(saved["retention_days"], 30)
+        self.assertEqual(saved["max_clips"], 500)
+        self.assertEqual(saved["min_free_space_gb"], 2)
         self.assertTrue(saved["player_hotkeys_enabled"])
         self.assertEqual(saved["player_hotkey_skip_forward"], "X")
         self.assertEqual(saved["player_hotkey_mute"], "None")

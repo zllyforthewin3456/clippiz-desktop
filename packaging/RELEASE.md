@@ -100,3 +100,9 @@ Or upload the same files to any static file host / release page. Always publish
 `download.sh` if it is hosted somewhere other than GitHub Releases.
 `download.sh` reports checksum mismatches and refuses to keep a corrupted
 download.
+
+## Arch / AUR package
+
+Arch packaging files live in `packaging/aur/` (`clippiz-git` PKGBUILD, launcher
+wrapper and desktop entry). See `packaging/aur/README.md`; for a stable AUR
+release pin the next tagged source tarball and checksum there.

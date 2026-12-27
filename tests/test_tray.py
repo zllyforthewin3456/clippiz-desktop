@@ -52,6 +52,72 @@ class TrayIconTests(unittest.TestCase):
         self.assertLess(plain_badge[2], 100)
 
 
+class GalleryProcessMatchTests(unittest.TestCase):
+    def test_matches_default_install_without_root_env(self) -> None:
+        from clippiz import daemon
+
+        entry = str((PROJECT / "clippiz").resolve())
+        root = str(PROJECT.resolve())
+        self.assertTrue(
+            daemon.gallery_process_matches(
+                ["python3", entry], None, None, entry, root, root
+            )
+        )
+        # Regression: package code lives in src/, while the data/install root is
+        # its parent. Without CLIPPIZ_ROOT the installed desktop launcher must
+        # still be matched and closed on tray Quit.
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", entry],
+                None,
+                None,
+                entry,
+                root,
+                str((PROJECT / "src").resolve()),
+            )
+        )
+        self.assertTrue(
+            daemon.gallery_process_matches(
+                ["python3", "clippiz", "gui"],
+                root,
+                None,
+                entry,
+                root,
+                root,
+            )
+        )
+        self.assertTrue(
+            daemon.gallery_process_matches(
+                ["python3", entry],
+                None,
+                root,
+                entry,
+                root,
+                str((PROJECT / "src").resolve()),
+            )
+        )
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", entry],
+                None,
+                "/tmp/other-clippiz-root",
+                entry,
+                root,
+                root,
+            )
+        )
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", entry, "save"], None, None, entry, root, root
+            )
+        )
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", "not-clippiz"], root, None, entry, root, root
+            )
+        )
+
+
 @unittest.skipUnless(shutil.which("dbus-run-session"), "dbus-run-session is required")
 class TrayServiceTests(unittest.TestCase):
     def test_sni_registers_and_updates_green_dot(self) -> None:

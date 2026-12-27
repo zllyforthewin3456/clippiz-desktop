@@ -54,8 +54,9 @@ installation; the app itself makes no network calls.
   automatically and waits up to 40 s for the portal picker/first capture.
 - **Clip gallery**: compact 16:9 thumbnail cards (ffmpeg, cached at up to
   320px wide in `cache/thumbs/`), duration/size/date metadata, one-click Save
-  Clip, capture status with retry when the portal picker is canceled, delete
-  with confirmation, open clips folder, and a **built-in player**: play/pause,
+  Clip, search by clip/category name, sort modes, multi-select batch
+  move/delete, capture status with retry when the portal picker is canceled,
+  delete with confirmation, open clips folder, and a **built-in player**: play/pause,
   skip back/forward 10 s, clickable or draggable progress bar, time display,
   mute, fullscreen, and optional/configurable keyboard shortcuts (defaults:
   `Space` play/pause, `←`/`→` skip 10 s, `M` mute, `F` fullscreen, `Home`/`End`
@@ -81,19 +82,30 @@ installation; the app itself makes no network calls.
 - **Settings window**: capture source (Portal picker recommended, or direct
   monitor), replay buffer length, FPS, cursor, encoder
   (GPU H.264 / HEVC / AV1, CPU H.264), quality vs CBR bitrate, desktop audio
-  and microphone, clip-saved sound, clips folder info, hotkey change with live
-  validation, and optional/changeable built-in player shortcuts.
+  and microphone, clip-saved sound, clips folder info, storage retention and
+  low-disk warning settings, hotkey change with live validation, and
+  optional/changeable built-in player shortcuts.
 - **niri hotkey integration**: a generated binds file inside the project folder
   (`integrations/niri-binds.kdl`) that you include once in your niri config.
   Changing the hotkey rewrites that file; niri reloads it live. The app never
   edits your niri config itself.
+- **Storage management**: optional automatic retention (delete clips older than
+  N days and/or keep at most N newest clips) plus a low-disk-space warning;
+  retention only removes regular clip files and is applied on daemon startup,
+  config reload and after saving a clip.
+- **Portal token maintenance**: validates saved portal restore tokens, removes
+  empty/oversized/symlink leftovers, keeps token files owner-only, and reports
+  token readiness in `status` and `doctor` (portal reuse still depends on the
+  desktop portal backend; niri's portal backend may not persist sessions).
 - **CLI** with `doctor`, `status`, `save`, `reload`, `clips`, `encoders`, etc.
 - **Tests** covering config, gsr command generation, niri binds, CLI, an
   end-to-end daemon test with a fake gsr engine, recording-source/window
-  capture selection and failure handling, clip scanning/thumbnails, clip
-  categories/moving and rename/delete, built-in and custom MP3 clip-saved
-  sounds, an Xvfb GUI smoke test, tray icon/StatusNotifierItem registration,
-  the downloadable installer/portable archive, and the verified downloader.
+  capture selection and failure handling, portal token persistence, clip
+  scanning/thumbnails, clip categories/moving and rename/delete, search/sort,
+  multi-select, storage retention/disk warnings, built-in and custom MP3
+  clip-saved sounds, an Xvfb GUI smoke test, tray icon/StatusNotifierItem
+  registration, the downloadable installer/portable archive, and the verified
+  downloader.
 
 ## Requirements
 
@@ -198,8 +210,11 @@ installer supports `--install-dir`, `--bin-dir`, `--no-desktop`, `--no-links`,
 while preserving config and clips (and repeats the one-time capability grant
 if the updated recorder binary no longer has it).
 See [`packaging/portable/README.md`](packaging/portable/README.md) for all
-options and the portable-extraction alternative. `doctor` inside the installed
-app checks the host's GTK and multimedia dependencies.
+options and the portable-extraction alternative. Arch/AUR package files are in
+[`packaging/aur/`](packaging/aur/README.md) (`clippiz-git` wrapper installing
+code under `/usr/lib/clippiz` and user data under `~/.local/share/clippiz`).
+`doctor` inside the installed app checks the host's GTK and multimedia
+dependencies.
 
 The bundle includes GPU Screen Recorder and its license notices. Its exact
 corresponding source and the Arch Linux build files are included under
@@ -274,6 +289,11 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
   Clip until you start capture again; the daemon stays running.
 - **Hotkey banner**: appears when niri has not included the generated binds
   file yet, with **Copy include line** and **Open settings**.
+- **Search, sort and multi-select**: use **Search clips by name or category**
+  above the grid and the **Sort** menu (newest/oldest, name A–Z/Z–A, largest/
+  smallest). Select one or more checkboxes on clip cards to reveal the batch
+  action bar for moving/deleting multiple clips at once; use **Clear** to
+  deselect. Search and sort only change the visible view.
 - **Clip cards**: click a thumbnail or **Play** to open the built-in player
   window with a YouTube-style control bar (play/pause, 10-second skip
   buttons, clickable/draggable progress bar, time display, mute, fullscreen).
@@ -340,6 +360,10 @@ only; changing only the hotkey does not restart capture.
   start and jump to end. Duplicate player keys are rejected on Apply. These
   settings never restart capture.
 - **Clips**: shows the clips folder and opens it.
+- **Storage**: set how many days to keep clips (0 = forever), the maximum
+  number of clips to keep (0 = unlimited), and the low-disk warning threshold
+  in GB (0 = off). Changes apply on the next daemon reload/save and never
+  restart capture.
 - **Reset**: loads defaults into the window; click Apply to save.
 
 Changing Portal/capture settings may show the portal picker again unless the
@@ -392,8 +416,9 @@ LICENSE                   GPL-3.0-only project license
 THIRD_PARTY_NOTICES.md    bundled GPU Screen Recorder notice
 dist/                     built .run installer, .tar.gz archive, download.sh, checksums
 packaging/portable/       release builder, installer template, icon, install guide
+packaging/aur/            Arch/AUR package files (clippiz-git wrapper, .desktop)
 packaging/RELEASE.md      how to publish a hosted release
-.github/workflows/        tag-triggered release workflow
+.github/workflows/        Linux test, Windows test/build, and tag-triggered release workflows
 src/clippiz/              application package
   __init__.py             version
   paths.py                all project-local paths; CLIPPIZ_ROOT isolation
@@ -410,6 +435,7 @@ src/clippiz/              application package
   window_capture.py       niri window listing + Dynamic Cast Target binding
   categories.py           clip category folders and safe clip moves
   sounds.py               built-in clip-saved sounds and async playback
+  maintenance.py          clip retention + low-disk-space warnings
   theme.py                shared near-black/dark-blue palette + logo widget
   assets/clippiz.svg      app logo used in headers
   assets/sounds/          bundled WAV samples (chime, pop, success)
@@ -448,7 +474,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 55 tests run in ~70 seconds; all artifacts stay under `tests/tmp/` and are
+- 68 tests run in ~70 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.

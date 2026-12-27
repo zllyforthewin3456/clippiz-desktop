@@ -98,6 +98,65 @@ class ConfigTests(IsolatedCase):
             with self.subTest(file_path=file_path):
                 self.assertEqual(file_path.stat().st_mode & 0o777, 0o600)
 
+    def test_portal_token_prepare_and_ready(self) -> None:
+        paths.ensure_dirs()
+        self.assertFalse(paths.portal_token_ready("fullscreen"))
+        self.assertFalse(paths.portal_token_ready("window"))
+
+        paths.PORTAL_TOKEN_FILE.write_bytes(b"portal-token-for-monitor")
+        self.assertTrue(paths.portal_token_ready("fullscreen"))
+        self.assertFalse(paths.portal_token_ready("window"))
+        paths.WINDOW_PORTAL_TOKEN_FILE.write_bytes(b"portal-token-for-window")
+        self.assertTrue(paths.portal_token_ready("window"))
+
+        # Empty and oversized leftovers are invalid and cleaned up.
+        paths.PORTAL_TOKEN_FILE.write_bytes(b"")
+        paths.WINDOW_PORTAL_TOKEN_FILE.write_bytes(b"x" * 1024)
+        removed = paths.prepare_portal_tokens()
+        self.assertEqual(set(removed), {paths.PORTAL_TOKEN_FILE, paths.WINDOW_PORTAL_TOKEN_FILE})
+        self.assertFalse(paths.PORTAL_TOKEN_FILE.exists())
+        self.assertFalse(paths.WINDOW_PORTAL_TOKEN_FILE.exists())
+
+        # A user-provided symlink must never be followed or leftover.
+        outside = self.tmp_root / "outside-token"
+        outside.write_bytes(b"do-not-touch")
+        paths.PORTAL_TOKEN_FILE.symlink_to(outside)
+        removed = paths.prepare_portal_tokens()
+        self.assertIn(paths.PORTAL_TOKEN_FILE, removed)
+        self.assertFalse(paths.PORTAL_TOKEN_FILE.exists())
+        self.assertEqual(outside.read_bytes(), b"do-not-touch")
+
+        # ensure_dirs() invokes the cleanup too, while keeping valid tokens.
+        paths.WINDOW_PORTAL_TOKEN_FILE.write_bytes(b"valid-token")
+        empty = paths.PORTAL_TOKEN_FILE
+        empty.write_bytes(b"")
+        paths.ensure_dirs()
+        self.assertFalse(empty.exists())
+        self.assertTrue(paths.portal_token_ready("window"))
+
+    def test_system_package_paths_override(self) -> None:
+        old_entry = os.environ.get("CLIPPIZ_ENTRYPOINT")
+        old_vendor = os.environ.get("CLIPPIZ_VENDOR_PACKAGE")
+        try:
+            os.environ["CLIPPIZ_ENTRYPOINT"] = "/usr/bin/clippiz"
+            os.environ["CLIPPIZ_VENDOR_PACKAGE"] = "1"
+            importlib.reload(paths)
+            self.assertEqual(str(paths.ENTRYPOINT), "/usr/bin/clippiz")
+            self.assertTrue(
+                str(paths.GSR_BIN).endswith("vendor/usr/bin/gpu-screen-recorder")
+            )
+            self.assertFalse(str(paths.GSR_BIN).startswith(str(self.tmp_root)))
+        finally:
+            if old_entry is None:
+                os.environ.pop("CLIPPIZ_ENTRYPOINT", None)
+            else:
+                os.environ["CLIPPIZ_ENTRYPOINT"] = old_entry
+            if old_vendor is None:
+                os.environ.pop("CLIPPIZ_VENDOR_PACKAGE", None)
+            else:
+                os.environ["CLIPPIZ_VENDOR_PACKAGE"] = old_vendor
+            importlib.reload(paths)
+
     def test_save_load_roundtrip_and_normalization(self) -> None:
         cfg = config.load_config()
         cfg.update(

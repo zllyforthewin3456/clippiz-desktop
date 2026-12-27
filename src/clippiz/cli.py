@@ -303,6 +303,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"Buffer:      {status.get('buffer_seconds', '?')} s, {status.get('fps', '?')} fps"
           if status.get("fps") else f"Buffer:      {status.get('buffer_seconds', '?')} s")
     print(f"Capture:     {gsr.capture_mode_label(status)}")
+    token_state = "saved" if status.get("portal_token_saved") else "not saved yet"
+    print(f"Portal token: {token_state}")
     enc = status.get("encoder", "?")
     codec = status.get("codec", "?")
     print(f"Encoding:    {enc} / {codec}")
@@ -661,6 +663,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as exc:
         fail("Config", str(exc))
         cfg = dict(config.DEFAULTS)
+
+    # Portal restore token (session token persisted by gpu-screen-recorder)
+    token_mode = str(cfg.get("capture_mode") or "fullscreen")
+    if paths.portal_token_ready(token_mode):
+        ok(
+            "Portal restore token",
+            f"{paths.portal_token_file(token_mode).name} saved — portal capture "
+            "can reuse this session when the portal allows it",
+        )
+    else:
+        print(
+            "         info: no portal restore token saved yet — pick a screen "
+            "once; Clippiz will reuse it on the next portal capture"
+        )
 
     # niri hotkey include (read-only check)
     try:

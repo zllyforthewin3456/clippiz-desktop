@@ -153,6 +153,10 @@ DEFAULTS: dict = {
     "save_sound": "chime",
     # Absolute path to a user-chosen audio file when save_sound == "custom".
     "save_sound_file": "",
+    # Storage management: 0 means unlimited/disabled.
+    "retention_days": 0,
+    "max_clips": 0,
+    "min_free_space_gb": 1,
 }
 
 QUALITY_PRESETS = ["medium", "high", "very_high", "ultra"]
@@ -183,7 +187,14 @@ def encoder_choice_id(cfg: dict) -> str:
 # Player shortcuts only affect the clip player window, not capture.
 RESTART_KEYS = (
     set(DEFAULTS)
-    - {"hotkey", "save_sound", "save_sound_file"}
+    - {
+        "hotkey",
+        "save_sound",
+        "save_sound_file",
+        "retention_days",
+        "max_clips",
+        "min_free_space_gb",
+    }
     - PLAYER_HOTKEY_CONFIG_KEYS
 )
 
@@ -324,6 +335,10 @@ def normalize_config(raw: object) -> dict:
     if not isinstance(sound_file, str) or "\x00" in sound_file:
         sound_file = ""
     cfg["save_sound_file"] = sound_file.strip()
+
+    cfg["retention_days"] = _int_in(cfg.get("retention_days"), 0, 3650, 0)
+    cfg["max_clips"] = _int_in(cfg.get("max_clips"), 0, 100000, 0)
+    cfg["min_free_space_gb"] = _int_in(cfg.get("min_free_space_gb"), 0, 100000, 1)
 
     return cfg
 
