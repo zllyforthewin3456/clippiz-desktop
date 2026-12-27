@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+try:
+    from PySide6.QtWidgets import QApplication
+except ImportError:  # pragma: no cover - optional local dependency
+    QApplication = None
+
+
+class _FakeController:
+    def __init__(self) -> None:
+        self.cfg = None
+        self.saved_counter = 0
+        self.last_saved_path = ""
+        self.state = "disconnected"
+        self.message = "OBS not connected"
+        self.connected = False
+
+    def configure(self, cfg) -> None:
+        self.cfg = dict(cfg)
+
+    def refresh(self, cfg, allow_launch=False):
+        self.configure(cfg)
+        return self.status()
+
+    def start(self, cfg):
+        self.configure(cfg)
+        self.state = "running"
+        self.message = "Replay Buffer is recording"
+        return self.status()
+
+    def stop(self, cfg):
+        self.configure(cfg)
+        self.state = "connected"
+        self.message = "OBS connected — Replay Buffer stopped"
+        return self.status()
+
+    def save(self, cfg):
+        return ""
+
+    def status(self):
+        return {
+            "state": self.state,
+            "message": self.message,
+            "connected": self.connected,
+            "last_error": "",
+            "last_saved_path": self.last_saved_path,
+            "saved_counter": self.saved_counter,
+        }
+
+    def disconnect(self) -> None:
+        self.connected = False
+
+
+@unittest.skipUnless(QApplication is not None, "PySide6 is not installed")
+class UiSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            cls.app = QApplication.instance() or QApplication(["clippiz-test"])
+        except Exception as exc:  # e.g. missing Qt platform plugin in headless CI
+            raise unittest.SkipTest(f"Qt could not start: {exc}")
+
+    def test_main_window_and_settings_dialog_construct(self) -> None:
+        from clippiz_win import config
+        from clippiz_win.ui.main_window import MainWindow
+        from clippiz_win.ui.settings_dialog import SettingsDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            (clips / "Funny").mkdir(parents=True)
+            (clips / "Replay.mp4").write_bytes(b"not a real video")
+            (clips / "Funny" / "Clutch.mkv").write_bytes(b"not a real video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            controller = _FakeController()
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            self.assertEqual(window._category_combo.count(), 3)  # All, Uncategorized, Funny
+            self.assertEqual(window._clip_list.count(), 2)
+            dialog = SettingsDialog(window.cfg, window)
+            self.assertEqual(dialog.result_config()["clips_dir"], str(clips))
+            dialog.deleteLater()
+            controller.state = "running"
+            window._apply_status(controller.status())
+            self.assertEqual(window._capture_btn.text(), "Stop Capture")
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

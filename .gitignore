@@ -16,8 +16,9 @@ __pycache__/
 /integrations/
 /tests/tmp/
 
-# Built release artifacts (produced by packaging/portable/build.sh and CI)
+# Built release artifacts and local Windows build output
 /dist/
+/windows/build/
 
 # Editor / OS clutter
 *.swp

@@ -10,6 +10,11 @@ app's writable install/bundle folder, and the optional installer only adds
 per-user desktop shortcuts. No cloud, no accounts, and no system-wide
 installation; the app itself makes no network calls.
 
+> **Windows (experimental source MVP):** an OBS-backed Windows app lives under
+> [`windows/`](windows/README.md). It provides the Clippiz gallery, tray,
+> hotkey, player, settings and OBS Replay Buffer control; OBS Studio handles
+> Windows capture and encoding.
+
 ---
 
 ## Features
@@ -423,6 +428,7 @@ run/                      daemon/gsr Unix sockets, lock and pid files
 logs/                     daemon.log, gsr.log, gui.log, ffplay.log, test logs
 cache/thumbs/             generated clip thumbnails
 cache/xdg/                XDG cache/config redirected for gsr
+windows/                  experimental OBS-backed Windows app (see windows/README.md)
 tests/                    unittest suite; artifacts go under tests/tmp/
 docs/                     architecture and development notes
 bugs/                     known issues and workarounds

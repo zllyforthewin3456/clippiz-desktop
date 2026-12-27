@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from clippiz_win import library
+
+
+class LibraryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.clips = self.root / "clips"
+        self.clips.mkdir()
+        library.clear_metadata_cache()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _clip(self, name: str, folder: Path | None = None, data: bytes = b"video") -> Path:
+        target = (folder or self.clips) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return target
+
+    def test_scan_filters_and_sorts(self) -> None:
+        older = self._clip("older.mp4")
+        newer = self._clip("newer.MKV")
+        self._clip("notes.txt")
+        self._clip("empty.mp4", data=b"")
+        category = self.clips / "Funny"
+        category.mkdir()
+        categorized = self._clip("funny.mov", category)
+        now = time.time()
+        os.utime(older, (now - 30, now - 30))
+        os.utime(newer, (now - 20, now - 20))
+        os.utime(categorized, (now - 10, now - 10))
+
+        clips = library.scan_clips(self.clips)
+        self.assertEqual(
+            [c.path.name for c in clips],
+            ["funny.mov", "newer.MKV", "older.mp4"],
+        )
+        for clip in clips:
+            self.assertIn(clip.path.name, {"newer.MKV", "funny.mov", "older.mp4"})
+        uncategorized = library.scan_clips(self.clips, "")
+        self.assertEqual([c.path.name for c in uncategorized], ["newer.MKV", "older.mp4"])
+        self.assertEqual(
+            [c.path.name for c in library.scan_clips(self.clips, "Funny")],
+            ["funny.mov"],
+        )
+
+    def test_categories_operations(self) -> None:
+        clip = self._clip("Replay.mp4")
+        library.create_category("Funny", self.clips)
+        moved = library.move_clip(clip, "Funny", self.clips)
+        self.assertEqual(moved, self.clips / "Funny" / "Replay.mp4")
+        self.assertTrue(moved.is_file())
+        library.rename_category("Funny", "Clutch", self.clips)
+        self.assertTrue((self.clips / "Clutch" / "Replay.mp4").is_file())
+        library.delete_category("Clutch", self.clips)
+        self.assertTrue((self.clips / "Replay.mp4").is_file())
+        self.assertFalse((self.clips / "Clutch").exists())
+
+    def test_delete_clip_is_safe(self) -> None:
+        clip = self._clip("Replay.mp4")
+        outside = self.root / "outside.mp4"
+        outside.write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            library.delete_clip(outside, self.clips)
+        self.assertTrue(outside.exists())
+        library.delete_clip(clip, self.clips)
+        self.assertFalse(clip.exists())
+
+    def test_format_helpers(self) -> None:
+        self.assertEqual(library.format_duration(None), "--:--")
+        self.assertEqual(library.format_duration(65), "1:05")
+        self.assertEqual(library.format_duration(3661), "1:01:01")
+        self.assertEqual(library.format_size(0), "0 B")
+        self.assertEqual(library.format_size(1024), "1.0 KB")
+        self.assertEqual(library.format_size(5 * 1024 * 1024), "5.0 MB")
+        self.assertTrue(library.format_date(1_700_000_000))
+
+    def test_signature_changes_when_clip_added(self) -> None:
+        first = library.clips_signature(self.clips)
+        self._clip("new.mp4")
+        second = library.clips_signature(self.clips)
+        self.assertNotEqual(first, second)
+
+
+if __name__ == "__main__":
+    unittest.main()
