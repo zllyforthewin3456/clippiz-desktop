@@ -1,6 +1,6 @@
 # Clippiz
 
-A local-only, Medal.tv-style game clipper for **Arch Linux + niri (Wayland)**.
+A local-only game clipping software for **Arch Linux + niri (Wayland)**.
 It keeps a configurable replay buffer in RAM, saves the last N seconds as an
 MP4 clip with a hotkey or one click, and shows your clips in a GTK4/libadwaita
 gallery with thumbnails and playback.

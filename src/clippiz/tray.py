@@ -180,7 +180,7 @@ def _render_pixmap(size: int, recording: bool) -> bytes:
     _rounded_rect(cr, 4.8, 4.8, 54.4, 54.4, 13.2)
     cr.stroke()
 
-    # Medal ring and play glyph.
+    # Ring and play glyph.
     gold = cairo.LinearGradient(0.0, 12.0, 0.0, 48.0)
     gold.add_color_stop_rgb(0.0, 1.0, 0.820, 0.400)
     gold.add_color_stop_rgb(1.0, 0.957, 0.467, 0.231)

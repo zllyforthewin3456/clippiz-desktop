@@ -700,7 +700,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clippiz",
-        description="Clippiz — local Medal.tv-style game clipping for Linux/Wayland.",
+        description="Clippiz — local game clipping software for Linux/Wayland.",
     )
     parser.add_argument("--version", action="version", version=f"Clippiz {__version__}")
     sub = parser.add_subparsers(dest="command")
