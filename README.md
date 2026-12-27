@@ -175,12 +175,12 @@ Ready-to-download Arch Linux x86_64 builds are in [`dist/`](dist/) after
 running the build, and are attached to tagged releases by the GitHub Actions
 workflow:
 
-- **`clippiz-0.1.0-archlinux-x86_64.run`** — recommended single-file
+- **`clippiz-0.1.1-archlinux-x86_64.run`** — recommended single-file
   installer. It installs a per-user app folder, launcher symlink,
   application-menu entry, and icon; no root or system-wide files are used.
   Config, clips, logs, cache, and the portal token stay inside
   `$XDG_DATA_HOME/clippiz` (usually `~/.local/share/clippiz`).
-- **`clippiz-0.1.0-archlinux-x86_64.tar.gz`** — relocatable folder for
+- **`clippiz-0.1.1-archlinux-x86_64.tar.gz`** — relocatable folder for
   users who prefer to extract and run `./launch.sh`. It also contains the
   bundled GPU Screen Recorder corresponding source and Arch build files under
   `third_party/gpu-screen-recorder/`.
@@ -193,8 +193,8 @@ workflow:
 
 ```bash
 (cd dist && sha256sum -c SHA256SUMS)
-chmod +x dist/clippiz-0.1.0-archlinux-x86_64.run
-./dist/clippiz-0.1.0-archlinux-x86_64.run
+chmod +x dist/clippiz-0.1.1-archlinux-x86_64.run
+./dist/clippiz-0.1.1-archlinux-x86_64.run
 ```
 
 During installation the `.run` installer asks for system authentication **once**
@@ -543,6 +543,6 @@ cd /path/to/clippiz-source-checkout
   `third_party/gpu-screen-recorder/` and shipped with every release.
 - No system-wide installation is used. The `.run` installer is per-user under
   `$XDG_DATA_HOME/clippiz` plus desktop shortcuts; remove it with
-  `clippiz-0.1.0-archlinux-x86_64.run --uninstall` (add `--purge` to
+  `clippiz-0.1.1-archlinux-x86_64.run --uninstall` (add `--purge` to
   delete config and clips too). For a source/portable folder, stop the daemon
   and delete the folder.

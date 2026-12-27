@@ -2,7 +2,7 @@
 # AUR package for the current main branch. Stable release packages should pin
 # a tagged tarball and checksum instead of using git.
 pkgname=clippiz-git
-pkgver=0.1.0.r0.g0000000
+pkgver=0.1.1.r0.g0000000
 pkgrel=1
 pkgdesc='Local game clipping software for Arch Linux + niri'
 arch=('x86_64')
@@ -25,7 +25,7 @@ pkgver() {
     cd "$srcdir/$pkgname"
     git describe --long --tags --abbrev=7 2>/dev/null \
         | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
-        || printf '0.1.0.r%s.g%s' \
+        || printf '0.1.1.r%s.g%s' \
             "$(git rev-list --count HEAD)" \
             "$(git rev-parse --short=7 HEAD)"
 }

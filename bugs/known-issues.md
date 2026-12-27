@@ -1,6 +1,6 @@
 # Known issues & limitations
 
-Last updated: 2026-12-27 (Clippiz 0.1.0)
+Last updated: 2026-12-27 (Clippiz 0.1.1)
 
 The app is local-only and everything it creates stays inside its writable
 bundle/source folder. Below are the current known limitations,

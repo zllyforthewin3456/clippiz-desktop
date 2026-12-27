@@ -5,10 +5,10 @@ Choose one of these downloads:
 
 - **`download.sh`** — download helper that fetches the release files, verifies
   their SHA-256 checksums, and can run the installer.
-- **`clippiz-0.1.0-archlinux-x86_64.run`** — recommended single-file
+- **`clippiz-0.1.1-archlinux-x86_64.run`** — recommended single-file
   installer. It installs a per-user copy, a launcher symlink, an application
   menu entry, and an icon; no root or system-wide files are used.
-- **`clippiz-0.1.0-archlinux-x86_64.tar.gz`** — relocatable folder. Extract
+- **`clippiz-0.1.1-archlinux-x86_64.tar.gz`** — relocatable folder. Extract
   it anywhere writable and run `./launch.sh`.
 
 ## Download helper (recommended)
@@ -34,14 +34,14 @@ To verify a manual download before running it (from the folder containing the
 files):
 
 ```bash
-sha256sum -c clippiz-0.1.0-archlinux-x86_64.run.sha256
+sha256sum -c clippiz-0.1.1-archlinux-x86_64.run.sha256
 ```
 
 ## Installer
 
 ```bash
-chmod +x clippiz-0.1.0-archlinux-x86_64.run
-./clippiz-0.1.0-archlinux-x86_64.run
+chmod +x clippiz-0.1.1-archlinux-x86_64.run
+./clippiz-0.1.1-archlinux-x86_64.run
 ```
 
 During installation the installer asks for system authentication once to grant
@@ -132,8 +132,8 @@ described above.
 ## Portable archive alternative
 
 ```bash
-tar -xzf clippiz-0.1.0-archlinux-x86_64.tar.gz
-cd clippiz-0.1.0-archlinux-x86_64
+tar -xzf clippiz-0.1.1-archlinux-x86_64.tar.gz
+cd clippiz-0.1.1-archlinux-x86_64
 ./launch.sh
 ```
 

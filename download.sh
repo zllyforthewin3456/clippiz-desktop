@@ -42,8 +42,8 @@ Environment:
 
 Examples:
   ./download.sh
-  ./download.sh --repo zllyforthewin3456/clippiz --version 0.1.0
-  ./download.sh --base-url https://example.org/clippiz/v0.1.0
+  ./download.sh --repo zllyforthewin3456/clippiz --version 0.1.1
+  ./download.sh --base-url https://example.org/clippiz/v0.1.1
   ./download.sh --install -- --no-kms-permission
 EOF
 }
