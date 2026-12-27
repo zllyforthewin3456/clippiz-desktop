@@ -44,11 +44,12 @@ installation; the app itself makes no network calls.
   recording is stopped. A green dot appears on the app symbol while recording
   is active; there is no dot when stopped, starting, or on error. Left-clicking
   the tray icon opens/focuses the gallery; right-clicking opens a menu with
-  **Open Clippiz**, **Save Clip**, **Start/Stop Capture**, and **Quit Clippiz**.
-  Save Clip saves without opening the window, Start/Stop Capture toggles the
-  replay buffer directly, and Quit closes the gallery, stops capture, and
-  exits the daemon (removing the tray icon). Requires a StatusNotifierWatcher
-  host such as Quickshell, KDE Plasma, or Waybar with a tray module.
+  **Open Clippiz**, **Save Clip**, **Save Last → 30/60 seconds**,
+  **Start/Stop Capture**, **Open clips folder**, and **Quit Clippiz**. Save
+  actions work without opening the window, the tray tooltip shows the most
+  recent clip name, and Quit closes the gallery, stops capture, and exits the
+  daemon (removing the tray icon). Requires a StatusNotifierWatcher host such
+  as Quickshell, KDE Plasma, or Waybar with a tray module.
 - **Save clips** from the gallery button, the CLI, or a niri keybinding
   (default `Mod+Shift+S`). Whole buffer or the last N seconds. If the daemon
   is not running yet, `./clippiz save` (the hotkey) starts it
@@ -56,8 +57,11 @@ installation; the app itself makes no network calls.
 - **Clip gallery**: compact 16:9 thumbnail cards (ffmpeg, cached at up to
   320px wide in `cache/thumbs/`), duration/size/date metadata, one-click Save
   Clip, search by clip/category name, sort modes, multi-select batch
-  move/delete, capture status with retry when the portal picker is canceled,
-  delete with confirmation, open clips folder, and a **built-in player**: play/pause,
+  move/delete, star/favorite clips with a **★ Favorites** filter, right-click
+  context menu (Play, Open in folder, Copy path, Rename, Move, Delete), and
+  search/sort/filter state persisted across launches. Also capture status with
+  retry when the portal picker is canceled, delete with confirmation, open
+  clips folder, and a **built-in player**: play/pause,
   skip back/forward 10 s, clickable or draggable progress bar, time display,
   mute, fullscreen, and optional/configurable keyboard shortcuts (defaults:
   `Space` play/pause, `←`/`→` skip 10 s, `M` mute, `F` fullscreen, `Home`/`End`
@@ -92,6 +96,12 @@ installation; the app itself makes no network calls.
   (`integrations/niri-binds.kdl`) that you include once in your niri config.
   Changing the hotkey rewrites that file; niri reloads it live. The app never
   edits your niri config itself.
+- **Autostart in tray**: optional **Start Clippiz in tray on login** switch in
+  Settings → About. It writes/removes an XDG autostart entry
+  (`~/.config/autostart/clippiz.desktop`) launching `clippiz gui --minimized`;
+  it opens hidden in the tray with capture still stopped.
+- **Notification action**: the "Clip saved" desktop notification offers a
+  default **Open clip** action (when the notification server supports actions).
 - **Storage management**: optional automatic retention (delete clips older than
   N days and/or keep at most N newest clips) plus a low-disk-space warning;
   retention only removes regular clip files and is applied on daemon startup,
@@ -296,7 +306,13 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
   above the grid and the **Sort** menu (newest/oldest, name A–Z/Z–A, largest/
   smallest). Select one or more checkboxes on clip cards to reveal the batch
   action bar for moving/deleting multiple clips at once; use **Clear** to
-  deselect. Search and sort only change the visible view.
+  deselect. Search, sort and the selected category/filter persist across app
+  launches. Search and sort only change the visible view.
+- **Favorites and clip context menu**: click the ★/☆ button on a clip card to
+  add/remove a favorite and use the **★ Favorites** chip to filter; favorites
+  are stored privately in `config/favorites.json` and survive moves/renames.
+  Right-click a clip card for **Play**, **Open in folder**, **Copy path**,
+  **Rename…**, **Add/Remove favorite**, **Move to category…**, and **Delete…**.
 - **Clip cards**: click a thumbnail or **Play** to open the built-in player
   window with a YouTube-style control bar (play/pause, 10-second skip
   buttons, clickable/draggable progress bar, time display, mute, fullscreen).
@@ -370,6 +386,8 @@ only; changing only the hotkey does not restart capture.
   number of clips to keep (0 = unlimited), and the low-disk warning threshold
   in GB (0 = off). Changes apply on the next daemon reload/save and never
   restart capture.
+- **About**: version info and **Start Clippiz in tray on login** (XDG autostart
+  entry for `gui --minimized`; no auto-recording).
 - **Reset**: loads defaults into the window; click Apply to save.
 
 Changing Portal/capture settings may show the portal picker again unless the
@@ -383,6 +401,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | Command | Description |
 |---|---|
 | `./clippiz` / `./clippiz gui` | Open the clip gallery; starts the daemon stopped (does not record until **Start capture**) |
+| `./clippiz gui --minimized` / `./clippiz --minimized` | Start hidden in the system tray (used by login autostart) |
 | `./clippiz start-daemon [--json]` | Start the daemon in the background if needed |
 | `./clippiz stop-daemon` | Stop the daemon and capture, waiting for shutdown |
 | `./clippiz daemon` | Run the daemon in the foreground |
@@ -442,6 +461,8 @@ src/clippiz/              application package
   categories.py           clip category folders and safe clip moves
   sounds.py               built-in clip-saved sounds and async playback
   maintenance.py          clip retention + low-disk-space warnings
+  favorites.py            persistent favorite-clip markers (config/favorites.json)
+  autostart.py            XDG login autostart entry (gui --minimized)
   theme.py                shared near-black/dark-blue palette + logo widget
   assets/clippiz.svg      app logo used in headers
   assets/sounds/          bundled WAV samples (chime, pop, success)

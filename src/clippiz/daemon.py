@@ -39,6 +39,36 @@ _STARTUP_ERROR_MARKERS = (
 )
 
 
+def _clip_notification_args(
+    notify: str, path: Path, *, size: str = "", error: str | None = None
+) -> list[str]:
+    if error:
+        return [
+            notify,
+            "-a",
+            "Clippiz",
+            "-u",
+            "critical",
+            "-i",
+            "dialog-error",
+            "Clippiz — clip not saved",
+            error[:400],
+        ]
+    return [
+        notify,
+        "-a",
+        "Clippiz",
+        "-i",
+        "video-x-generic",
+        "-t",
+        "6000",
+        "-A",
+        "default=Open clip",
+        "Clip saved",
+        f"{path.name}{size}",
+    ]
+
+
 def notify_clip(path: str | Path, *, error: str | None = None) -> None:
     """Desktop notification via notify-send (best effort, never raises)."""
     notify = shutil.which("notify-send")
@@ -46,22 +76,68 @@ def notify_clip(path: str | Path, *, error: str | None = None) -> None:
         return
     path = Path(path)
     if error:
-        args = [notify, "-a", "Clippiz", "-u", "critical", "-i", "dialog-error",
-                "Clippiz — clip not saved", error[:400]]
-    else:
-        size = ""
+        args = _clip_notification_args(notify, path, error=error)
         try:
-            bytes_size = path.stat().st_size
-            size = f" · {bytes_size / (1024 * 1024):.1f} MB"
-        except OSError:
+            subprocess.run(
+                args,
+                timeout=3,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
             pass
-        args = [notify, "-a", "Clippiz", "-i", "video-x-generic",
-                "Clip saved", f"{path.name}{size}"]
+        return
+    size = ""
     try:
-        subprocess.run(args, timeout=3, check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        bytes_size = path.stat().st_size
+        size = f" · {bytes_size / (1024 * 1024):.1f} MB"
+    except OSError:
         pass
+    args = _clip_notification_args(notify, path, size=size)
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except OSError:
+        return
+
+    def waiter() -> None:
+        action = ""
+        try:
+            action, _stderr = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if str(action or "").strip() == "default":
+            opener = shutil.which("xdg-open")
+            if not opener:
+                return
+            try:
+                child = subprocess.Popen(
+                    [opener, str(path)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+                threading.Thread(
+                    target=child.wait, daemon=True, name="bm-notify-open-wait"
+                ).start()
+            except OSError:
+                pass
+
+    threading.Thread(target=waiter, daemon=True, name="bm-notify-wait").start()
 
 
 def gallery_process_matches(
@@ -185,6 +261,8 @@ class CaptureDaemon:
                 on_quit=self._quit_from_tray,
                 on_save=self._save_from_tray,
                 on_toggle_capture=self._toggle_capture_from_tray,
+                on_save_seconds=self._save_seconds_from_tray,
+                on_open_folder=self._open_clips_folder_from_tray,
             )
             with self._state_lock:
                 state = self._state
@@ -212,7 +290,11 @@ class CaptureDaemon:
                     message = (
                         f"Capturing {window_capture.window_label(self._window_target)}"
                     )
+                last_name = ""
+                if self._last_clip and self._last_clip.get("path"):
+                    last_name = Path(str(self._last_clip["path"])).name
             tray.set_capture_state(state, message)
+            tray.set_last_clip(last_name)
         except Exception:  # noqa: BLE001 - never break capture
             pass
 
@@ -245,21 +327,51 @@ class CaptureDaemon:
 
     def _save_from_tray(self) -> None:
         """Tray menu Save Clip: save on a worker thread so D-Bus stays responsive."""
+        self._save_seconds_from_tray(None)
+
+    def _save_seconds_from_tray(self, seconds: int | None) -> None:
         if self._shutdown_called:
             return
         threading.Thread(
             target=self._save_from_tray_worker,
+            args=(seconds,),
             daemon=True,
             name="bm-tray-save",
         ).start()
 
-    def _save_from_tray_worker(self) -> None:
+    def _save_from_tray_worker(self, seconds: int | None = None) -> None:
         try:
-            clip = self.save()
-            log.info("Clip saved from tray: %s", clip.get("filename", "?"))
+            clip = self.save(seconds=seconds)
+            log.info(
+                "Clip saved from tray%s: %s",
+                f" (last {seconds}s)" if seconds else "",
+                clip.get("filename", "?"),
+            )
         except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
             log.warning("Tray save failed: %s", exc)
             notify_clip("", error=str(exc))
+
+    def _open_clips_folder_from_tray(self) -> None:
+        if self._shutdown_called:
+            return
+        def worker() -> None:
+            try:
+                paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+                opener = shutil.which("xdg-open")
+                if not opener:
+                    raise RuntimeError("xdg-open is not installed")
+                subprocess.Popen(
+                    [opener, str(paths.CLIPS_DIR)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
+                log.warning("Could not open clips folder from tray: %s", exc)
+                notify_clip("", error=f"Could not open clips folder: {exc}")
+        threading.Thread(target=worker, daemon=True, name="bm-tray-folder").start()
 
     def _toggle_capture_from_tray(self) -> None:
         """Tray menu Start/Stop Capture: toggle capture on a worker thread."""
@@ -886,6 +998,7 @@ class CaptureDaemon:
             clip = {"path": str(path), "filename": filename, "size": size, "saved_at": time.time()}
             with self._state_lock:
                 self._last_clip = clip
+            self._sync_tray()
             log.info("Saved clip %s (%d bytes)", path, size)
             notify_clip(path)
             try:

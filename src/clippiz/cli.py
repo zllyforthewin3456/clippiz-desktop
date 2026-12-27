@@ -110,6 +110,8 @@ def _daemon_status_or_none(timeout: float = 1.5) -> Optional[dict]:
 
 # ---------------------------------------------------------------- commands
 def cmd_gui(args: argparse.Namespace) -> int:
+    if getattr(args, "minimized", False):
+        os.environ["CLIPPIZ_START_MINIMIZED"] = "1"
     try:
         from . import gallery
     except Exception as exc:  # pragma: no cover - shown to the user
@@ -719,9 +721,20 @@ def build_parser() -> argparse.ArgumentParser:
         description="Clippiz — local game clipping software for Linux/Wayland.",
     )
     parser.add_argument("--version", action="version", version=f"Clippiz {__version__}")
+    parser.add_argument(
+        "--minimized",
+        action="store_true",
+        help="start hidden in the system tray (with the gallery/system tray)",
+    )
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("gui", help="open the clip gallery (default)")
+    p_gui = sub.add_parser("gui", help="open the clip gallery (default)")
+    p_gui.add_argument(
+        "--minimized",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="start hidden in the system tray",
+    )
     sub.add_parser("daemon", help="run the capture daemon in the foreground")
 
     p_start = sub.add_parser("start-daemon", help="start the capture daemon in the background")

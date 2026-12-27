@@ -279,6 +279,34 @@ def after_boot():
         if win._selection_bar.get_reveal_child():
             fail("selection action bar should hide after clearing")
         print("status_label=", win._status_label.get_label(), flush=True)
+        # Quick wins: favorites, rename, context menu, and persisted view state.
+        first_card = next(iter(win._cards_by_key.values()))
+        first_card.star_btn.set_active(True)
+        if not win._favorites or not (paths.CONFIG_DIR / "favorites.json").is_file():
+            fail("favorite toggle did not persist")
+        win._select_category("__favorites__")
+        if len(win._clips) != 1 or win._active_category != "__favorites__":
+            fail("Favorites filter did not show the starred clip")
+        win._select_category("__all__")
+        ok_rename, err_rename = win._rename_clip(win._all_clips[0], "Renamed_Smoke.mp4")
+        if not ok_rename:
+            fail("clip rename failed: %s" % err_rename)
+        if not (paths.CLIPS_DIR / "Renamed_Smoke.mp4").exists():
+            fail("renamed clip file missing")
+        if not win._is_favorite(win._all_clips[0]):
+            fail("favorite marker was lost on rename")
+        card = next(iter(win._cards_by_key.values()))
+        win._show_clip_context_menu(win._all_clips[0], card.card)
+        if win._context_popover is None:
+            fail("clip context menu did not open")
+        else:
+            win._context_popover.popdown()
+        win._sort_dropdown.set_selected(2)  # Name A-Z
+        win._search_entry.set_text("renamed")
+        win._on_search_changed(win._search_entry)
+        if win._sort_mode != "name_asc" or win._search_text != "renamed":
+            fail("gallery view state did not update")
+        win._save_gallery_state()
         # NO_AUTOSTART must also block the Save Clip button from spawning a daemon.
         win._on_save()
         win._open_settings()
@@ -314,6 +342,7 @@ def after_boot():
         sw._retention_row.set_value(30)
         sw._max_clips_row.set_value(500)
         sw._free_space_row.set_value(2)
+        sw._autostart_row.set_active(True)
         custom_sound = paths.ROOT / "custom_sound.mp3"
         custom_sound.write_bytes(b"ID3 fake mp3 sample")
         if not sw._set_custom_sound_path(str(custom_sound)):
@@ -423,6 +452,15 @@ sys.exit(1 if failed["v"] else 0)
         self.assertEqual(saved["retention_days"], 30)
         self.assertEqual(saved["max_clips"], 500)
         self.assertEqual(saved["min_free_space_gb"], 2)
+        self.assertTrue(saved["autostart_tray"])
+        self.assertEqual(saved["gallery_search"], "renamed")
+        self.assertEqual(saved["gallery_sort"], "name_asc")
+        self.assertEqual(saved["gallery_filter"], "__all__")
+        autostart_file = self.root / "xdg-config" / "autostart" / "clippiz.desktop"
+        self.assertTrue(autostart_file.is_file())
+        self.assertIn("--minimized", autostart_file.read_text(encoding="utf-8"))
+        self.assertTrue((self.root / "config" / "favorites.json").is_file())
+        self.assertTrue((self.root / "clips" / "Renamed_Smoke.mp4").is_file())
         self.assertTrue(saved["player_hotkeys_enabled"])
         self.assertEqual(saved["player_hotkey_skip_forward"], "X")
         self.assertEqual(saved["player_hotkey_mute"], "None")

@@ -29,7 +29,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, maintenance, niri, paths, theme  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, niri, paths, theme  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -40,7 +40,9 @@ APP_ID = os.environ.get("CLIPPIZ_APP_ID") or "app.clippiz.Clippiz"
 NON_UNIQUE = bool(os.environ.get("CLIPPIZ_NON_UNIQUE"))
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 NO_AUTOSTART = bool(os.environ.get("CLIPPIZ_NO_AUTOSTART"))
+START_MINIMIZED = bool(os.environ.get("CLIPPIZ_START_MINIMIZED"))
 ALL_CATEGORY = "__all__"
+FAVORITES_CATEGORY = "__favorites__"
 SORT_OPTIONS = [
     ("newest", "Newest first"),
     ("oldest", "Oldest first"),
@@ -141,6 +143,29 @@ def format_uptime(seconds: Any) -> str:
     if hours:
         return f"{hours}:{minutes:02d}:{secs:02d}"
     return f"{minutes}:{secs:02d}"
+
+
+def normalize_clip_filename(new_name: object, current_name: str) -> str:
+    """Validate a new clip filename, preserving the original extension."""
+    if not isinstance(new_name, str):
+        raise ValueError("Clip name must be text")
+    cleaned = new_name.strip()
+    if not cleaned:
+        raise ValueError("Clip name cannot be empty")
+    if len(cleaned) > 240:
+        raise ValueError("Clip name is too long")
+    if cleaned in (".", "..") or cleaned.startswith("."):
+        raise ValueError("Clip name cannot start with a dot or be . or ..")
+    if "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
+        raise ValueError("Clip name cannot contain / or \\")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Clip name cannot contain control characters")
+    old_suffix = Path(current_name).suffix
+    if not Path(cleaned).suffix and old_suffix:
+        cleaned += old_suffix
+    if Path(cleaned).suffix.lower() not in CLIP_EXTENSIONS:
+        raise ValueError("Clip name must end with " + ", ".join(CLIP_EXTENSIONS))
+    return cleaned
 
 
 class Clip:
@@ -406,6 +431,22 @@ _CSS = b"""
     background-color: alpha(#070c13, 0.82);
     border-radius: 999px;
     padding: 2px;
+}
+.favorite-star {
+    color: #f5c84b;
+    font-size: 1.1em;
+    padding: 4px 7px;
+}
+.favorite-star-off {
+    color: alpha(#dbe7f5, 0.55);
+    font-size: 1.1em;
+    padding: 4px 7px;
+}
+.clip-context-menu {
+    padding: 6px;
+}
+.clip-context-menu button {
+    padding: 6px 12px;
 }
 .selection-bar {
     background-color: #10233a;
@@ -680,6 +721,19 @@ class _ClipCard:
         spacer.set_hexpand(True)
         actions.append(spacer)
 
+        is_favorite = window._is_favorite(clip)
+        star_btn = Gtk.ToggleButton()
+        star_btn.set_label("★" if is_favorite else "☆")
+        star_btn.add_css_class("flat")
+        star_btn.add_css_class("favorite-star" if is_favorite else "favorite-star-off")
+        star_btn.set_tooltip_text(
+            "Remove from favorites" if is_favorite else "Add to favorites"
+        )
+        star_btn.set_active(is_favorite)
+        star_btn.connect("toggled", lambda btn, c=clip: window._on_star_toggled(c, btn))
+        self.star_btn = star_btn
+        actions.append(star_btn)
+
         delete_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
         delete_btn.add_css_class("flat")
         delete_btn.set_tooltip_text("Delete clip")
@@ -688,6 +742,18 @@ class _ClipCard:
 
         body.append(actions)
         card.append(body)
+
+        right_click = Gtk.GestureClick()
+        right_click.set_button(3)
+        right_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        right_click.connect(
+            "pressed",
+            lambda _gesture, _n_press, _x, _y, c=clip, anchor=card: window._show_clip_context_menu(
+                c, anchor
+            ),
+        )
+        card.add_controller(right_click)
+
         self.revealer = Gtk.Revealer()
         self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.revealer.set_transition_duration(220)
@@ -784,9 +850,17 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._clips: list[Clip] = []
         self._all_clips: list[Clip] = []
         self._categories: list[str] = []
-        self._active_category = ALL_CATEGORY
-        self._search_text = ""
-        self._sort_mode = "newest"
+        self._search_text = str(self._cfg.get("gallery_search") or "")[:200]
+        sort_mode = str(self._cfg.get("gallery_sort") or "newest")
+        self._sort_mode = (
+            sort_mode if sort_mode in {mode for mode, _label in SORT_OPTIONS} else "newest"
+        )
+        self._active_category = str(
+            self._cfg.get("gallery_filter") or ALL_CATEGORY
+        )
+        self._favorites: set[str] = favorites.load_favorites()
+        self._state_save_id = 0
+        self._context_popover = None
         self._selected_paths: set[str] = set()
         self._clip_sig: Any = None
         self._dialog_win = None
@@ -1022,6 +1096,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._search_entry = Gtk.SearchEntry()
         self._search_entry.set_placeholder_text("Search clips by name or category")
         self._search_entry.set_hexpand(True)
+        self._search_entry.set_text(self._search_text)
         self._search_entry.connect("search-changed", self._on_search_changed)
         filter_wrap.append(self._search_entry)
         sort_label = Gtk.Label(label="Sort")
@@ -1029,6 +1104,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         filter_wrap.append(sort_label)
         self._sort_dropdown = Gtk.DropDown.new_from_strings(
             [label for _mode, label in SORT_OPTIONS]
+        )
+        sort_mode_ids = [mode for mode, _label in SORT_OPTIONS]
+        self._sort_dropdown.set_selected(
+            sort_mode_ids.index(self._sort_mode) if self._sort_mode in sort_mode_ids else 0
         )
         self._sort_dropdown.set_tooltip_text("Sort the visible clips")
         self._sort_dropdown.connect("notify::selected", self._on_sort_changed)
@@ -1168,6 +1247,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         return False
 
     def _on_close_request(self, *_args) -> bool:
+        if self._state_save_id:
+            try:
+                GLib.source_remove(self._state_save_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._state_save_id = 0
+            self._save_gallery_state()
         self._closed = True
         self._poll_wake.set()
         if self._settings_win is not None:
@@ -1303,6 +1389,26 @@ class GalleryWindow(Adw.ApplicationWindow):
         except Exception as exc:
             self._toast(f"Could not copy include line: {exc}")
 
+    def _schedule_gallery_state_save(self) -> None:
+        if self._closed or self._state_save_id:
+            return
+        try:
+            self._state_save_id = GLib.timeout_add(450, self._save_gallery_state)
+        except Exception:  # noqa: BLE001
+            self._state_save_id = 0
+
+    def _save_gallery_state(self) -> bool:
+        self._state_save_id = 0
+        try:
+            cfg = config.load_config()
+            cfg["gallery_search"] = self._search_text.strip()
+            cfg["gallery_sort"] = self._sort_mode
+            cfg["gallery_filter"] = self._active_category
+            self._cfg = config.save_config(cfg)
+        except Exception as exc:  # noqa: BLE001 - UI state persistence is best effort
+            _log_gui(f"Could not save gallery view state: {exc!r}")
+        return GLib.SOURCE_REMOVE
+
     # ------------------------------------------------------------- clips
     def _refresh_clips(self, force: bool = False) -> None:
         try:
@@ -1311,8 +1417,13 @@ class GalleryWindow(Adw.ApplicationWindow):
             pass
         all_clips = scan_clips()
         category_names = categories.list_categories()
+        existing_fav_keys = {favorites.clip_key(c.path) for c in all_clips}
+        pruned_favs = self._favorites & existing_fav_keys
+        if pruned_favs != self._favorites:
+            self._favorites = pruned_favs
+            favorites.save_favorites(self._favorites)
         if (
-            self._active_category not in (ALL_CATEGORY, "")
+            self._active_category not in (ALL_CATEGORY, "", FAVORITES_CATEGORY)
             and self._active_category not in category_names
         ):
             self._active_category = ALL_CATEGORY
@@ -1320,6 +1431,8 @@ class GalleryWindow(Adw.ApplicationWindow):
             category_clips = list(all_clips)
         elif self._active_category == "":
             category_clips = [c for c in all_clips if not c.category]
+        elif self._active_category == FAVORITES_CATEGORY:
+            category_clips = [c for c in all_clips if self._is_favorite(c)]
         else:
             category_clips = [c for c in all_clips if c.category == self._active_category]
         query = self._search_text.strip()
@@ -1328,6 +1441,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._active_category,
             query.casefold(),
             self._sort_mode,
+            tuple(sorted(self._favorites)),
             tuple(category_names),
             tuple((str(c.path), c.mtime_ns, c.size, c.category) for c in all_clips),
         )
@@ -1364,6 +1478,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
         total = len(self._all_clips)
         uncategorized = sum(1 for c in self._all_clips if not c.category)
+        favorite_count = sum(1 for c in self._all_clips if self._is_favorite(c))
         category_counts: dict[str, int] = {name: 0 for name in self._categories}
         for clip in self._all_clips:
             if clip.category in category_counts:
@@ -1372,6 +1487,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         chips: list[tuple[str, str, int]] = [
             (ALL_CATEGORY, "All clips", total),
             ("", "Uncategorized", uncategorized),
+            (FAVORITES_CATEGORY, "★ Favorites", favorite_count),
         ]
         for name in self._categories:
             chips.append((name, name, category_counts.get(name, 0)))
@@ -1390,7 +1506,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             )
             self._category_chips.append(button)
 
-        editable = self._active_category not in (ALL_CATEGORY, "")
+        editable = self._active_category in self._categories
         self._rename_category_btn.set_visible(editable)
         self._delete_category_btn.set_visible(editable)
 
@@ -1398,10 +1514,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         if value == self._active_category:
             return
         self._active_category = value
+        self._schedule_gallery_state_save()
         self._refresh_clips(force=False)
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._search_text = entry.get_text() or ""
+        self._schedule_gallery_state_save()
         self._refresh_clips(force=True)
 
     def _on_sort_changed(self, dropdown: Gtk.DropDown, *_args: Any) -> None:
@@ -1413,7 +1531,45 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._sort_mode = SORT_OPTIONS[index][0]
         else:
             self._sort_mode = "newest"
+        self._schedule_gallery_state_save()
         self._refresh_clips(force=True)
+
+    # ----------------------------------------------------------- favorites
+    def _is_favorite(self, clip: Clip) -> bool:
+        return favorites.clip_key(clip.path) in self._favorites
+
+    def _on_star_toggled(self, clip: Clip, button: Gtk.ToggleButton) -> None:
+        desired = bool(button.get_active())
+        if desired == self._is_favorite(clip):
+            return
+        self._set_clip_favorite(clip, desired)
+
+    def _set_clip_favorite(self, clip: Clip, favorite: bool) -> None:
+        key = favorites.clip_key(clip.path)
+        currently = key in self._favorites
+        if bool(favorite) == currently:
+            return
+        if favorite:
+            self._favorites.add(key)
+        else:
+            self._favorites.discard(key)
+        favorites.save_favorites(self._favorites)
+        self._toast(
+            "Added to favorites" if favorite else "Removed from favorites", 2000
+        )
+        self._refresh_clips(force=True)
+
+    def _remap_favorite_key(self, old_key: str, new_key: str) -> None:
+        if old_key == new_key or old_key not in self._favorites:
+            return
+        self._favorites.discard(old_key)
+        self._favorites.add(new_key)
+        favorites.save_favorites(self._favorites)
+
+    def _remove_favorite_key(self, key: str) -> None:
+        if key in self._favorites:
+            self._favorites.discard(key)
+            favorites.save_favorites(self._favorites)
 
     # ---------------------------------------------------------- selection
     def _is_clip_selected(self, clip: Clip) -> bool:
@@ -1653,7 +1809,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _prompt_rename_category(self) -> None:
         old_name = self._active_category
-        if old_name in (ALL_CATEGORY, ""):
+        if old_name not in self._categories:
             self._toast("Select a category first to rename it", 3000)
             return
         dialog = Adw.Window()
@@ -1721,8 +1877,21 @@ class GalleryWindow(Adw.ApplicationWindow):
             renamed = categories.rename_category(old_name, new_name)
         except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
             return False, str(exc)
+        old_prefix = old_name + "/"
+        remapped = set()
+        favs_changed = False
+        for key in self._favorites:
+            if key.startswith(old_prefix):
+                remapped.add(renamed + "/" + key[len(old_prefix):])
+                favs_changed = True
+            else:
+                remapped.add(key)
+        if favs_changed:
+            self._favorites = remapped
+            favorites.save_favorites(self._favorites)
         if self._active_category == old_name:
             self._active_category = renamed
+            self._schedule_gallery_state_save()
         self._prune_category_cache(old_name)
         self._toast(f"Renamed category to {renamed}", 3000)
         self._refresh_clips(force=True)
@@ -1730,7 +1899,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _prompt_delete_category(self) -> None:
         name = self._active_category
-        if name in (ALL_CATEGORY, ""):
+        if name not in self._categories:
             self._toast("Select a category first to delete it", 3000)
             return
         count = sum(1 for clip in self._all_clips if clip.category == name)
@@ -1767,12 +1936,36 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast(f"Could not delete category: {err}", 5000)
 
     def _delete_category(self, name: str) -> tuple[bool, str]:
+        old_fav_keys = [k for k in self._favorites if k.startswith(name + "/")]
         try:
             moved = categories.delete_category(name)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return False, str(exc)
+        if old_fav_keys:
+            moved_names = [str(p) for p in moved]
+            for old_key in old_fav_keys:
+                old_name = Path(old_key).name
+                new_path = paths.CLIPS_DIR / old_name
+                if not new_path.exists():
+                    stem = Path(old_name).stem
+                    suffix = Path(old_name).suffix
+                    candidates = [
+                        paths.CLIPS_DIR / filename
+                        for filename in (
+                            p.name for p in paths.CLIPS_DIR.iterdir()
+                            if p.is_file()
+                        )
+                        if filename.startswith(stem + " (") and filename.endswith(suffix)
+                    ]
+                    new_path = candidates[0] if candidates else None
+                if new_path is not None and new_path.exists():
+                    self._remap_favorite_key(old_key, favorites.clip_key(new_path))
+                else:
+                    self._favorites.discard(old_key)
+            favorites.save_favorites(self._favorites)
         if self._active_category == name:
             self._active_category = ALL_CATEGORY
+            self._schedule_gallery_state_save()
         self._prune_category_cache(name)
         if moved:
             noun = "clip" if len(moved) == 1 else "clips"
@@ -1866,12 +2059,14 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._prompt_new_category(then_move_clip=clip)
 
     def _move_clip_to(self, clip: Clip, category: str) -> bool:
+        old_fav_key = favorites.clip_key(clip.path)
         try:
             new_path = categories.move_clip(clip.path, category or None)
         except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
             self._toast(f"Could not move {clip.name}: {exc}", 5000)
             return False
         if new_path != clip.path:
+            self._remap_favorite_key(old_fav_key, favorites.clip_key(new_path))
             self._remove_cached_files(clip)
         dest_label = category or "Uncategorized"
         self._toast(f"Moved {clip.name} to {dest_label}", 3000)
@@ -1933,9 +2128,11 @@ class GalleryWindow(Adw.ApplicationWindow):
         moved = 0
         failed = 0
         for clip in clips:
+            old_fav_key = favorites.clip_key(clip.path)
             try:
                 new_path = categories.move_clip(clip.path, category or None)
                 if new_path != clip.path:
+                    self._remap_favorite_key(old_fav_key, favorites.clip_key(new_path))
                     self._remove_cached_files(clip)
                     moved += 1
             except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
@@ -1956,6 +2153,182 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._refresh_clips(force=True)
 
     # --------------------------------------------------------- clip actions
+    def _show_clip_context_menu(self, clip: Clip, anchor: Gtk.Widget) -> None:
+        if self._context_popover is not None:
+            try:
+                self._context_popover.popdown()
+            except Exception:
+                pass
+            self._context_popover = None
+        popover = Gtk.Popover()
+        try:
+            popover.set_parent(anchor)
+            popover.set_has_arrow(True)
+        except Exception as exc:  # noqa: BLE001
+            _log_gui(f"Could not anchor clip context menu: {exc!r}")
+            return
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.add_css_class("clip-context-menu")
+
+        def add_item(label: str, callback: Callable[[], Any]) -> None:
+            button = Gtk.Button(label=label)
+            button.add_css_class("flat")
+            button.set_halign(Gtk.Align.FILL)
+
+            def clicked(*_args: Any) -> None:
+                try:
+                    popover.popdown()
+                except Exception:
+                    pass
+                callback()
+
+            button.connect("clicked", clicked)
+            box.append(button)
+
+        add_item("Play", lambda: self._play_clip(clip))
+        add_item("Open in folder", lambda: self._open_clip_location(clip))
+        add_item("Copy path", lambda: self._copy_clip_path(clip))
+        add_item("Rename…", lambda: self._prompt_rename_clip(clip))
+        if self._is_favorite(clip):
+            add_item("Remove from favorites", lambda: self._set_clip_favorite(clip, False))
+        else:
+            add_item("Add to favorites", lambda: self._set_clip_favorite(clip, True))
+        add_item("Move to category…", lambda: self._prompt_move_clip(clip))
+        add_item("Delete…", lambda: self._confirm_delete(clip))
+        popover.set_child(box)
+
+        def on_closed(*_args: Any) -> None:
+            if self._context_popover is popover:
+                self._context_popover = None
+            try:
+                popover.unparent()
+            except Exception:  # noqa: BLE001
+                pass
+
+        popover.connect("closed", on_closed)
+        self._context_popover = popover
+        popover.popup()
+
+    def _open_clip_location(self, clip: Clip) -> None:
+        try:
+            paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+            folder = clip.path.parent if clip.path.parent.is_dir() else paths.CLIPS_DIR
+            subprocess.Popen(
+                ["xdg-open", str(folder)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open clip folder: {exc}", 4000)
+
+    def _copy_clip_path(self, clip: Clip) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy path", 3000)
+            return
+        try:
+            display.get_clipboard().set(GObject.Value(str, str(clip.path)))
+            self._toast("Clip path copied", 2000)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not copy clip path: {exc}", 4000)
+
+    def _prompt_rename_clip(self, clip: Clip) -> None:
+        if not clip.path.exists():
+            self._toast("Clip file no longer exists")
+            self._refresh_clips(force=True)
+            return
+        dialog = Adw.Window()
+        dialog.set_title("Rename clip")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(460, -1)
+        dialog.set_resizable(False)
+
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        rename_btn = Gtk.Button(label="Rename")
+        rename_btn.add_css_class("suggested-action")
+        header.pack_end(rename_btn)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(18)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        entry_list = Gtk.ListBox()
+        entry_list.add_css_class("boxed-list")
+        entry_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        entry = Adw.EntryRow()
+        entry.set_title("Clip filename")
+        entry.set_text(clip.name)
+        entry.set_show_apply_button(False)
+        entry_list.append(entry)
+        box.append(entry_list)
+        hint = Gtk.Label(
+            label=(
+                "The clip stays in the same category folder. Supported extensions: "
+                + ", ".join(CLIP_EXTENSIONS)
+            )
+        )
+        hint.set_xalign(0.0)
+        hint.set_wrap(True)
+        hint.add_css_class("dim")
+        box.append(hint)
+        error_label = Gtk.Label()
+        error_label.add_css_class("dialog-error")
+        error_label.set_xalign(0.0)
+        error_label.set_wrap(True)
+        error_label.set_visible(False)
+        box.append(error_label)
+
+        def do_rename(*_args: Any) -> None:
+            ok, err = self._rename_clip(clip, entry.get_text())
+            if not ok:
+                error_label.set_label(err)
+                error_label.set_visible(True)
+                entry.grab_focus()
+                return
+            if self._dialog_win is dialog:
+                self._dialog_win = None
+            dialog.close()
+
+        rename_btn.connect("clicked", do_rename)
+        entry.connect("activate", do_rename)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(box)
+        dialog.set_content(toolbar)
+        self._set_dialog(dialog)
+        entry.grab_focus()
+
+    def _rename_clip(self, clip: Clip, new_name: str) -> tuple[bool, str]:
+        try:
+            cleaned = normalize_clip_filename(new_name, clip.name)
+        except ValueError as exc:
+            return False, str(exc)
+        target = clip.path.with_name(cleaned)
+        if target == clip.path:
+            return True, ""
+        if target.exists() or target.is_symlink():
+            return False, f"A clip named “{cleaned}” already exists here."
+        old_fav_key = favorites.clip_key(clip.path)
+        old_path = clip.path
+        try:
+            old_path.rename(target)
+        except OSError as exc:
+            return False, str(exc)
+        self._remap_favorite_key(old_fav_key, favorites.clip_key(target))
+        self._remove_cached_files(clip)
+        self._selected_paths.discard(str(old_path))
+        self._toast(f"Renamed clip to {cleaned}", 3000)
+        self._refresh_clips(force=True)
+        return True, ""
+
     def _play_clip(self, clip: Clip) -> None:
         if not clip.path.exists():
             self._toast("Clip file no longer exists")
@@ -2080,12 +2453,14 @@ class GalleryWindow(Adw.ApplicationWindow):
             return
         if response != 1:
             return
+        fav_key = favorites.clip_key(clip.path)
         try:
             if clip.path.exists():
                 clip.path.unlink()
         except OSError as exc:
             self._toast(f"Could not delete {clip.name}: {exc}", 5000)
             return
+        self._remove_favorite_key(fav_key)
         self._remove_cached_files(clip)
         self._toast(f"Deleted {clip.name}")
         self._selected_paths.discard(str(clip.path))
@@ -2148,6 +2523,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             except OSError:
                 failed += 1
                 continue
+            self._remove_favorite_key(favorites.clip_key(candidate))
             clip = by_path.get(raw)
             if clip is not None:
                 self._remove_cached_files(clip)
@@ -2509,7 +2885,10 @@ class ClippizApp(Adw.Application):
     def do_activate(self) -> None:
         if self.window is None:
             self.window = GalleryWindow(self)
-        self.window.present()
+            if not START_MINIMIZED:
+                self.window.present()
+        else:
+            self.window.present()
 
 
 def run(argv: Optional[list[str]] = None) -> int:
@@ -2519,6 +2898,8 @@ def run(argv: Optional[list[str]] = None) -> int:
     except OSError:
         pass
     app = ClippizApp()
+    if START_MINIMIZED:
+        app.hold()
 
     def on_terminate(*_args: Any) -> bool:
         # Tray Quit / SIGTERM: close the gallery (and player) cleanly.

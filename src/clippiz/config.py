@@ -161,6 +161,11 @@ DEFAULTS: dict = {
     "retention_days": 0,
     "max_clips": 0,
     "min_free_space_gb": 1,
+    # Gallery view state and optional XDG login autostart.
+    "gallery_search": "",
+    "gallery_sort": "newest",
+    "gallery_filter": "__all__",
+    "autostart_tray": False,
 }
 
 QUALITY_PRESETS = ["medium", "high", "very_high", "ultra"]
@@ -198,6 +203,10 @@ RESTART_KEYS = (
         "retention_days",
         "max_clips",
         "min_free_space_gb",
+        "gallery_search",
+        "gallery_sort",
+        "gallery_filter",
+        "autostart_tray",
     }
     - PLAYER_HOTKEY_CONFIG_KEYS
 )
@@ -363,6 +372,25 @@ def normalize_config(raw: object) -> dict:
     cfg["retention_days"] = _int_in(cfg.get("retention_days"), 0, 3650, 0)
     cfg["max_clips"] = _int_in(cfg.get("max_clips"), 0, 100000, 0)
     cfg["min_free_space_gb"] = _int_in(cfg.get("min_free_space_gb"), 0, 100000, 1)
+
+    search = cfg.get("gallery_search")
+    if not isinstance(search, str) or "\x00" in search:
+        search = ""
+    cfg["gallery_search"] = search.strip()[:200]
+    sort_mode = cfg.get("gallery_sort")
+    if sort_mode not in ("newest", "oldest", "name_asc", "name_desc", "largest", "smallest"):
+        sort_mode = "newest"
+    cfg["gallery_sort"] = sort_mode
+    filt = cfg.get("gallery_filter")
+    if (
+        not isinstance(filt, str)
+        or "\x00" in filt
+        or len(filt) > 64
+        or filt.startswith("__") and filt not in ("__all__", "__favorites__")
+    ):
+        filt = "__all__"
+    cfg["gallery_filter"] = filt.strip() if filt not in ("__all__", "__favorites__", "") else filt
+    cfg["autostart_tray"] = _bool(cfg.get("autostart_tray"), False)
 
     return cfg
 

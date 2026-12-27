@@ -128,7 +128,10 @@ import gi
 gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib
-from clippiz.tray import TrayService, IFACE, OBJECT_PATH, MENU_ITEM_SAVE, MENU_ITEM_CAPTURE
+from clippiz.tray import (
+    TrayService, IFACE, OBJECT_PATH, MENU_ITEM_SAVE, MENU_ITEM_CAPTURE,
+    MENU_ITEM_OPEN_FOLDER, MENU_ITEM_SAVE_30, MENU_ITEM_SAVE_60,
+)
 
 WATCHER_XML = '''
 <node>
@@ -258,6 +261,8 @@ tray = TrayService(
     on_quit=lambda: activated.append("quit"),
     on_save=lambda: activated.append("save"),
     on_toggle_capture=lambda: activated.append("capture"),
+    on_save_seconds=lambda seconds: activated.append("save:%d" % seconds),
+    on_open_folder=lambda: activated.append("open-folder"),
 )
 try:
     tray.set_capture_state("stopped", "Capture stopped")
@@ -331,6 +336,10 @@ try:
         fail("DBusMenu layout missing actions: %r" % (labels,))
     if "Save Clip" not in labels or "Start Capture" not in labels:
         fail("DBusMenu layout missing quick actions: %r" % (labels,))
+    if "Save last 30 seconds" not in labels or "Save last 60 seconds" not in labels:
+        fail("DBusMenu layout missing save-duration submenu: %r" % (labels,))
+    if "Open clips folder" not in labels:
+        fail("DBusMenu layout missing open-folder action: %r" % (labels,))
     menu_call(service, "Event", GLib.Variant("(isvu)", (3, "clicked", GLib.Variant("s", ""), 0)))
     deadline = time.monotonic() + 2.0
     while "quit" not in activated and time.monotonic() < deadline:
@@ -364,6 +373,28 @@ try:
         time.sleep(0.05)
     if "capture" not in activated:
         fail("Capture menu action did not call on_toggle_capture: %r" % (activated,))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_SAVE_30, "clicked", GLib.Variant("s", ""), 0)))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_SAVE_60, "clicked", GLib.Variant("s", ""), 0)))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_OPEN_FOLDER, "clicked", GLib.Variant("s", ""), 0)))
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if all(x in activated for x in ("save:30", "save:60", "open-folder")):
+            break
+        time.sleep(0.05)
+    if "save:30" not in activated or "save:60" not in activated:
+        fail("save-duration actions did not call on_save_seconds: %r" % (activated,))
+    if "open-folder" not in activated:
+        fail("Open clips folder action did not call on_open_folder: %r" % (activated,))
+    tray.set_last_clip("Replay_2026-12-28.mp4")
+    deadline = time.monotonic() + 2.0
+    tooltip = ""
+    while time.monotonic() < deadline:
+        tooltip = str(get_prop(service, "ToolTip"))
+        if "Replay_2026-12-28.mp4" in tooltip:
+            break
+        time.sleep(0.05)
+    if "Replay_2026-12-28.mp4" not in tooltip:
+        fail("recent clip name missing from tray tooltip: %r" % tooltip)
 finally:
     tray.stop()
     try:
@@ -574,6 +605,29 @@ try:
     while time.monotonic() < deadline and not os.listdir(clips_dir):
         time.sleep(0.1)
     assert os.listdir(clips_dir), "tray Save Clip did not create a clip"
+    menu_event(9)  # Save last 30 seconds
+    req_log = os.path.join(root, "gsr-requests.log")
+    deadline = time.monotonic() + 8.0
+    found_30 = False
+    while time.monotonic() < deadline:
+        try:
+            lines = open(req_log, encoding="utf-8").read().splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                req = json.loads(line)
+            except ValueError:
+                continue
+            if req.get("name") == "save-replay" and (req.get("data") or {}).get("seconds") == 30:
+                found_30 = True
+                break
+        if found_30:
+            break
+        time.sleep(0.1)
+    assert found_30, "tray Save last 30 seconds did not send seconds=30"
+    labels = menu_text()
+    assert "Replay_" in (prop(name, "ToolTip").stdout or ""), prop(name, "ToolTip").stdout
 
     # Right-click menu "Quit Clippiz" must shut the daemon down.
     menu_event(3)

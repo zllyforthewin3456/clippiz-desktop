@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
+from . import __version__, autostart, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -566,6 +566,14 @@ class SettingsWindow(Adw.Window):
         )
         about_group.add(about_row)
 
+        self._autostart_row = Adw.SwitchRow()
+        self._autostart_row.set_title("Start Clippiz in tray on login")
+        self._autostart_row.set_subtitle(
+            "Creates an XDG autostart entry; it opens hidden in the tray in the "
+            "Capture stopped state."
+        )
+        about_group.add(self._autostart_row)
+
         reset_row = Adw.ActionRow()
         reset_row.set_title("Reset settings")
         reset_row.set_subtitle("Load the default values into this window; click Apply to save.")
@@ -737,6 +745,7 @@ class SettingsWindow(Adw.Window):
         self._set_spin(
             self._free_space_row, int(cfg.get("min_free_space_gb") or 0)
         )
+        self._autostart_row.set_active(bool(cfg.get("autostart_tray", False)))
         self._loading_settings = False
 
     @staticmethod
@@ -1029,6 +1038,7 @@ class SettingsWindow(Adw.Window):
         cfg["retention_days"] = int(round(self._retention_row.get_value()))
         cfg["max_clips"] = int(round(self._max_clips_row.get_value()))
         cfg["min_free_space_gb"] = int(round(self._free_space_row.get_value()))
+        cfg["autostart_tray"] = bool(self._autostart_row.get_active())
 
         # Raises ValueError with a useful message if invalid.
         cfg["hotkey"] = config.validate_hotkey(self._hotkey_row.get_text())
@@ -1403,6 +1413,20 @@ class SettingsWindow(Adw.Window):
                 return
             if hotkey_error:
                 self._post(self._apply_done, None, None, hotkey_error)
+                return
+            try:
+                ok_autostart, autostart_msg = autostart.apply_autostart(
+                    bool(new_cfg.get("autostart_tray")), paths.ENTRYPOINT
+                )
+            except Exception as exc:  # noqa: BLE001
+                ok_autostart, autostart_msg = False, str(exc)
+            if not ok_autostart:
+                self._post(
+                    self._apply_done,
+                    None,
+                    None,
+                    f"Could not update login autostart: {autostart_msg}",
+                )
                 return
             try:
                 saved = config.save_config(new_cfg)
