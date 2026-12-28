@@ -307,6 +307,111 @@ def find_sibling_tool(ffmpeg_executable: Path | str | None, name: str) -> Path |
     return None
 
 
+def parse_dshow_audio_devices(text: str) -> list[str]:
+    """Extract DirectShow audio device names from FFmpeg's device listing."""
+    devices: list[str] = []
+    in_audio = False
+    for line in str(text or "").splitlines():
+        if "DirectShow video devices" in line:
+            in_audio = False
+            continue
+        if "DirectShow audio devices" in line:
+            in_audio = True
+            continue
+        if not in_audio:
+            continue
+        payload = line.split("]", 1)[-1].strip()
+        if not payload or payload.startswith("Alternative name"):
+            continue
+        if payload.startswith("dummy:"):
+            continue
+        if len(payload) >= 2 and payload[0] == '"' and payload[-1] == '"':
+            name = payload[1:-1].strip()
+            if name and name not in devices:
+                devices.append(name)
+    return devices
+
+
+def list_dshow_audio_devices(
+    ffmpeg_path: Path | str | None = None,
+    *,
+    run_command=None,
+    timeout: float = 8.0,
+) -> list[str]:
+    """Ask FFmpeg for the DirectShow audio devices available on Windows."""
+    ffmpeg = (
+        Path(ffmpeg_path)
+        if ffmpeg_path is not None
+        else find_ffmpeg_executable()
+    )
+    if ffmpeg is None:
+        return []
+    runner = run_command or run_hidden
+    try:
+        result = runner(
+            [
+                str(ffmpeg),
+                "-hide_banner",
+                "-list_devices",
+                "true",
+                "-f",
+                "dshow",
+                "-i",
+                "dummy",
+            ],
+            timeout=timeout,
+        )
+    except Exception:
+        return []
+    combined = "\n".join(
+        part
+        for part in (
+            str(getattr(result, "stdout", "") or ""),
+            str(getattr(result, "stderr", "") or ""),
+        )
+        if part
+    )
+    return parse_dshow_audio_devices(combined)
+
+
+def build_startup_command() -> str:
+    """Command line used to launch Clippiz minimized when Windows starts."""
+    executable = Path(sys.executable)
+    if getattr(sys, "frozen", False):
+        return f'"{executable}" --minimized'
+    script = Path(__file__).resolve().parents[1] / "run_clippiz.py"
+    if IS_WINDOWS:
+        pythonw = executable.with_name("pythonw.exe")
+        if pythonw.is_file():
+            executable = pythonw
+    return f'"{executable}" "{script}" --minimized'
+
+
+def apply_start_with_windows(enabled: bool, command: str | None = None) -> bool:
+    """Enable/disable Clippiz in the current user's Windows Run registry key."""
+    if not IS_WINDOWS:
+        return False
+    import winreg  # type: ignore[import-not-found]
+
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    value_name = "Clippiz"
+    if enabled:
+        cmd = command or build_startup_command()
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE
+        ) as key:
+            winreg.SetValueEx(key, value_name, 0, winreg.REG_SZ, cmd)
+    else:
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE
+            ) as key:
+                winreg.DeleteValue(key, value_name)
+        except FileNotFoundError:
+            pass
+    return bool(enabled)
+
+
 def launch_obs(executable: Path | str) -> bool:
     exe = Path(executable)
     if not exe.is_file():

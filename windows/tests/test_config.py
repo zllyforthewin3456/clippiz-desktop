@@ -29,6 +29,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["hotkey"], "Ctrl+Shift+S")
         self.assertEqual(cfg["save_sound"], "chime")
         self.assertTrue(cfg["auto_categorize"])
+        self.assertFalse(cfg["start_with_windows"])
         self.assertFalse(
             config.normalize_config({"auto_categorize": "no"})[
                 "auto_categorize"
@@ -46,6 +47,7 @@ class ConfigTests(unittest.TestCase):
             "obs_port": "99999",
             "obs_password": 123,
             "auto_launch_obs": "no",
+            "start_with_windows": "yes",
             "obs_path": "  C:\\Tools\\obs64.exe ",
             "clips_dir": "  D:\\Clips ",
             "hotkey": "shift+ctrl+alt+f9",
@@ -63,6 +65,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["obs_port"], 4455)
         self.assertEqual(cfg["obs_password"], "")
         self.assertFalse(cfg["auto_launch_obs"])
+        self.assertTrue(cfg["start_with_windows"])
         self.assertEqual(cfg["obs_path"], "C:\\Tools\\obs64.exe")
         self.assertEqual(cfg["clips_dir"], "D:\\Clips")
         self.assertEqual(cfg["hotkey"], "Ctrl+Alt+Shift+F9")

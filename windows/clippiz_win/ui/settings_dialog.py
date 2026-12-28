@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import config
+from .. import config, winutil
 from ..hotkey import normalize_hotkey
 
 SOUND_LABELS = [
@@ -86,21 +86,33 @@ class SettingsDialog(QDialog):
         self._capture_bitrate.setValue(int(cfg.get("capture_bitrate_kbps") or 12000))
         form.addRow("Video bitrate:", self._capture_bitrate)
 
-        self._audio_device = QLineEdit(str(cfg.get("capture_audio_device") or ""), self)
-        self._audio_device.setPlaceholderText("Optional: Speakers / Stereo Mix")
+        self._audio_device = QComboBox(self)
+        self._audio_device.setEditable(True)
+        self._audio_device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._audio_device.setEditText(str(cfg.get("capture_audio_device") or ""))
+        self._audio_device.lineEdit().setPlaceholderText(
+            "Optional: Speakers / Stereo Mix"
+        )
         self._audio_device.setToolTip(
-            "DirectShow audio device name for desktop/game audio. Find names with: "
-            "ffmpeg -list_devices true -f dshow -i dummy"
+            "DirectShow audio device name for desktop/game audio. Use "
+            "Detect audio devices below or type a name manually."
         )
         form.addRow("Desktop audio device:", self._audio_device)
 
-        self._mic_device = QLineEdit(str(cfg.get("capture_mic_device") or ""), self)
-        self._mic_device.setPlaceholderText("Optional: Microphone")
+        self._mic_device = QComboBox(self)
+        self._mic_device.setEditable(True)
+        self._mic_device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self._mic_device.setEditText(str(cfg.get("capture_mic_device") or ""))
+        self._mic_device.lineEdit().setPlaceholderText("Optional: Microphone")
         self._mic_device.setToolTip(
             "DirectShow microphone device name. Leave both audio fields empty "
             "for a video-only clip."
         )
         form.addRow("Microphone device:", self._mic_device)
+
+        self._detect_audio_btn = QPushButton("Detect audio devices", self)
+        self._detect_audio_btn.clicked.connect(self._detect_audio_devices)
+        form.addRow("", self._detect_audio_btn)
 
         self._host = QLineEdit(str(cfg.get("obs_host") or "127.0.0.1"), self)
         form.addRow("OBS host:", self._host)
@@ -142,6 +154,15 @@ class SettingsDialog(QDialog):
         )
         form.addRow("", self._auto_categorize)
 
+        self._start_with_windows = QCheckBox(
+            "Start Clippiz minimized when Windows starts",
+            self,
+        )
+        self._start_with_windows.setChecked(
+            bool(cfg.get("start_with_windows", False))
+        )
+        form.addRow("", self._start_with_windows)
+
         self._sound = QComboBox(self)
         for label, value in SOUND_LABELS:
             self._sound.addItem(label, value)
@@ -164,6 +185,7 @@ class SettingsDialog(QDialog):
             self._capture_bitrate,
             self._audio_device,
             self._mic_device,
+            self._detect_audio_btn,
         ]
         self._obs_widgets = [
             self._host,
@@ -205,6 +227,40 @@ class SettingsDialog(QDialog):
         )
         if path:
             self._obs_path.setText(path)
+
+    def _detect_audio_devices(self) -> None:
+        ffmpeg = winutil.find_ffmpeg_executable()
+        if ffmpeg is None:
+            QMessageBox.warning(
+                self,
+                "Clippiz",
+                "FFmpeg was not found. Use the standalone Clippiz.exe or "
+                "install FFmpeg, then try again.",
+            )
+            return
+        devices = winutil.list_dshow_audio_devices(ffmpeg)
+        if not devices:
+            QMessageBox.information(
+                self,
+                "Clippiz",
+                "No DirectShow audio devices were found. You can still type "
+                "a device name manually.",
+            )
+            return
+        for combo in (self._audio_device, self._mic_device):
+            current = combo.currentText()
+            existing = {combo.itemText(index) for index in range(combo.count())}
+            for name in devices:
+                if name not in existing:
+                    combo.addItem(name)
+            combo.setEditText(current)
+        QMessageBox.information(
+            self,
+            "Clippiz",
+            "Found audio devices:\n"
+            + "\n".join(devices)
+            + "\n\nPick one for desktop audio and/or microphone.",
+        )
 
     def _browse_clips(self) -> None:
         path = QFileDialog.getExistingDirectory(
@@ -248,8 +304,8 @@ class SettingsDialog(QDialog):
             "buffer_seconds": self._buffer_seconds.value(),
             "capture_fps": self._capture_fps.value(),
             "capture_bitrate_kbps": self._capture_bitrate.value(),
-            "capture_audio_device": self._audio_device.text(),
-            "capture_mic_device": self._mic_device.text(),
+            "capture_audio_device": self._audio_device.currentText(),
+            "capture_mic_device": self._mic_device.currentText(),
             "obs_host": self._host.text(),
             "obs_port": self._port.value(),
             "obs_password": self._password.text(),
@@ -258,6 +314,7 @@ class SettingsDialog(QDialog):
             "clips_dir": self._clips_dir.text(),
             "hotkey": hotkey,
             "auto_categorize": self._auto_categorize.isChecked(),
+            "start_with_windows": self._start_with_windows.isChecked(),
             "save_sound": sound,
             "save_sound_file": self._sound_file.text(),
         }

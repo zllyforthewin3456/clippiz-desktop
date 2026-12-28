@@ -94,8 +94,12 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(dialog.result_config()["capture_engine"], "builtin")
             self.assertGreaterEqual(dialog._engine.findData("obs"), 0)
             self.assertEqual(dialog._buffer_seconds.value(), 60)
+            self.assertTrue(dialog._audio_device.isEditable())
+            self.assertEqual(dialog._audio_device.currentText(), "")
+            self.assertFalse(dialog._start_with_windows.isChecked())
             dialog._engine.setCurrentIndex(dialog._engine.findData("obs"))
             self.assertFalse(dialog._buffer_seconds.isEnabled())
+            self.assertFalse(dialog._detect_audio_btn.isEnabled())
             self.assertTrue(dialog._host.isEnabled())
             dialog.deleteLater()
             controller.state = "running"

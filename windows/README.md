@@ -51,10 +51,11 @@ Audio devices are DirectShow names. List them on Windows with:
 ffmpeg -list_devices true -f dshow -i dummy
 ```
 
-Enter the device name (or `audio=<name>`) in Settings. The built-in backend
-captures the desktop video with optional audio and microphone, saves clips as
-timestamped MP4 files in the Clips folder, and clears the replay buffer when
-capture is stopped.
+Enter the device name (or `audio=<name>`) in Settings, or click **Detect audio
+devices** to list and pick from available DirectShow devices automatically. The
+built-in backend captures the desktop video with optional audio and microphone,
+saves clips as timestamped MP4 files in the Clips folder, and clears the replay
+buffer when capture is stopped.
 
 ## Legacy OBS backend (optional)
 
@@ -194,6 +195,8 @@ above.
 
 `auto_categorize` defaults to `true` in `config.json`; set it to `false` (or
 uncheck the Settings box) to keep all clips directly in the clips folder.
+`start_with_windows` defaults to `false`; enable it in Settings to launch
+minimized to the tray via the current user's Windows Run registry key.
 The OBS WebSocket password is stored locally in `config.json` as plain text
 for this MVP. Do not share that file.
 
@@ -215,6 +218,7 @@ for this MVP. Do not share that file.
   **Auto-categorize clips by foreground game/app** in Settings.
 - Built-in Qt Multimedia player (with external-player fallback button)
 - Clip-saved sounds (`chime`, `pop`, `success`, custom file, off)
+- Start with Windows minimized to tray (Settings checkbox)
 - OBS auto-launch and connection settings (legacy backend only)
 - Dark theme and SVG logo shared with the Linux app
 

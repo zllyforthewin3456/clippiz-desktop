@@ -35,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     "clips_dir": "",
     "hotkey": DEFAULT_HOTKEY,
     "auto_categorize": True,
+    "start_with_windows": False,
     "save_sound": "chime",
     "save_sound_file": "",
 }
@@ -132,6 +133,9 @@ def normalize_config(raw: Any) -> dict[str, Any]:
 
     cfg["auto_categorize"] = _as_bool(
         raw.get("auto_categorize"), cfg["auto_categorize"]
+    )
+    cfg["start_with_windows"] = _as_bool(
+        raw.get("start_with_windows"), cfg["start_with_windows"]
     )
 
     sound = raw.get("save_sound")

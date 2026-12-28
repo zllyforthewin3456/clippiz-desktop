@@ -689,6 +689,14 @@ class MainWindow(QMainWindow):
             self._apply_status(self.controller.status())
         else:
             self.controller.configure(self.cfg)
+        try:
+            winutil.apply_start_with_windows(
+                bool(self.cfg.get("start_with_windows", False))
+            )
+        except OSError as exc:
+            QMessageBox.warning(
+                self, "Could not update startup setting", str(exc)
+            )
         self._setup_hotkey()
         self._populate_categories()
         self._refresh_clips(force=True)

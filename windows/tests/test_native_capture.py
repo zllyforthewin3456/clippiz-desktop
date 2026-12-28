@@ -125,7 +125,7 @@ class NativeCaptureTests(unittest.TestCase):
         self.assertEqual(len(harness.popen_calls), 1)
 
         cmd, kwargs = harness.popen_calls[0]
-        self.assertEqual(cmd[0], "/tools/ffmpeg.exe")
+        self.assertEqual(Path(cmd[0]), Path("/tools/ffmpeg.exe"))
         self.assertIn("gdigrab", cmd)
         self.assertIn("desktop", cmd)
         self.assertEqual(cmd[cmd.index("-framerate") + 1], "30")
@@ -222,7 +222,7 @@ class NativeCaptureTests(unittest.TestCase):
         self.assertNotIn("seg_00005.ts", seen_concat[0])
 
         save_cmd, timeout = harness.run_calls[0]
-        self.assertEqual(save_cmd[0], "/tools/ffmpeg.exe")
+        self.assertEqual(Path(save_cmd[0]), Path("/tools/ffmpeg.exe"))
         self.assertIn("concat", save_cmd)
         self.assertEqual(save_cmd[save_cmd.index("-c") + 1], "copy")
         self.assertIn("aac_adtstoasc", save_cmd)
