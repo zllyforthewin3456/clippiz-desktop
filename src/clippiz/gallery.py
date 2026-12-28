@@ -528,8 +528,9 @@ _CSS = b"""
     border: 1px solid #21354f;
     padding: 5px 10px;
 }
-.clip-flow-child {
+flowboxchild.clip-flow-child {
     padding: 0;
+    margin: 0;
     background: transparent;
 }
 .clip-card {
@@ -821,8 +822,8 @@ class _ClipCard:
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         card.add_css_class("clip-card")
         card.set_size_request(300, -1)
-        card.set_hexpand(False)
-        card.set_halign(Gtk.Align.START)
+        card.set_hexpand(True)
+        card.set_halign(Gtk.Align.FILL)
         self.card = card
 
         # Thumbnail button with overlays (play icon + duration badge).
@@ -1018,8 +1019,8 @@ class _ClipCard:
         self.revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.revealer.set_transition_duration(220)
         self.revealer.set_reveal_child(False)
-        self.revealer.set_hexpand(False)
-        self.revealer.set_halign(Gtk.Align.START)
+        self.revealer.set_hexpand(True)
+        self.revealer.set_halign(Gtk.Align.FILL)
         self.revealer.set_child(card)
         self.child.set_child(self.revealer)
 
@@ -1477,11 +1478,11 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._flow.set_min_children_per_line(1)
         self._flow.set_max_children_per_line(4)
         self._flow.set_valign(Gtk.Align.START)
-        self._flow.set_halign(Gtk.Align.FILL)
-        self._flow.set_row_spacing(20)
-        self._flow.set_column_spacing(18)
-        self._flow.set_margin_top(10)
-        self._flow.set_margin_bottom(28)
+        self._flow.set_halign(Gtk.Align.START)
+        self._flow.set_row_spacing(6)
+        self._flow.set_column_spacing(4)
+        self._flow.set_margin_top(6)
+        self._flow.set_margin_bottom(16)
         self._flow.set_margin_start(22)
         self._flow.set_margin_end(22)
 
