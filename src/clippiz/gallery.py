@@ -561,7 +561,7 @@ flowboxchild.clip-flow-child {
 .clip-thumb-button {
     padding: 0;
     border-radius: 15px 15px 0 0;
-    min-height: 168px;
+    min-height: 144px;
     background-color: #080d15;
     border: none;
     transition: opacity 160ms ease;
@@ -570,12 +570,12 @@ flowboxchild.clip-flow-child {
 .thumb-placeholder {
     background-image: linear-gradient(155deg, #101a28, #080d15);
     border-radius: 15px 15px 0 0;
-    min-height: 168px;
+    min-height: 144px;
 }
 .thumb-scrim {
     background-image: linear-gradient(to top, rgba(3, 7, 13, 0.56), rgba(3, 7, 13, 0.0));
     border-radius: 15px 15px 0 0;
-    min-height: 168px;
+    min-height: 144px;
 }
 .clip-badge {
     background-color: rgba(5, 8, 13, 0.78);
@@ -633,10 +633,10 @@ flowboxchild.clip-flow-child {
 .clip-actions button {
     background-color: transparent;
     border: 1px solid transparent;
-    border-radius: 8px;
-    min-width: 22px;
-    min-height: 26px;
-    padding: 2px;
+    border-radius: 7px;
+    min-width: 16px;
+    min-height: 24px;
+    padding: 1px;
     color: #b9c9db;
     transition: background-color 140ms ease, color 140ms ease;
 }
@@ -648,9 +648,9 @@ flowboxchild.clip-flow-child {
     background-image: linear-gradient(to bottom, #285a96, #1d4677);
     border: 1px solid #3d78bd;
     color: #ffffff;
-    padding: 2px 8px;
+    padding: 2px 6px;
     font-weight: 650;
-    min-width: 48px;
+    min-width: 40px;
 }
 .clip-actions button.clip-play-btn:hover {
     background-image: linear-gradient(to bottom, #3470b4, #23558f);
@@ -801,6 +801,20 @@ def _fade_in(widget: Gtk.Widget, duration_ms: int = 180) -> None:
 
 
 # ------------------------------------------------------------------ card
+class _ThumbPicture(Gtk.Picture):
+    """Cover picture whose size request is not inflated by thumbnail texture."""
+
+    def __init__(self, width: int = 220, height: int = 128) -> None:
+        super().__init__()
+        self._measure_w = width
+        self._measure_h = height
+
+    def do_measure(self, orientation, for_size):  # noqa: N802 (GTK API)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return (self._measure_w, self._measure_w, -1, -1)
+        return (self._measure_h, self._measure_h, -1, -1)
+
+
 class _ClipCard:
     """Widgets for one clip card in the flow box."""
 
@@ -816,12 +830,12 @@ class _ClipCard:
         self.child.add_css_class("clip-flow-child")
         self.child.set_can_focus(False)
         self.child.set_valign(Gtk.Align.START)
-        self.child.set_halign(Gtk.Align.START)
-        self.child.set_hexpand(False)
+        self.child.set_halign(Gtk.Align.FILL)
+        self.child.set_hexpand(True)
 
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         card.add_css_class("clip-card")
-        card.set_size_request(300, -1)
+        card.set_size_request(220, -1)
         card.set_hexpand(True)
         card.set_halign(Gtk.Align.FILL)
         self.card = card
@@ -830,7 +844,7 @@ class _ClipCard:
         self.thumb_overlay = Gtk.Overlay()
         self.thumb_overlay.set_hexpand(True)
         self.thumb_overlay.set_vexpand(True)
-        self.thumb_overlay.set_size_request(300, 168)
+        self.thumb_overlay.set_size_request(220, 128)
         self._set_placeholder()
 
         thumb_btn = Gtk.Button()
@@ -912,16 +926,16 @@ class _ClipCard:
         # Info body.
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         body.add_css_class("clip-body")
-        body.set_margin_top(11)
-        body.set_margin_bottom(10)
-        body.set_margin_start(12)
-        body.set_margin_end(12)
+        body.set_margin_top(9)
+        body.set_margin_bottom(9)
+        body.set_margin_start(10)
+        body.set_margin_end(10)
 
         name_label = Gtk.Label(label=clip.name)
         name_label.add_css_class("clip-name")
         name_label.set_xalign(0.0)
         name_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        name_label.set_max_width_chars(28)
+        name_label.set_max_width_chars(16)
         name_label.set_tooltip_text(clip.name)
         body.append(name_label)
 
@@ -931,7 +945,7 @@ class _ClipCard:
         self.meta_label.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.meta_label)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
         actions.add_css_class("clip-actions")
         actions.set_margin_top(8)
 
@@ -1073,7 +1087,7 @@ class _ClipCard:
                 _log_gui(f"Could not load thumbnail {thumb}: {exc}")
                 return
             self._texture = texture
-            picture = Gtk.Picture()
+            picture = _ThumbPicture()
             picture.set_paintable(texture)
             picture.set_content_fit(Gtk.ContentFit.COVER)
             picture.set_can_shrink(True)
@@ -1081,7 +1095,7 @@ class _ClipCard:
             picture.set_vexpand(True)
             picture.set_halign(Gtk.Align.FILL)
             picture.set_valign(Gtk.Align.FILL)
-            picture.set_size_request(300, 168)
+            picture.set_size_request(220, 128)
             self.picture = picture
             self.thumb_overlay.set_child(picture)
             _fade_in(picture)
@@ -1474,12 +1488,12 @@ class GalleryWindow(Adw.ApplicationWindow):
 
         self._flow = Gtk.FlowBox()
         self._flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        self._flow.set_homogeneous(False)
+        self._flow.set_homogeneous(True)
         self._flow.set_min_children_per_line(1)
-        self._flow.set_max_children_per_line(4)
+        self._flow.set_max_children_per_line(6)
         self._flow.set_valign(Gtk.Align.START)
-        self._flow.set_halign(Gtk.Align.START)
-        self._flow.set_row_spacing(6)
+        self._flow.set_halign(Gtk.Align.FILL)
+        self._flow.set_row_spacing(4)
         self._flow.set_column_spacing(4)
         self._flow.set_margin_top(6)
         self._flow.set_margin_bottom(16)
