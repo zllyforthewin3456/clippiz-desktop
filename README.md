@@ -105,6 +105,10 @@ installation; the app itself makes no network calls.
   converted in the background with ffmpeg to a private cached MP4
   (`cache/share/`, mode `0600`, reused and pruned automatically); the original
   clip is never modified. Nothing is uploaded — you choose where to paste.
+- **Trim clips**: click the scissors button on a clip card or right-click →
+  **Trim clip…** to pick start/end times. Clippiz writes a frame-accurate
+  H.264/AAC MP4 copy (`<name>-trimmed.mp4`, with ` (2)` collision suffixes) in
+  the same category folder using ffmpeg; the original clip is never modified.
 - **Clip-saved sound**: a short sound plays after every successful save (gallery
   button, CLI, or hotkey). Choose **Chime**, **Pop**, **Success**, **Custom
   MP3 / audio file**, or **Off** in **Settings → Sounds**, with **Choose…**,
@@ -511,6 +515,7 @@ src/clippiz/              application package
   categories.py           clip category folders, safe moves, color/icon metadata
   sounds.py               built-in clip-saved sounds and async playback
   share.py                clipboard MP4 sharing + private non-MP4 conversion
+  trim.py                 frame-accurate clip trimming into new MP4 files
   maintenance.py          clip retention + low-disk-space warnings
   favorites.py            persistent favorite-clip markers (config/favorites.json)
   autostart.py            XDG login autostart entry (gui --minimized)
@@ -604,7 +609,12 @@ cd /path/to/clippiz-source-checkout
   style/new-category/move dialogs, metadata preservation, and the share
   button/clipboard MIME payloads under Xvfb; `test_share.py` checks MP4
   pass-through, private background conversion/cache reuse, failure cleanup,
-  cache pruning/symlink safety, and real ffmpeg conversion. Private runtime
+  cache pruning/symlink safety, and real ffmpeg conversion; `test_trim.py`
+  checks trim range validation, safe/collision-free output naming, ffmpeg
+  argument construction, temp-file cleanup, symlink/missing-source refusal,
+  timeout/error handling, and real ffmpeg trimming; `test_trim_ui.py` opens
+  the Trim dialog under Xvfb and verifies the async trim refreshes the gallery.
+  Private runtime
   directory/file modes, `.desktop` control-character rejection, downloader
   symlink safety and HTTPS enforcement, and daemon log redaction are covered
   by the config/packaging/autostart tests.

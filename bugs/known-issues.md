@@ -289,3 +289,15 @@ what causes them, and practical workarounds.
   warning in the gallery and logs a warning when the clips filesystem has less
   free space than the configured threshold. It does not automatically delete
   clips unless retention/max-clips rules are configured.
+
+## 17. Trimmed clips are re-encoded to H.264/AAC MP4
+
+- **Symptom**: trimming a clip takes a few seconds and creates a new
+  `*-trimmed.mp4` file instead of editing the original in place.
+- **Cause**: trimming uses `ffmpeg` to re-encode the selected range
+  (`libx264` video + AAC audio) for frame-accurate cuts and broad player
+  compatibility; the original clip is always kept and collisions get ` (2)`
+  suffixes. No GPU encoder is assumed for trimming.
+- **Workaround / what to expect**: keep trims short and wait for the toast
+  confirming the new filename. `ffmpeg` with libx264 is required; if it is
+  missing, the trim fails with a clear message.

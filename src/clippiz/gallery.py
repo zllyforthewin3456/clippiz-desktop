@@ -30,7 +30,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, niri, paths, safe_fs, share, theme  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, niri, paths, safe_fs, share, theme, trim  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -737,6 +737,13 @@ class _ClipCard:
         play_btn.connect("clicked", lambda *_: window._play_clip(clip))
         actions.append(play_btn)
 
+        trim_btn = Gtk.Button.new_from_icon_name("edit-cut-symbolic")
+        trim_btn.add_css_class("flat")
+        trim_btn.set_tooltip_text("Trim clip")
+        trim_btn.connect("clicked", lambda *_: window._prompt_trim_clip(clip))
+        self.trim_btn = trim_btn
+        actions.append(trim_btn)
+
         move_btn = Gtk.Button.new_from_icon_name("folder-symbolic")
         move_btn.add_css_class("flat")
         move_btn.set_tooltip_text("Move to category")
@@ -905,6 +912,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._context_popover = None
         self._selected_paths: set[str] = set()
         self._sharing_paths: set[str] = set()
+        self._trimming_paths: set[str] = set()
         self._clip_sig: Any = None
         self._dialog_win = None
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
@@ -2547,6 +2555,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             box.append(button)
 
         add_item("Play", lambda: self._play_clip(clip))
+        add_item("Trim clip…", lambda: self._prompt_trim_clip(clip))
         add_item("Share (copy MP4 to paste)", lambda: self._share_clip(clip))
         add_item("Open in folder", lambda: self._open_clip_location(clip))
         add_item("Copy path", lambda: self._copy_clip_path(clip))
@@ -2596,6 +2605,189 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast("Clip path copied", 2000)
         except Exception as exc:  # noqa: BLE001
             self._toast(f"Could not copy clip path: {exc}", 4000)
+
+    def _prompt_trim_clip(self, clip: Clip) -> None:
+        if not clip.path.exists():
+            self._toast("Clip file no longer exists")
+            self._refresh_clips(force=True)
+            return
+        if str(clip.path) in self._trimming_paths:
+            self._toast("This clip is already being trimmed", 2500)
+            return
+        duration = probe_duration(clip.path)
+        if duration is None or duration <= trim.MIN_TRIM_SECONDS:
+            self._toast("Could not read this clip's duration", 4000)
+            return
+        duration = float(duration)
+
+        dialog = Adw.Window()
+        dialog.set_title("Trim clip")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(500, -1)
+        dialog.set_resizable(False)
+
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        trim_btn = Gtk.Button(label="Trim")
+        trim_btn.add_css_class("suggested-action")
+        header.pack_end(trim_btn)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_top(18)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+
+        intro = Gtk.Label(
+            label=f"{clip.name} · {format_duration(duration)}"
+        )
+        intro.set_xalign(0.0)
+        intro.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        intro.set_tooltip_text(clip.name)
+        intro.add_css_class("dim")
+        box.append(intro)
+
+        group = Adw.PreferencesGroup()
+        group.set_title("Trim range")
+        group.set_description(
+            "Creates a new MP4 clip in the same folder and keeps the original."
+        )
+        start_adjustment = Gtk.Adjustment(
+            value=0.0,
+            lower=0.0,
+            upper=max(duration, trim.MIN_TRIM_SECONDS),
+            step_increment=0.1,
+            page_increment=5.0,
+        )
+        end_adjustment = Gtk.Adjustment(
+            value=duration,
+            lower=0.0,
+            upper=max(duration, trim.MIN_TRIM_SECONDS),
+            step_increment=0.1,
+            page_increment=5.0,
+        )
+        start_row = Adw.SpinRow.new(start_adjustment, 0.1, 2)
+        start_row.set_title("Start")
+        start_row.set_subtitle("Seconds from the beginning")
+        end_row = Adw.SpinRow.new(end_adjustment, 0.1, 2)
+        end_row.set_title("End")
+        end_row.set_subtitle("Seconds from the beginning")
+        group.add(start_row)
+        group.add(end_row)
+        box.append(group)
+
+        preview = Gtk.Label()
+        preview.set_xalign(0.0)
+        preview.set_wrap(True)
+        preview.add_css_class("dim")
+        box.append(preview)
+
+        error_label = Gtk.Label()
+        error_label.add_css_class("dialog-error")
+        error_label.set_xalign(0.0)
+        error_label.set_wrap(True)
+        error_label.set_visible(False)
+        box.append(error_label)
+
+        def refresh_preview(*_args: Any) -> None:
+            try:
+                start_val, end_val = trim.validate_trim_range(
+                    float(start_row.get_value()),
+                    float(end_row.get_value()),
+                    duration,
+                )
+            except trim.TrimError as exc:
+                preview.set_label(str(exc))
+                return
+            preview.set_label(
+                f"New clip: {trim.output_name(clip.path)} · "
+                f"{format_duration(end_val - start_val)}"
+            )
+
+        def do_trim(*_args: Any) -> None:
+            ok, err = self._start_trim_clip(
+                clip,
+                float(start_row.get_value()),
+                float(end_row.get_value()),
+                duration,
+            )
+            if not ok:
+                error_label.set_label(err)
+                error_label.set_visible(True)
+                return
+            if self._dialog_win is dialog:
+                self._dialog_win = None
+            dialog.close()
+
+        start_row.connect("notify::value", refresh_preview)
+        end_row.connect("notify::value", refresh_preview)
+        trim_btn.connect("clicked", do_trim)
+        refresh_preview()
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(box)
+        dialog.set_content(toolbar)
+        self._set_dialog(dialog)
+        start_row.grab_focus()
+
+    def _start_trim_clip(
+        self,
+        clip: Clip,
+        start: float,
+        end: float,
+        duration: Optional[float] = None,
+    ) -> tuple[bool, str]:
+        key = str(clip.path)
+        if key in self._trimming_paths:
+            return False, "This clip is already being trimmed."
+        try:
+            start_f, end_f = trim.validate_trim_range(start, end, duration)
+        except trim.TrimError as exc:
+            return False, str(exc)
+        if not clip.path.is_file():
+            self._refresh_clips(force=True)
+            return False, "Clip file no longer exists."
+        self._trimming_paths.add(key)
+        self._toast(f"Trimming {clip.name}…", 3000)
+
+        def worker() -> None:
+            result: Optional[Path] = None
+            error = ""
+            try:
+                result = trim.trim_clip(
+                    clip.path,
+                    start=start_f,
+                    end=end_f,
+                    duration=duration,
+                )
+            except Exception as exc:  # noqa: BLE001 - report trim errors
+                error = str(exc) or exc.__class__.__name__
+            self._post(self._trim_done, key, result, error)
+
+        try:
+            threading.Thread(
+                target=worker, daemon=True, name="clippiz-trim"
+            ).start()
+        except Exception as exc:  # noqa: BLE001
+            self._trimming_paths.discard(key)
+            return False, f"Could not start trim: {exc}"
+        return True, ""
+
+    def _trim_done(
+        self, key: str, result: Optional[Path], error: str
+    ) -> None:
+        self._trimming_paths.discard(key)
+        if error or result is None:
+            self._toast(
+                f"Could not trim clip: {error or 'unknown error'}", 6000
+            )
+            return
+        self._toast(f"Trimmed clip saved: {result.name}", 4500)
+        self._refresh_clips(force=True)
 
     def _share_clip(self, clip: Clip) -> None:
         if not clip.path.exists():
