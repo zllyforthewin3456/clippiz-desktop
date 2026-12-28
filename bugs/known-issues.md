@@ -45,6 +45,15 @@ what causes them, and practical workarounds.
 - **Typical portal requirement**: `xdg-desktop-portal` and
   `xdg-desktop-portal-gnome` installed and running in the user's Arch + niri
   session.
+- **niri/systemd environment fix (recommended)**: if the portal fails or
+  asks for the picker again after restarts, make sure niri exports the Wayland
+  session environment to systemd/D-Bus activation at startup. Add this to your
+  niri config:
+  ```kdl
+  spawn-at-startup "dbus-update-activation-environment" "--systemd" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"
+  ```
+  (or run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`
+  from niri startup). Then relogin/restart the session.
 
 ## 2. Direct monitor capture (`screen` / `monitor:…`) fails without privileges
 

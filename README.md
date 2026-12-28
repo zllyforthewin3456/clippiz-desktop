@@ -354,6 +354,13 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
 > If another niri binding already uses your chosen key, remove/choose a
 > different hotkey.
 
+If the portal picker fails or keeps reappearing, export the Wayland session
+environment to systemd/D-Bus activation at niri startup (for example add
+`spawn-at-startup "dbus-update-activation-environment" "--systemd" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"`
+to `~/.config/niri/config.kdl` or run
+`dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`
+on startup), then log out/in.
+
 ## Using the gallery
 
 - **Header**: title + capture status bar (colored dot, state message, **Stop

@@ -549,6 +549,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / "
         f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '-')}"
     )
+    if not os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("XDG_CURRENT_DESKTOP"):
+        warn(
+            "Wayland session environment",
+            "WAYLAND_DISPLAY or XDG_CURRENT_DESKTOP is missing; export them with "
+            "`dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`",
+        )
 
     # Project folders
     try:
