@@ -379,213 +379,367 @@ def generate_thumbnail(
 
 # ------------------------------------------------------------------- CSS
 _CSS = b"""
+.gallery-root {
+    background-color: transparent;
+}
 .app-title {
     font-weight: 700;
 }
+.icon-button {
+    border-radius: 999px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 5px;
+}
+.save-primary {
+    border-radius: 999px;
+    padding: 7px 14px;
+}
 .status-bar {
-    background-color: #0d141e;
-    border: 1px solid #1a2638;
-    border-radius: 12px;
-    padding: 7px 11px;
+    background-image: linear-gradient(to right, #0d1724, #0a1018 55%, #0d1724);
+    border: 1px solid #1b2c42;
+    border-radius: 14px;
+    padding: 8px 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 3px 14px rgba(0, 0, 0, 0.22);
     transition: background-color 220ms ease, border-color 220ms ease;
 }
 .status-bar.running {
-    background-color: #0e1b2a;
-    border-color: alpha(#2f67a4, 0.70);
+    background-image: linear-gradient(to right, #0e2230, #0b161f 55%, #0e202d);
+    border-color: rgba(46, 194, 126, 0.42);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 18px rgba(12, 70, 56, 0.22);
 }
 .status-bar.starting {
-    background-color: alpha(#e5a50a, 0.10);
-    border-color: alpha(#e5a50a, 0.28);
+    background-image: linear-gradient(to right, rgba(229, 165, 10, 0.14), #0c121b 60%, rgba(229, 165, 10, 0.08));
+    border-color: rgba(229, 165, 10, 0.34);
 }
 .status-bar.error {
-    background-color: alpha(#e01b24, 0.10);
-    border-color: alpha(#e01b24, 0.28);
+    background-image: linear-gradient(to right, rgba(224, 27, 36, 0.14), #0c121b 60%, rgba(224, 27, 36, 0.08));
+    border-color: rgba(224, 27, 36, 0.34);
 }
-.status-bar.stopped {
-    background-color: #0a0f17;
-    border-color: #182333;
+.status-bar.stopped,
+.status-bar.offline {
+    background-image: linear-gradient(to right, #0b121c, #090e16 55%, #0b121c);
+    border-color: #19283c;
 }
 .status-dot {
-    font-size: 13px;
+    font-size: 12px;
     transition: color 180ms ease;
 }
-.status-dot.running { color: #2ec27e; }
-.status-dot.starting { color: #e5a50a; }
-.status-dot.error { color: #e01b24; }
-.status-dot.stopped { color: alpha(@window_fg_color, 0.55); }
-.status-dot.offline { color: alpha(@window_fg_color, 0.45); }
+.status-dot.running { color: #36d68f; }
+.status-dot.starting { color: #f0b23a; }
+.status-dot.error { color: #f06470; }
+.status-dot.stopped { color: alpha(#dbe7f5, 0.55); }
+.status-dot.offline { color: alpha(#dbe7f5, 0.40); }
 .status-message {
-    font-weight: 500;
+    font-weight: 600;
+    font-size: 0.98em;
+    color: #e9f1fb;
+}
+.status-bar button {
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.status-bar button:hover {
+    background-color: rgba(47, 103, 164, 0.35);
+    border-color: rgba(90, 155, 230, 0.38);
 }
 .hotkey-hint {
-    background-color: #122033;
-    color: #d7e4f5;
-    border-radius: 999px;
+    background-color: #0d1928;
+    color: #cfe1f6;
+    border: 1px solid #243e5c;
+    border-radius: 8px;
     padding: 4px 9px;
-    font-size: 0.9em;
+    font-size: 0.82em;
+    font-weight: 650;
 }
 .hotkey-banner {
-    background-color: alpha(#e5a50a, 0.12);
-    border: 1px solid alpha(#e5a50a, 0.26);
-    border-radius: 12px;
-    padding: 8px 10px;
+    background-image: linear-gradient(to right, rgba(229, 165, 10, 0.14), rgba(229, 165, 10, 0.05));
+    border: 1px solid rgba(229, 165, 10, 0.28);
+    border-radius: 14px;
+    padding: 9px 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+.hotkey-banner image {
+    color: #f0b23a;
 }
 .hotkey-banner-title {
     font-weight: 700;
+    font-size: 0.98em;
 }
 .hotkey-banner-detail {
-    opacity: 0.78;
-    font-size: 0.9em;
+    opacity: 0.72;
+    font-size: 0.86em;
+}
+.hotkey-banner button {
+    border-radius: 999px;
+    font-weight: 600;
 }
 .library-heading {
-    padding: 18px 20px 5px;
+    padding: 18px 22px 8px;
+}
+.library-eyebrow {
+    color: #6ea8e0;
+    font-size: 0.70em;
+    font-weight: 800;
 }
 .library-title {
-    font-size: 1.3em;
-    font-weight: 750;
-    color: #f1f6fc;
+    font-size: 1.62em;
+    font-weight: 800;
+    color: #f3f7fd;
 }
 .library-subtitle {
-    color: alpha(#dbe7f5, 0.62);
+    color: rgba(219, 231, 245, 0.58);
+    font-size: 0.92em;
 }
 .library-count {
-    background-color: #112033;
-    border: 1px solid #1d3550;
+    background-image: linear-gradient(to bottom, #152b44, #102035);
+    border: 1px solid #24456b;
     border-radius: 999px;
+    padding: 6px 12px;
+    font-weight: 700;
+    color: #e2eefc;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.filter-bar {
+    background-color: rgba(11, 18, 28, 0.72);
+    border: 1px solid #1a2a3f;
+    border-radius: 14px;
+    padding: 6px 8px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+}
+.filter-bar searchentry,
+.filter-bar .search-entry {
+    background-color: #080e16;
+    border: 1px solid #1d2f46;
+    border-radius: 10px;
+}
+.filter-label {
+    color: rgba(219, 231, 245, 0.50);
+    font-size: 0.78em;
+    font-weight: 700;
+    margin-left: 4px;
+}
+.filter-bar dropdown > button {
+    border-radius: 10px;
+    background-color: #0d1724;
+    border: 1px solid #21354f;
     padding: 5px 10px;
-    font-weight: 600;
-    color: #dbe8f8;
 }
 .clip-flow-child {
     padding: 0;
     background: transparent;
 }
 .clip-card {
-    border-radius: 14px;
-    background-color: #0e141d;
-    border: 1px solid #1a2636;
+    border-radius: 16px;
+    background-image: linear-gradient(180deg, #111b29 0%, #0c131d 100%);
+    border: 1px solid #1d2c40;
+    box-shadow: 0 5px 18px rgba(0, 0, 0, 0.28);
     transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 .clip-card:hover {
-    border-color: alpha(#2f67a4, 0.82);
-    box-shadow: 0 10px 28px alpha(black, 0.48);
+    border-color: rgba(75, 141, 212, 0.72);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(75, 141, 212, 0.14);
 }
 .clip-card-selected {
-    border-color: #3b78bd;
-    box-shadow: 0 0 0 1px alpha(#3b78bd, 0.85), 0 10px 28px alpha(black, 0.42);
+    border-color: #5a9be6;
+    box-shadow: 0 0 0 1px rgba(90, 155, 230, 0.85), 0 14px 32px rgba(0, 0, 0, 0.44);
 }
 .clip-select-check {
-    background-color: alpha(#070c13, 0.82);
+    background-color: rgba(6, 10, 16, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 999px;
-    padding: 2px;
+    padding: 3px;
 }
-.favorite-star {
-    color: #f5c84b;
-    font-size: 1.1em;
-    padding: 4px 7px;
-}
-.favorite-star-off {
-    color: alpha(#dbe7f5, 0.55);
-    font-size: 1.1em;
-    padding: 4px 7px;
-}
-.clip-context-menu {
-    padding: 6px;
-}
-.clip-context-menu button {
-    padding: 6px 12px;
-}
-.selection-bar {
-    background-color: #10233a;
-    border: 1px solid #2b547f;
-    border-radius: 12px;
-    padding: 6px 10px;
-}
-.selection-count {
-    font-weight: 650;
-    color: #e7f0fb;
-}
-.storage-warning {
-    color: #e5a50a;
-    font-weight: 600;
+.clip-select-check check {
+    min-width: 16px;
+    min-height: 16px;
 }
 .clip-thumb-button {
     padding: 0;
-    border-radius: 13px 13px 0 0;
+    border-radius: 15px 15px 0 0;
     min-height: 168px;
+    background-color: #080d15;
+    border: none;
     transition: opacity 160ms ease;
 }
-.clip-thumb-button:hover { opacity: 0.96; }
+.clip-thumb-button:hover { opacity: 1; }
 .thumb-placeholder {
-    background-color: #0a1018;
-    border-radius: 12px 12px 0 0;
+    background-image: linear-gradient(155deg, #101a28, #080d15);
+    border-radius: 15px 15px 0 0;
+    min-height: 168px;
+}
+.thumb-scrim {
+    background-image: linear-gradient(to top, rgba(3, 7, 13, 0.56), rgba(3, 7, 13, 0.0));
+    border-radius: 15px 15px 0 0;
     min-height: 168px;
 }
 .clip-badge {
-    background-color: alpha(#05080d, 0.86);
-    color: white;
-    border-radius: 7px;
-    padding: 3px 7px;
-    font-size: 0.8em;
-    font-weight: 600;
+    background-color: rgba(5, 8, 13, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 0.78em;
+    font-weight: 700;
 }
 .clip-category-badge {
     background-color: #1f4b80;
     color: white;
-    border-radius: 7px;
-    padding: 3px 7px;
-    font-size: 0.78em;
-    font-weight: 600;
-}
-.category-chip {
-    background-color: #0d141e;
-    color: #dbe6f4;
-    border: 1px solid #1b2839;
-    border-radius: 999px;
-    padding: 5px 12px;
-    font-weight: 500;
-    transition: background-color 160ms ease, border-color 160ms ease;
-}
-.category-chip:hover {
-    background-color: #122033;
-    border-color: #294b73;
-}
-.category-chip-active {
-    background-color: #17375c;
-    border-color: #356ca8;
-    color: #f2f7ff;
-}
-.category-chip-drop {
-    background-color: #17375c;
-    border-color: #5a9be6;
-    box-shadow: 0 0 0 1px alpha(#5a9be6, 0.8);
-}
-.dialog-error {
-    color: #e01b24;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 0.76em;
+    font-weight: 750;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
 .play-badge {
-    background-color: alpha(#102b4b, 0.86);
-    color: white;
+    background-color: rgba(10, 24, 41, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #ffffff;
     border-radius: 999px;
-    padding: 11px;
-    opacity: 0.82;
-    transition: opacity 180ms ease, background-color 180ms ease;
+    padding: 13px;
+    opacity: 0.88;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+    transition: opacity 180ms ease, background-color 180ms ease, border-color 180ms ease;
 }
 .clip-thumb-button:hover .play-badge,
 .clip-thumb-button:focus .play-badge {
     opacity: 1;
-    background-color: alpha(#173d69, 0.95);
+    background-color: rgba(31, 75, 128, 0.94);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+.clip-body {
+    background-color: transparent;
 }
 .clip-name {
-    font-weight: 600;
-    color: #edf3fb;
+    font-weight: 650;
+    font-size: 1.02em;
+    color: #f0f5fc;
 }
 .clip-meta {
-    color: alpha(#dbe7f5, 0.62);
-    font-size: 0.85em;
+    color: rgba(219, 231, 245, 0.55);
+    font-size: 0.82em;
+}
+.clip-actions {
+    background-color: rgba(7, 12, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.045);
+    border-radius: 12px;
+    padding: 3px;
+}
+.clip-actions button {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    min-width: 22px;
+    min-height: 26px;
+    padding: 2px;
+    color: #b9c9db;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+.clip-actions button:hover {
+    background-color: rgba(47, 103, 164, 0.34);
+    color: #f4f9ff;
+}
+.clip-actions button.clip-play-btn {
+    background-image: linear-gradient(to bottom, #285a96, #1d4677);
+    border: 1px solid #3d78bd;
+    color: #ffffff;
+    padding: 2px 8px;
+    font-weight: 650;
+    min-width: 48px;
+}
+.clip-actions button.clip-play-btn:hover {
+    background-image: linear-gradient(to bottom, #3470b4, #23558f);
+    border-color: #5a9be6;
+}
+.clip-actions button.favorite-star {
+    color: #ffd166;
+}
+.clip-actions button.favorite-star-off {
+    color: rgba(219, 231, 245, 0.52);
+}
+.selection-bar {
+    background-image: linear-gradient(to right, #112a46, #0d2036 55%, #112a46);
+    border: 1px solid #2f5d8d;
+    border-radius: 14px;
+    padding: 7px 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.26);
+}
+.selection-count {
+    font-weight: 700;
+    color: #e7f0fb;
+}
+.selection-bar button.selection-action {
+    border-radius: 999px;
+    padding: 5px 12px;
+    background-color: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e4eefb;
+    font-weight: 600;
+}
+.selection-bar button.selection-action:hover {
+    background-color: rgba(75, 141, 212, 0.32);
+    border-color: rgba(90, 155, 230, 0.42);
+}
+.selection-bar button.selection-danger:hover {
+    background-color: rgba(201, 72, 72, 0.30);
+    border-color: rgba(224, 27, 36, 0.42);
+}
+.storage-warning {
+    color: #f0b23a;
+    background-color: rgba(229, 165, 10, 0.10);
+    border: 1px solid rgba(229, 165, 10, 0.22);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-weight: 600;
+}
+.category-chip {
+    background-color: #0d1522;
+    color: #dbe6f4;
+    border: 1px solid #1c2c41;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-weight: 550;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.category-chip:hover {
+    background-color: #132237;
+    border-color: #31567f;
+}
+.category-chip-active {
+    background-image: linear-gradient(to bottom, #23558f, #1a4273);
+    border-color: #4b8dd4;
+    color: #f5f9ff;
+    box-shadow: 0 3px 12px rgba(15, 45, 82, 0.42);
+    font-weight: 700;
+}
+.category-chip-active image {
+    color: #ffffff;
+}
+.category-chip-drop {
+    background-color: #17375c;
+    border-color: #5a9be6;
+    box-shadow: 0 0 0 1px rgba(90, 155, 230, 0.8);
+}
+.empty-state {
+    padding: 28px;
+}
+.empty-state image {
+    color: #4b8dd4;
+    opacity: 0.85;
+}
+.empty-state .title {
+    font-size: 1.35em;
+    font-weight: 750;
+}
+.dialog-error {
+    color: #ff9aa2;
 }
 .dim {
-    opacity: 0.6;
+    opacity: 0.62;
 }
 """
 
@@ -695,6 +849,15 @@ class _ClipCard:
         thumb_btn.add_controller(drag_source)
         card.append(thumb_btn)
 
+        scrim = Gtk.Box()
+        scrim.add_css_class("thumb-scrim")
+        scrim.set_halign(Gtk.Align.FILL)
+        scrim.set_valign(Gtk.Align.FILL)
+        scrim.set_hexpand(True)
+        scrim.set_vexpand(True)
+        scrim.set_can_target(False)
+        self.thumb_overlay.add_overlay(scrim)
+
         play_box = Gtk.Box()
         play_box.add_css_class("play-badge")
         play_box.set_halign(Gtk.Align.CENTER)
@@ -746,9 +909,10 @@ class _ClipCard:
         self.thumb_overlay.add_overlay(self.select_check)
 
         # Info body.
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        body.set_margin_top(10)
-        body.set_margin_bottom(8)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        body.add_css_class("clip-body")
+        body.set_margin_top(11)
+        body.set_margin_bottom(10)
         body.set_margin_start(12)
         body.set_margin_end(12)
 
@@ -763,13 +927,16 @@ class _ClipCard:
         self.meta_label = Gtk.Label(label=self._base_meta)
         self.meta_label.add_css_class("clip-meta")
         self.meta_label.set_xalign(0.0)
+        self.meta_label.set_ellipsize(Pango.EllipsizeMode.END)
         body.append(self.meta_label)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        actions.set_margin_top(6)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        actions.add_css_class("clip-actions")
+        actions.set_margin_top(8)
 
         play_btn = Gtk.Button()
         play_btn.add_css_class("flat")
+        play_btn.add_css_class("clip-play-btn")
         play_btn.set_tooltip_text("Play clip")
         play_content = Adw.ButtonContent()
         play_content.set_icon_name("media-playback-start-symbolic")
@@ -780,6 +947,7 @@ class _ClipCard:
 
         trim_btn = Gtk.Button.new_from_icon_name("edit-cut-symbolic")
         trim_btn.add_css_class("flat")
+        trim_btn.add_css_class("clip-action-btn")
         trim_btn.set_tooltip_text("Trim clip")
         trim_btn.connect("clicked", lambda *_: window._prompt_trim_clip(clip))
         self.trim_btn = trim_btn
@@ -787,18 +955,21 @@ class _ClipCard:
 
         move_btn = Gtk.Button.new_from_icon_name("folder-symbolic")
         move_btn.add_css_class("flat")
+        move_btn.add_css_class("clip-action-btn")
         move_btn.set_tooltip_text("Move to category")
         move_btn.connect("clicked", lambda *_: window._prompt_move_clip(clip))
         actions.append(move_btn)
 
         folder_btn = Gtk.Button.new_from_icon_name("folder-open-symbolic")
         folder_btn.add_css_class("flat")
+        folder_btn.add_css_class("clip-action-btn")
         folder_btn.set_tooltip_text("Open clips folder")
         folder_btn.connect("clicked", lambda *_: window._open_clips_folder())
         actions.append(folder_btn)
 
         share_btn = Gtk.Button.new_from_icon_name("document-send-symbolic")
         share_btn.add_css_class("flat")
+        share_btn.add_css_class("clip-action-btn")
         share_btn.set_tooltip_text("Share — copy as MP4 to paste")
         share_btn.connect("clicked", lambda *_: window._share_clip(clip))
         self.share_btn = share_btn
@@ -812,6 +983,7 @@ class _ClipCard:
         star_btn = Gtk.ToggleButton()
         star_btn.set_label("★" if is_favorite else "☆")
         star_btn.add_css_class("flat")
+        star_btn.add_css_class("clip-action-btn")
         star_btn.add_css_class("favorite-star" if is_favorite else "favorite-star-off")
         star_btn.set_tooltip_text(
             "Remove from favorites" if is_favorite else "Add to favorites"
@@ -823,6 +995,7 @@ class _ClipCard:
 
         delete_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
         delete_btn.add_css_class("flat")
+        delete_btn.add_css_class("clip-action-btn")
         delete_btn.set_tooltip_text("Delete clip")
         delete_btn.connect("clicked", lambda *_: window._confirm_delete(clip))
         actions.append(delete_btn)
@@ -990,6 +1163,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         title_box.append(title_label)
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh_btn.add_css_class("flat")
+        refresh_btn.add_css_class("icon-button")
         refresh_btn.set_valign(Gtk.Align.CENTER)
         refresh_btn.set_tooltip_text("Refresh clips (F5)")
         refresh_btn.connect("clicked", lambda *_: self._on_refresh())
@@ -997,12 +1171,15 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_start(title_box)
 
         self._settings_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
+        self._settings_btn.add_css_class("flat")
+        self._settings_btn.add_css_class("icon-button")
         self._settings_btn.set_tooltip_text("Settings")
         self._settings_btn.connect("clicked", lambda *_: self._open_settings())
         header.pack_end(self._settings_btn)
 
         self._save_btn = Gtk.Button()
         self._save_btn.add_css_class("suggested-action")
+        self._save_btn.add_css_class("save-primary")
         save_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         save_icon = Gtk.Image.new_from_icon_name("media-record-symbolic")
         self._save_label = Gtk.Label(label="Save Clip")
@@ -1098,7 +1275,11 @@ class GalleryWindow(Adw.ApplicationWindow):
         # even before the first recording is saved.
         library_heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         library_heading.add_css_class("library-heading")
-        title_stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        title_stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        library_eyebrow = Gtk.Label(label="LIBRARY")
+        library_eyebrow.add_css_class("library-eyebrow")
+        library_eyebrow.set_xalign(0.0)
+        title_stack.append(library_eyebrow)
         library_title = Gtk.Label(label="Your clips")
         library_title.add_css_class("library-title")
         library_title.set_xalign(0.0)
@@ -1115,6 +1296,8 @@ class GalleryWindow(Adw.ApplicationWindow):
         library_heading.append(count_spacer)
         self._clip_count_label = Gtk.Label(label="0 clips")
         self._clip_count_label.add_css_class("library-count")
+        self._clip_count_label.set_valign(Gtk.Align.CENTER)
+        self._clip_count_label.set_halign(Gtk.Align.END)
         library_heading.append(self._clip_count_label)
 
         self._storage_warning_label = Gtk.Label(label="")
@@ -1193,18 +1376,19 @@ class GalleryWindow(Adw.ApplicationWindow):
         category_wrap.append(self._delete_category_btn)
 
         # Search and sort row.
-        filter_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        filter_wrap.set_margin_start(20)
-        filter_wrap.set_margin_end(20)
-        filter_wrap.set_margin_bottom(6)
+        filter_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        filter_wrap.add_css_class("filter-bar")
+        filter_wrap.set_margin_start(22)
+        filter_wrap.set_margin_end(22)
+        filter_wrap.set_margin_bottom(8)
         self._search_entry = Gtk.SearchEntry()
         self._search_entry.set_placeholder_text("Search clips by name or category")
         self._search_entry.set_hexpand(True)
         self._search_entry.set_text(self._search_text)
         self._search_entry.connect("search-changed", self._on_search_changed)
         filter_wrap.append(self._search_entry)
-        sort_label = Gtk.Label(label="Sort")
-        sort_label.add_css_class("dim")
+        sort_label = Gtk.Label(label="SORT")
+        sort_label.add_css_class("filter-label")
         filter_wrap.append(sort_label)
         self._sort_dropdown = Gtk.DropDown.new_from_strings(
             [label for _mode, label in SORT_OPTIONS]
@@ -1234,6 +1418,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         selection_box.append(self._selection_label)
         self._merge_sel_btn = Gtk.Button(label="Merge selected")
         self._merge_sel_btn.add_css_class("flat")
+        self._merge_sel_btn.add_css_class("selection-action")
         self._merge_sel_btn.set_tooltip_text(
             "Combine selected clips into one MP4 in the first clip's folder"
         )
@@ -1242,10 +1427,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         selection_box.append(self._merge_sel_btn)
         move_sel_btn = Gtk.Button(label="Move selected")
         move_sel_btn.add_css_class("flat")
+        move_sel_btn.add_css_class("selection-action")
         move_sel_btn.connect("clicked", lambda *_: self._prompt_move_selected())
         selection_box.append(move_sel_btn)
         share_sel_btn = Gtk.Button(label="Share selected")
         share_sel_btn.add_css_class("flat")
+        share_sel_btn.add_css_class("selection-action")
         share_sel_btn.set_tooltip_text(
             "Copy selected clips as MP4 files to paste into chat or email"
         )
@@ -1253,10 +1440,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         selection_box.append(share_sel_btn)
         delete_sel_btn = Gtk.Button(label="Delete selected")
         delete_sel_btn.add_css_class("flat")
+        delete_sel_btn.add_css_class("selection-action")
+        delete_sel_btn.add_css_class("selection-danger")
         delete_sel_btn.connect("clicked", lambda *_: self._confirm_delete_selected())
         selection_box.append(delete_sel_btn)
         clear_sel_btn = Gtk.Button(label="Clear")
         clear_sel_btn.add_css_class("flat")
+        clear_sel_btn.add_css_class("selection-action")
         clear_sel_btn.connect("clicked", lambda *_: self._clear_selection())
         selection_box.append(clear_sel_btn)
         self._selection_bar.set_child(selection_box)
@@ -1269,6 +1459,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._stack.set_hexpand(True)
 
         self._empty_page = Adw.StatusPage()
+        self._empty_page.add_css_class("empty-state")
         self._empty_page.set_icon_name("folder-videos-symbolic")
         self._empty_page.set_title("No clips yet")
         self._empty_page.set_description("Save a clip to see it here.")
@@ -1287,12 +1478,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._flow.set_max_children_per_line(4)
         self._flow.set_valign(Gtk.Align.START)
         self._flow.set_halign(Gtk.Align.FILL)
-        self._flow.set_row_spacing(18)
+        self._flow.set_row_spacing(20)
         self._flow.set_column_spacing(18)
-        self._flow.set_margin_top(8)
-        self._flow.set_margin_bottom(24)
-        self._flow.set_margin_start(20)
-        self._flow.set_margin_end(20)
+        self._flow.set_margin_top(10)
+        self._flow.set_margin_bottom(28)
+        self._flow.set_margin_start(22)
+        self._flow.set_margin_end(22)
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1302,6 +1493,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._stack.add_named(scroller, "clips")
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.add_css_class("gallery-root")
         content.append(self._hotkey_banner)
         content.append(library_heading)
         content.append(self._storage_warning_label)
