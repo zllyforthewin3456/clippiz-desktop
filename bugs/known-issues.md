@@ -84,8 +84,13 @@ what causes them, and practical workarounds.
   row and does not keep launching `gsr` (which otherwise triggered a new
   password prompt on every restart). After three failed polkit attempts, PAM
   `faillock` temporarily locks the account (default 10 minutes) and even the
-  correct password will fail; wait for the lockout to expire, reboot, or reset
-  it as root with `sudo faillock --user "$USER" --reset`.
+  correct password will fail; Clippiz detects the lockout and shows the unlock
+  time instead of opening another password prompt. Wait for the lockout to
+  expire, reboot, or reset it as root with
+  `sudo faillock --user "$USER" --reset`. The `polkit-1` entries in
+  `faillock --user "$USER"` identify polkit prompts (for example direct-monitor
+  `gsr-kms-server` or the **Grant…** `setcap` request), not a display-login
+  failure.
 
 ## 3. Changing capture settings can re-open the portal picker
 

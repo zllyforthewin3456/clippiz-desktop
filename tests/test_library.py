@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import pwd
 import shlex
 import shutil
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 import wave
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -374,6 +376,55 @@ class KmsPermissionTests(unittest.TestCase):
             ok, message = gsr.grant_kms_server_capability(self.target)
             self.assertFalse(ok)
             self.assertIn("sudo setcap cap_sys_admin+ep", message)
+
+    def _write_faillock_stub(self, failures: int, latest: datetime) -> None:
+        user = pwd.getpwuid(os.getuid()).pw_name
+        stamp = latest.strftime("%Y-%m-%d %H:%M:%S")
+        script = self.stub / "faillock"
+        script.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' "
+            "'Login           Failures    Latest failure         From' "
+            f"'{user}                 {failures}       {stamp}    polkit-1'\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+
+    def test_faillock_lockout_blocks_pkexec_and_reports_unlock_time(self) -> None:
+        getcap = self.stub / "getcap"
+        getcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        getcap.chmod(0o755)
+        ran = self.root / "pkexec_ran"
+        pkexec = self.stub / "pkexec"
+        pkexec.write_text(
+            f"#!/bin/sh\n: > {shlex.quote(str(ran))}\nexit 0\n", encoding="utf-8"
+        )
+        pkexec.chmod(0o755)
+        setcap = self.stub / "setcap"
+        setcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        setcap.chmod(0o755)
+        self._write_faillock_stub(3, datetime.now() - timedelta(seconds=10))
+        with mock.patch.dict(os.environ, {"PATH": str(self.stub)}), mock.patch.object(
+            gsr, "_faillock_setting", side_effect=lambda key, default: default
+        ):
+            status = gsr.faillock_lockout_status()
+            self.assertIsNotNone(status)
+            assert status is not None
+            self.assertEqual(status["failures"], 3)
+            self.assertEqual(status["source"], "polkit-1")
+            self.assertGreater(status["remaining"], 0)
+            ok, message = gsr.grant_kms_server_capability(self.target)
+        self.assertFalse(ok)
+        self.assertIn("temporarily locked by PAM faillock", message)
+        self.assertIn("sudo faillock --user", message)
+        self.assertFalse(ran.exists(), "pkexec must not run while account is locked")
+
+    def test_faillock_lockout_expires_after_unlock_time(self) -> None:
+        self._write_faillock_stub(3, datetime.now() - timedelta(seconds=601))
+        with mock.patch.dict(os.environ, {"PATH": str(self.stub)}), mock.patch.object(
+            gsr, "_faillock_setting", side_effect=lambda key, default: default
+        ):
+            self.assertIsNone(gsr.faillock_lockout_status())
 
     def test_failed_authentication_explains_password_and_manual_fallback(self) -> None:
         getcap = self.stub / "getcap"

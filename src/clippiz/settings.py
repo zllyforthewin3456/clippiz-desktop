@@ -1739,10 +1739,14 @@ class SettingsWindow(Adw.Window):
             elif self._kms_last_error:
                 subtitle = self._kms_last_error[:260]
             else:
-                subtitle = (
-                    "Not granted — click Grant… and enter your own Linux "
-                    "account password (not root); Portal picker needs none"
-                )
+                lockout = gsr.faillock_lockout_status()
+                if lockout:
+                    subtitle = gsr.faillock_lockout_message(lockout)
+                else:
+                    subtitle = (
+                        "Not granted — click Grant… and enter your own Linux "
+                        "account password (not root); Portal picker needs none"
+                    )
             show_grant = not granted
         self._kms_row.set_subtitle(subtitle)
         self._kms_grant_btn.set_visible(show_grant)

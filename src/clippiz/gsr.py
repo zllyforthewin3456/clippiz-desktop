@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import pwd
 import re
 import shutil
 import socket
 import subprocess
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import paths
@@ -205,6 +208,105 @@ def kms_server_has_capability(path: Path | None = None) -> bool:
     return bool(match and "e" in match.group(1))
 
 
+def _faillock_setting(key: str, default: int) -> int:
+    """Read a numeric setting from faillock.conf (commented defaults ignored)."""
+    try:
+        with open("/etc/security/faillock.conf", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                match = re.match(rf"{re.escape(key)}\s*=\s*(\d+)\s*$", line)
+                if match:
+                    return int(match.group(1))
+    except OSError:
+        pass
+    return default
+
+
+def faillock_lockout_status() -> dict | None:
+    """Return lockout details if PAM faillock currently blocks this user.
+
+    Only report a lockout while the configured unlock_time after the latest
+    recorded failure has not yet elapsed. Returns None when faillock is
+    unavailable, the user is not locked, or the tally cannot be parsed.
+    """
+    faillock = shutil.which("faillock")
+    if not faillock:
+        return None
+    try:
+        username = pwd.getpwuid(os.getuid()).pw_name
+    except (KeyError, OSError):
+        return None
+    try:
+        result = subprocess.run(
+            [faillock, "--user", username, "--legacy-output"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    failures = 0
+    latest: datetime | None = None
+    source = ""
+    for line in (result.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0] != username:
+            continue
+        try:
+            failures = int(parts[1])
+            latest = datetime.strptime(f"{parts[2]} {parts[3]}", "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        source = " ".join(parts[4:])
+        break
+    if latest is None or failures <= 0:
+        return None
+    deny = max(1, _faillock_setting("deny", 3))
+    if failures < deny:
+        return None
+    unlock_time = max(0, _faillock_setting("unlock_time", 600))
+    now = datetime.now()
+    if unlock_time == 0:
+        remaining: int | None = None
+        unlock_at = "until reset"
+    else:
+        elapsed = (now - latest).total_seconds()
+        if elapsed >= unlock_time:
+            return None
+        remaining = max(1, int(unlock_time - elapsed))
+        unlock_at = (latest + timedelta(seconds=unlock_time)).strftime("%H:%M:%S")
+    return {
+        "user": username,
+        "failures": failures,
+        "latest": latest.strftime("%Y-%m-%d %H:%M:%S"),
+        "source": source,
+        "remaining": remaining,
+        "unlock_at": unlock_at,
+    }
+
+
+def faillock_lockout_message(status: dict) -> str:
+    """Human-readable lockout explanation with unlock/reset instructions."""
+    user = status.get("user") or "your user"
+    remaining = status.get("remaining")
+    if remaining is None:
+        duration = "until reset by an administrator"
+    else:
+        minutes = max(1, (int(remaining) + 59) // 60)
+        duration = f"until {status.get('unlock_at')} (~{minutes} min left)"
+    failures = status.get("failures")
+    count = f" after {failures} failed authentication attempts" if failures else ""
+    return (
+        f"Account {user} is temporarily locked by PAM faillock {duration}{count}. "
+        "Passwords are not checked while locked — wait, reboot, or run as root: "
+        f"sudo faillock --user {user} --reset"
+    )
+
+
 def grant_kms_server_capability(
     path: Path | None = None, timeout: float = 180.0
 ) -> tuple[bool, str]:
@@ -219,6 +321,9 @@ def grant_kms_server_capability(
         return False, f"gsr-kms-server not found: {target}"
     if kms_server_has_capability(target):
         return True, "Direct monitor permission is already granted"
+    lockout = faillock_lockout_status()
+    if lockout:
+        return False, faillock_lockout_message(lockout)
     pkexec = shutil.which("pkexec")
     setcap = shutil.which("setcap")
     if not pkexec or not setcap:
@@ -238,6 +343,9 @@ def grant_kms_server_capability(
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"Could not request permission: {exc}"
     if result.returncode != 0:
+        lockout = faillock_lockout_status()
+        if lockout:
+            return False, faillock_lockout_message(lockout)
         detail = (result.stderr or result.stdout or "").strip()
         if detail:
             detail = detail.splitlines()[-1][:240]
