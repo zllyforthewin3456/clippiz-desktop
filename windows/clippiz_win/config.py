@@ -27,6 +27,7 @@ DEFAULTS: dict[str, Any] = {
     "obs_launch_timeout_seconds": 12,
     "clips_dir": "",
     "hotkey": DEFAULT_HOTKEY,
+    "auto_categorize": True,
     "save_sound": "chime",
     "save_sound_file": "",
 }
@@ -94,6 +95,10 @@ def normalize_config(raw: Any) -> dict[str, Any]:
         cfg["hotkey"] = normalize_hotkey(candidate)
     except ValueError:
         cfg["hotkey"] = DEFAULT_HOTKEY
+
+    cfg["auto_categorize"] = _as_bool(
+        raw.get("auto_categorize"), cfg["auto_categorize"]
+    )
 
     sound = raw.get("save_sound")
     if isinstance(sound, str) and sound.strip().lower() in SAVE_SOUND_CHOICES:

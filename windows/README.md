@@ -85,6 +85,8 @@ logic. OBS Studio is still required on the target machine.
 - Environment overrides: `CLIPPIZ_WIN_DATA_DIR`, `CLIPPIZ_WIN_CLIPS_DIR`,
   `CLIPPIZ_OBS_PATH`
 
+`auto_categorize` defaults to `true` in `config.json`; set it to `false` (or
+uncheck the Settings box) to keep all clips directly in the clips folder.
 The OBS WebSocket password is stored locally in `config.json` as plain text
 for this MVP. Do not share that file.
 
@@ -94,6 +96,13 @@ for this MVP. Do not share that file.
 - Start/Stop OBS Replay Buffer from the gallery or tray
 - Clip gallery with thumbnails, duration/size/date, category filtering,
   moving clips, and deleting clips/categories
+- **Automatic game/app categories (on by default):** when you save a clip
+  from the app, tray, or global hotkey, Clippiz checks the foreground window
+  and moves the OBS-saved clip into a category created for that game/app
+  (e.g. `VALORANT-Win64-Shipping.exe` + title `Valorant` → `Valorant/`,
+  `javaw.exe` + `Minecraft* 1.21` → `Minecraft 1.21/`). Opening Clippiz,
+  Explorer, or the taskbar keeps the last remembered game. Disable it with
+  **Auto-categorize clips by foreground game/app** in Settings.
 - Built-in Qt Multimedia player (with external-player fallback button)
 - Clip-saved sounds (`chime`, `pop`, `success`, custom file, off)
 - OBS auto-launch and connection settings
@@ -106,6 +115,10 @@ for this MVP. Do not share that file.
   path are configured in OBS, not in Clippiz.
 - Specific-app/game capture uses OBS scenes/sources (not niri's Dynamic Cast
   Target).
+- Auto-categorization only moves files saved inside Clippiz's configured clips
+  folder from a UI/tray/hotkey save. Make OBS's Replay Buffer Directory match
+  the Clips folder setting (see OBS setup above) so saved clips are organized
+  automatically; `run_clippiz.py save` leaves the clip wherever OBS saved it.
 - Live OBS/Windows capture, hotkeys, tray, and built-in playback still need
   verification on a real Windows machine.
 - No installer/MSI or code-signed exe yet; only the PyInstaller build script.
@@ -118,3 +131,6 @@ python -m unittest discover -s windows\tests -v
 ```
 
 The UI smoke test requires PySide6 and uses Qt's offscreen platform in CI.
+The pure-Python auto-category tests (`windows/tests/test_auto_category.py`)
+cover Windows process/title naming, safe category creation/moving, collision
+handling, foreground tracking, and disabled/outside-folder refusals.

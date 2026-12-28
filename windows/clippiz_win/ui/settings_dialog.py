@@ -84,6 +84,15 @@ class SettingsDialog(QDialog):
         self._hotkey.setPlaceholderText("Ctrl+Shift+S")
         form.addRow("Save Clip hotkey:", self._hotkey)
 
+        self._auto_categorize = QCheckBox(
+            "Automatically create categories for games/apps when clips are saved",
+            self,
+        )
+        self._auto_categorize.setChecked(
+            bool(cfg.get("auto_categorize", True))
+        )
+        form.addRow("", self._auto_categorize)
+
         self._sound = QComboBox(self)
         for label, value in SOUND_LABELS:
             self._sound.addItem(label, value)
@@ -169,6 +178,7 @@ class SettingsDialog(QDialog):
             "obs_path": self._obs_path.text(),
             "clips_dir": self._clips_dir.text(),
             "hotkey": hotkey,
+            "auto_categorize": self._auto_categorize.isChecked(),
             "save_sound": sound,
             "save_sound_file": self._sound_file.text(),
         }

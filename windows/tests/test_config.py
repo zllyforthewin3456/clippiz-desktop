@@ -22,6 +22,12 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["obs_port"], 4455)
         self.assertEqual(cfg["hotkey"], "Ctrl+Shift+S")
         self.assertEqual(cfg["save_sound"], "chime")
+        self.assertTrue(cfg["auto_categorize"])
+        self.assertFalse(
+            config.normalize_config({"auto_categorize": "no"})[
+                "auto_categorize"
+            ]
+        )
 
         raw = {
             "obs_host": "  localhost  ",

@@ -92,6 +92,7 @@ class MainWindow(QMainWindow):
         self._thumb_icons: dict[str, QIcon] = {}
         self._thumb_pending: set[str] = set()
         self._thumb_loaders: list[_ThumbnailLoader] = []
+        self._foreground = winutil.ForegroundTracker()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
         self._last_clip_signature = None
@@ -391,6 +392,7 @@ class MainWindow(QMainWindow):
             )
 
     def _poll_status(self) -> None:
+        self._foreground.poll()
         if self._busy:
             return
         try:
@@ -412,11 +414,30 @@ class MainWindow(QMainWindow):
             self._last_saved_counter = counter
             self._handle_saved_event(str(status.get("last_saved_path") or ""))
 
+    def _organize_saved_clip(self, saved_path: str) -> str:
+        if not saved_path or not bool(self.cfg.get("auto_categorize", True)):
+            return saved_path
+        game = self._foreground.last
+        if game is None:
+            return saved_path
+        try:
+            path = library.organize_saved_clip(
+                Path(saved_path),
+                self.clips_dir,
+                game.process_name,
+                game.title,
+                enabled=True,
+            )
+            return str(path)
+        except Exception:
+            return saved_path
+
     def _handle_saved_event(self, saved_path: str) -> None:
         sounds.play_save_sound(
             str(self.cfg.get("save_sound") or "chime"),
             str(self.cfg.get("save_sound_file") or ""),
         )
+        saved_path = self._organize_saved_clip(saved_path)
         self._populate_categories()
         self._refresh_clips(force=True)
         if saved_path:
@@ -458,6 +479,7 @@ class MainWindow(QMainWindow):
     def _on_save_clip(self) -> None:
         if self._busy:
             return
+        self._foreground.poll()
         self._set_busy(True)
         try:
             saved_path = ""

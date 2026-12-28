@@ -88,12 +88,50 @@ class UiSmokeTests(unittest.TestCase):
             )
             self.assertEqual(window._category_combo.count(), 3)  # All, Uncategorized, Funny
             self.assertEqual(window._clip_list.count(), 2)
+            self.assertTrue(window.cfg["auto_categorize"])
             dialog = SettingsDialog(window.cfg, window)
             self.assertEqual(dialog.result_config()["clips_dir"], str(clips))
             dialog.deleteLater()
             controller.state = "running"
             window._apply_status(controller.status())
             self.assertEqual(window._capture_btn.text(), "Stop Capture")
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_saved_clip_is_auto_categorized_for_foreground_game(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, winutil
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            clip = clips / "Replay.mp4"
+            clip.write_bytes(b"not a real video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            game = winutil.ForegroundWindow(
+                4242, "VALORANT-Win64-Shipping.exe", "Valorant"
+            )
+            window._foreground.observe(game)
+            with mock.patch(
+                "clippiz_win.ui.main_window.sounds.play_save_sound",
+                return_value=False,
+            ):
+                window._handle_saved_event(str(clip))
+            moved = clips / "Valorant" / "Replay.mp4"
+            self.assertTrue(moved.is_file())
+            self.assertFalse(clip.exists())
+            self.assertGreaterEqual(window._category_combo.findData("Valorant"), 0)
             window._really_quit = True
             window.close()
             window.deleteLater()

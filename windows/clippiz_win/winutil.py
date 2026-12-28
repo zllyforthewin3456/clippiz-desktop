@@ -5,9 +5,145 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 IS_WINDOWS = os.name == "nt" or sys.platform == "win32"
+
+
+@dataclass(frozen=True)
+class ForegroundWindow:
+    pid: int
+    process_name: str
+    title: str
+
+
+_IGNORED_FOREGROUND_PROCESSES = frozenset(
+    {
+        "explorer.exe",
+        "shellexperiencehost.exe",
+        "searchhost.exe",
+        "startmenuexperiencehost.exe",
+        "lockapp.exe",
+        "textinputhost.exe",
+        "applicationframehost.exe",
+        "obs64.exe",
+        "immersivecontrolpanel.exe",
+    }
+)
+
+
+def foreground_window() -> ForegroundWindow | None:
+    """Return the current Windows foreground process/title, or None."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [
+            wintypes.HWND,
+            wintypes.LPWSTR,
+            ctypes.c_int,
+        ]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        length = max(0, int(user32.GetWindowTextLengthW(hwnd)))
+        title_buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title_buffer, length + 1)
+        title = title_buffer.value.strip()
+
+        process_name = ""
+        PROC_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = kernel32.OpenProcess(
+            PROC_QUERY_LIMITED_INFORMATION, False, int(pid.value)
+        )
+        if handle:
+            try:
+                capacity = 1024
+                path_buffer = ctypes.create_unicode_buffer(capacity)
+                size = wintypes.DWORD(capacity)
+                if kernel32.QueryFullProcessImageNameW(
+                    handle, 0, path_buffer, ctypes.byref(size)
+                ):
+                    process_name = Path(path_buffer.value).name
+            finally:
+                kernel32.CloseHandle(handle)
+        return ForegroundWindow(
+            pid=int(pid.value), process_name=process_name, title=title
+        )
+    except Exception:
+        return None
+
+
+class ForegroundTracker:
+    """Remember the last meaningful foreground app while Clippiz/desktop owns focus."""
+
+    def __init__(self, *, query=None, self_pid: int | None = None) -> None:
+        self._query = query or foreground_window
+        self._self_pid = os.getpid() if self_pid is None else int(self_pid)
+        self._last: ForegroundWindow | None = None
+
+    @property
+    def last(self) -> ForegroundWindow | None:
+        return self._last
+
+    def observe(self, window: ForegroundWindow | None) -> ForegroundWindow | None:
+        if window is None:
+            return self._last
+        try:
+            pid = int(window.pid or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        if pid and pid == self._self_pid:
+            return self._last
+        process_name = str(window.process_name or "").strip()
+        title = str(window.title or "").strip()
+        if process_name.casefold() in _IGNORED_FOREGROUND_PROCESSES:
+            return self._last
+        if not process_name and not title:
+            return self._last
+        self._last = ForegroundWindow(
+            pid=pid, process_name=process_name, title=title
+        )
+        return self._last
+
+    def poll(self) -> ForegroundWindow | None:
+        try:
+            window = self._query()
+        except Exception:
+            window = None
+        return self.observe(window)
 
 
 def hidden_creationflags() -> int:

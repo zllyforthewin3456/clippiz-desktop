@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import paths, winutil
+from . import auto_category, paths, winutil
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SRC = _REPO_ROOT / "src"
@@ -69,6 +69,54 @@ def delete_category(name: str, clips_dir: Path) -> list[Path]:
 
 def move_clip(clip_path: Path, category: Optional[str], clips_dir: Path) -> Path:
     return _require_categories().move_clip(clip_path, category, clips_dir)
+
+
+def organize_saved_clip(
+    clip_path: Path,
+    clips_dir: Path,
+    process_name: str,
+    window_title: str,
+    *,
+    enabled: bool = True,
+) -> Path:
+    """Move a freshly saved OBS clip into a foreground game/app category.
+
+    Returns the final path (original path when disabled, not applicable, or
+    if the file is outside the configured clips folder).
+    """
+    source = Path(clip_path)
+    root = Path(clips_dir)
+    if not enabled:
+        return source
+    try:
+        if source.is_symlink() or not source.is_file():
+            return source
+        resolved_source = source.resolve()
+        resolved_root = root.resolve()
+        if not resolved_source.is_relative_to(resolved_root):
+            return source
+    except (OSError, ValueError):
+        return source
+    category = auto_category.category_name_for_process(
+        process_name, window_title
+    )
+    if not category:
+        return source
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        target_dir = root / category
+        if target_dir.is_symlink():
+            return source
+        if not target_dir.is_dir():
+            try:
+                create_category(category, root)
+            except FileExistsError:
+                pass
+        if not target_dir.is_dir() or target_dir.is_symlink():
+            return source
+        return move_clip(source, category, root)
+    except (OSError, ValueError, FileExistsError):
+        return source
 
 
 def _is_video(path: Path) -> bool:
