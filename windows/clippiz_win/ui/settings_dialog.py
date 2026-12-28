@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from PySide6.QtCore import Qt
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -10,12 +12,14 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -24,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, config, library, profiles, winutil
 from ..hotkey import normalize_hotkey
+from . import theme
 from .profile_dialog import ProfileDialog
 
 SOUND_LABELS = [
@@ -45,6 +50,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Clippiz Settings")
         self.setMinimumSize(680, 560)
+        self.resize(760, 660)
         self._base_cfg = deepcopy(cfg)
         self._result = deepcopy(cfg)
         self._app_profiles = config.normalize_app_profiles(
@@ -52,21 +58,36 @@ class SettingsDialog(QDialog):
         )
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(11)
+        eyebrow = QLabel("PREFERENCES", self)
+        eyebrow.setObjectName("eyebrow")
+        layout.addWidget(eyebrow)
+        heading = QLabel("Settings", self)
+        heading.setObjectName("libraryTitle")
+        layout.addWidget(heading)
         intro = QLabel(
             "Built-in capture records your desktop with FFmpeg and keeps a "
             "rolling replay buffer - no OBS required. Choose the legacy OBS "
             "backend only if you want OBS scenes, sources, or filters.",
             self,
         )
+        intro.setObjectName("dialogIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
         self._tabs = QTabWidget(self)
+        self._tabs.setDocumentMode(True)
         layout.addWidget(self._tabs, 1)
 
         # ------------------------------------------------------- Capture
         capture_tab = QWidget(self)
         capture_form = QFormLayout(capture_tab)
+        capture_form.setContentsMargins(16, 14, 16, 14)
+        capture_form.setHorizontalSpacing(16)
+        capture_form.setVerticalSpacing(9)
+        capture_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        capture_form.addRow(self._section_label("Capture engine & source", capture_tab))
 
         self._engine = QComboBox(capture_tab)
         for label, value in ENGINE_LABELS:
@@ -104,6 +125,7 @@ class SettingsDialog(QDialog):
         capture_form.addRow("", self._window_status_label)
         self._refresh_windows()
 
+        capture_form.addRow(self._section_label("Replay buffer & quality", capture_tab))
         self._buffer_seconds = QSpinBox(capture_tab)
         self._buffer_seconds.setRange(5, 600)
         self._buffer_seconds.setSuffix(" s")
@@ -154,6 +176,7 @@ class SettingsDialog(QDialog):
         )
         capture_form.addRow("Microphone device:", self._mic_device)
 
+        capture_form.addRow(self._section_label("Audio", capture_tab))
         self._detect_audio_btn = QPushButton(
             "Detect audio devices", capture_tab
         )
@@ -165,13 +188,17 @@ class SettingsDialog(QDialog):
             "capturing; closing it stops capture with a clear error.",
             capture_tab,
         )
+        self._capture_source_note.setObjectName("dialogHint")
         self._capture_source_note.setWordWrap(True)
         capture_form.addRow("", self._capture_source_note)
-        self._tabs.addTab(capture_tab, "Capture")
+        self._tabs.addTab(self._scroll_tab(capture_tab), "Capture")
 
         # ---------------------------------------------------------- Apps
         apps_tab = QWidget(self)
         apps_layout = QVBoxLayout(apps_tab)
+        apps_layout.setContentsMargins(16, 14, 16, 14)
+        apps_layout.setSpacing(10)
+        apps_layout.addWidget(self._section_label("Automatic categories & naming", apps_tab))
         self._auto_categorize = QCheckBox(
             "Automatically create categories for games/apps when clips are saved",
             apps_tab,
@@ -182,6 +209,8 @@ class SettingsDialog(QDialog):
         apps_layout.addWidget(self._auto_categorize)
 
         template_row = QFormLayout()
+        template_row.setHorizontalSpacing(16)
+        template_row.setVerticalSpacing(8)
         self._clip_name_template = QLineEdit(
             str(cfg.get("clip_name_template") or ""), apps_tab
         )
@@ -199,9 +228,11 @@ class SettingsDialog(QDialog):
             "Leave empty to keep the default saved filename.",
             apps_tab,
         )
+        self._template_status_label.setObjectName("dialogHint")
         self._template_status_label.setWordWrap(True)
         apps_layout.addWidget(self._template_status_label)
 
+        apps_layout.addWidget(self._section_label("Per-app profiles", apps_tab))
         self._app_profiles_enabled = QCheckBox(
             "Enable per-app profiles", apps_tab
         )
@@ -241,14 +272,19 @@ class SettingsDialog(QDialog):
             "settings are not auto-restarted.",
             apps_tab,
         )
+        apps_note.setObjectName("dialogHint")
         apps_note.setWordWrap(True)
         apps_layout.addWidget(apps_note)
         apps_layout.addStretch(1)
-        self._tabs.addTab(apps_tab, "Apps")
+        self._tabs.addTab(self._scroll_tab(apps_tab), "Apps")
 
         # -------------------------------------------------------- Sounds
         sounds_tab = QWidget(self)
         sounds_form = QFormLayout(sounds_tab)
+        sounds_form.setContentsMargins(16, 14, 16, 14)
+        sounds_form.setHorizontalSpacing(16)
+        sounds_form.setVerticalSpacing(9)
+        sounds_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._sound = QComboBox(sounds_tab)
         for label, value in SOUND_LABELS:
             self._sound.addItem(label, value)
@@ -263,11 +299,13 @@ class SettingsDialog(QDialog):
             "Custom sound file:",
             self._path_row(self._sound_file, self._browse_sound),
         )
-        self._tabs.addTab(sounds_tab, "Sounds")
+        self._tabs.addTab(self._scroll_tab(sounds_tab), "Sounds")
 
         # -------------------------------------------------------- Player
         player_tab = QWidget(self)
         player_layout = QVBoxLayout(player_tab)
+        player_layout.setContentsMargins(16, 14, 16, 14)
+        player_layout.setSpacing(10)
         self._player_hotkeys_enabled = QCheckBox(
             "Enable player keyboard shortcuts", player_tab
         )
@@ -276,6 +314,9 @@ class SettingsDialog(QDialog):
         )
         player_layout.addWidget(self._player_hotkeys_enabled)
         player_form = QFormLayout()
+        player_form.setHorizontalSpacing(16)
+        player_form.setVerticalSpacing(8)
+        player_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._player_hotkey_combos: dict[str, QComboBox] = {}
         for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
             combo = QComboBox(player_tab)
@@ -302,17 +343,23 @@ class SettingsDialog(QDialog):
             "turn an action off.",
             player_tab,
         )
+        player_note.setObjectName("dialogHint")
         player_note.setWordWrap(True)
         player_layout.addWidget(player_note)
         player_layout.addStretch(1)
         self._player_hotkeys_enabled.toggled.connect(
             self._sync_player_controls
         )
-        self._tabs.addTab(player_tab, "Player")
+        self._tabs.addTab(self._scroll_tab(player_tab), "Player")
 
         # ------------------------------------------------------- Storage
         storage_tab = QWidget(self)
         storage_form = QFormLayout(storage_tab)
+        storage_form.setContentsMargins(16, 14, 16, 14)
+        storage_form.setHorizontalSpacing(16)
+        storage_form.setVerticalSpacing(9)
+        storage_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        storage_form.addRow(self._section_label("Storage location & retention", storage_tab))
         self._clips_dir = QLineEdit(str(cfg.get("clips_dir") or ""), storage_tab)
         self._clips_dir.setPlaceholderText("Default: Videos\\Clippiz")
         storage_form.addRow(
@@ -350,11 +397,16 @@ class SettingsDialog(QDialog):
             "(0 = no warning)."
         )
         storage_form.addRow("Low-disk warning below:", self._min_free_space)
-        self._tabs.addTab(storage_tab, "Storage")
+        self._tabs.addTab(self._scroll_tab(storage_tab), "Storage")
 
         # ------------------------------------------------ Hotkey / About
         hotkey_tab = QWidget(self)
         hotkey_form = QFormLayout(hotkey_tab)
+        hotkey_form.setContentsMargins(16, 14, 16, 14)
+        hotkey_form.setHorizontalSpacing(16)
+        hotkey_form.setVerticalSpacing(9)
+        hotkey_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        hotkey_form.addRow(self._section_label("Global hotkey & startup", hotkey_tab))
         self._hotkey = QLineEdit(
             str(cfg.get("hotkey") or "Ctrl+Shift+S"), hotkey_tab
         )
@@ -374,11 +426,16 @@ class SettingsDialog(QDialog):
         )
         about.setWordWrap(True)
         hotkey_form.addRow("About:", about)
-        self._tabs.addTab(hotkey_tab, "Hotkey & Startup")
+        self._tabs.addTab(self._scroll_tab(hotkey_tab), "Hotkey & Startup")
 
         # ----------------------------------------------------------- OBS
         obs_tab = QWidget(self)
         obs_form = QFormLayout(obs_tab)
+        obs_form.setContentsMargins(16, 14, 16, 14)
+        obs_form.setHorizontalSpacing(16)
+        obs_form.setVerticalSpacing(9)
+        obs_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        obs_form.addRow(self._section_label("Legacy OBS WebSocket", obs_tab))
         self._host = QLineEdit(
             str(cfg.get("obs_host") or "127.0.0.1"), obs_tab
         )
@@ -409,9 +466,10 @@ class SettingsDialog(QDialog):
             "then choose OBS Studio (legacy) on the Capture tab.",
             obs_tab,
         )
+        obs_note.setObjectName("dialogHint")
         obs_note.setWordWrap(True)
         obs_form.addRow("", obs_note)
-        self._tabs.addTab(obs_tab, "OBS (Legacy)")
+        self._tabs.addTab(self._scroll_tab(obs_tab), "OBS (Legacy)")
 
         self._native_widgets = [
             self._capture_mode,
@@ -438,6 +496,14 @@ class SettingsDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_button is not None:
+            ok_button.setText("Save settings")
+            ok_button.setObjectName("primary")
+            theme.repolish(ok_button)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if cancel_button is not None:
+            cancel_button.setText("Cancel")
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -448,6 +514,21 @@ class SettingsDialog(QDialog):
         self._sync_engine_controls()
         self._sync_player_controls()
         self._sync_profile_controls()
+
+    def _scroll_tab(self, page: QWidget) -> QScrollArea:
+        scroll = QScrollArea(self)
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(page)
+        scroll.viewport().setStyleSheet("background: transparent;")
+        return scroll
+
+    @staticmethod
+    def _section_label(text: str, parent: QWidget) -> QLabel:
+        label = QLabel(text.upper(), parent)
+        label.setObjectName("sectionTitle")
+        return label
 
     def _path_row(
         self, line_edit: QLineEdit, browse, *, parent=None
@@ -558,10 +639,10 @@ class SettingsDialog(QDialog):
                 self._clip_name_template.text()
             )
         except ValueError as exc:
-            self._template_status_label.setStyleSheet("color: #e06c75;")
+            self._template_status_label.setStyleSheet("color: #fb7185; font-weight: 600;")
             self._template_status_label.setText(str(exc))
             return False
-        self._template_status_label.setStyleSheet("color: #8b98a8;")
+        self._template_status_label.setStyleSheet("color: #8da3bf;")
         self._template_status_label.setText(
             "Placeholders: {app}, {title}, {date}, {time}, {profile}. "
             "Leave empty to keep the default saved filename."

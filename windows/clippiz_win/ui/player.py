@@ -19,6 +19,8 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -145,102 +147,171 @@ class PlayerWindow(QDialog):
         self.resize(self._windowed_size[0], self._windowed_size[1])
         self.setMinimumSize(config.PLAYER_MIN_WIDTH, config.PLAYER_MIN_HEIGHT)
 
+        self.setObjectName("playerWindow")
         layout = QVBoxLayout(self)
-        self._video = QVideoWidget(self)
-        self._video.setMinimumSize(480, 270)
-        self._video.setStyleSheet("background-color: #000000;")
-        layout.addWidget(self._video, 1)
+        layout.setContentsMargins(18, 14, 18, 16)
+        layout.setSpacing(11)
 
+        # Header: brand + clip title + media badge.
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        brand_col = QVBoxLayout()
+        brand_col.setSpacing(1)
+        brand = QLabel("CLIPPIZ  ·  PLAYER", self)
+        brand.setObjectName("playerBrand")
+        brand_col.addWidget(brand)
+        self._title_label = QLabel(self.clip_path.name, self)
+        self._title_label.setObjectName("playerTitle")
+        brand_col.addWidget(self._title_label)
+        header.addLayout(brand_col)
+        header.addStretch(1)
         self._media_info_label = QLabel(self)
-        self._media_info_label.setStyleSheet("color: #8b98a8;")
+        self._media_info_label.setObjectName("playerMeta")
         self._media_info_label.setWordWrap(True)
-        layout.addWidget(self._media_info_label)
+        self._media_info_label.setMaximumWidth(470)
+        self._media_info_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        header.addWidget(self._media_info_label)
+        layout.addLayout(header)
+
+        # Stage: rounded glass frame with the video and centered play overlay.
+        stage = QFrame(self)
+        stage.setObjectName("playerStage")
+        stage_layout = QGridLayout(stage)
+        stage_layout.setContentsMargins(7, 7, 7, 7)
+        self._video = QVideoWidget(stage)
+        self._video.setMinimumSize(480, 270)
+        self._video.setStyleSheet("background-color: #000000; border-radius: 11px;")
+        stage_layout.addWidget(self._video, 0, 0)
+        self._stage_play_btn = QPushButton("▶", stage)
+        self._stage_play_btn.setObjectName("stagePlayButton")
+        self._stage_play_btn.setToolTip("Play")
+        self._stage_play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._stage_play_btn.clicked.connect(self._toggle_play)
+        stage_layout.addWidget(
+            self._stage_play_btn, 0, 0, Qt.AlignmentFlag.AlignCenter
+        )
+        layout.addWidget(stage, 1)
 
         self._status_label = QLabel("", self)
+        self._status_label.setObjectName("playerStatus")
         self._status_label.setWordWrap(True)
-        self._status_label.setStyleSheet("color: #e06c75;")
+        self._status_label.setStyleSheet("color: #fb7185;")
+        self._status_label.setVisible(False)
         layout.addWidget(self._status_label)
 
+        # Control bar.
+        control_bar = QFrame(self)
+        control_bar.setObjectName("controlBar")
+        controls = QVBoxLayout(control_bar)
+        controls.setContentsMargins(14, 11, 14, 11)
+        controls.setSpacing(9)
+
+        seek_row = QHBoxLayout()
+        seek_row.setSpacing(11)
+        self._time_label = QLabel("0:00 / 0:00", self)
+        self._time_label.setObjectName("playerTime")
+        self._time_label.setMinimumWidth(86)
+        seek_row.addWidget(self._time_label)
+        self._slider = QSlider(Qt.Orientation.Horizontal, self)
+        self._slider.setObjectName("playerSeek")
+        self._slider.setRange(0, 0)
+        self._slider.sliderMoved.connect(self._on_slider_moved)
+        self._slider.sliderReleased.connect(self._on_slider_released)
+        seek_row.addWidget(self._slider, 1)
+        controls.addLayout(seek_row)
+
         transport = QHBoxLayout()
+        transport.setSpacing(6)
         self._skip_back_btn = QPushButton("−10s", self)
+        self._skip_back_btn.setObjectName("playerButton")
         self._skip_back_btn.clicked.connect(lambda: self._skip(-10.0))
         transport.addWidget(self._skip_back_btn)
 
-        self._play_btn = QPushButton("Play", self)
-        self._play_btn.clicked.connect(self._toggle_play)
-        transport.addWidget(self._play_btn)
-
-        self._skip_forward_btn = QPushButton("+10s", self)
-        self._skip_forward_btn.clicked.connect(lambda: self._skip(10.0))
-        transport.addWidget(self._skip_forward_btn)
-
         self._frame_back_btn = QPushButton("◀|", self)
+        self._frame_back_btn.setObjectName("playerButton")
         self._frame_back_btn.setToolTip("Previous frame")
         self._frame_back_btn.clicked.connect(lambda: self._step_frame(-1))
         transport.addWidget(self._frame_back_btn)
 
+        self._play_btn = QPushButton("Play", self)
+        self._play_btn.setObjectName("playerPrimary")
+        self._play_btn.setMinimumWidth(82)
+        self._play_btn.clicked.connect(self._toggle_play)
+        transport.addWidget(self._play_btn)
+
         self._frame_forward_btn = QPushButton("|▶", self)
+        self._frame_forward_btn.setObjectName("playerButton")
         self._frame_forward_btn.setToolTip("Next frame")
         self._frame_forward_btn.clicked.connect(lambda: self._step_frame(1))
         transport.addWidget(self._frame_forward_btn)
 
+        self._skip_forward_btn = QPushButton("+10s", self)
+        self._skip_forward_btn.setObjectName("playerButton")
+        self._skip_forward_btn.clicked.connect(lambda: self._skip(10.0))
+        transport.addWidget(self._skip_forward_btn)
+
         self._speed_btn = QPushButton(
             player_utils.format_playback_speed(self._speed), self
         )
+        self._speed_btn.setObjectName("playerButton")
         self._speed_btn.setToolTip("Playback speed (click to cycle)")
         self._speed_btn.clicked.connect(self._cycle_speed)
         transport.addWidget(self._speed_btn)
 
         self._loop_btn = QPushButton("Loop", self)
+        self._loop_btn.setObjectName("playerButton")
         self._loop_btn.setCheckable(True)
         self._loop_btn.setChecked(self._loop)
+        self._loop_btn.setToolTip("Loop playback")
         self._loop_btn.clicked.connect(self._on_loop_toggled)
         transport.addWidget(self._loop_btn)
+        transport.addStretch(1)
 
-        self._time_label = QLabel("0:00 / 0:00", self)
-        transport.addWidget(self._time_label)
+        self._save_frame_btn = QPushButton("Save frame", self)
+        self._save_frame_btn.setObjectName("playerButton")
+        self._save_frame_btn.setToolTip("Save the current frame as JPEG")
+        self._save_frame_btn.clicked.connect(self._save_frame)
+        transport.addWidget(self._save_frame_btn)
 
-        self._slider = QSlider(Qt.Orientation.Horizontal, self)
-        self._slider.setRange(0, 0)
-        self._slider.sliderMoved.connect(self._on_slider_moved)
-        self._slider.sliderReleased.connect(self._on_slider_released)
-        transport.addWidget(self._slider, 1)
-        layout.addLayout(transport)
+        self._fullscreen_btn = QPushButton("Fullscreen", self)
+        self._fullscreen_btn.setObjectName("playerButton")
+        self._fullscreen_btn.setToolTip("Fullscreen")
+        self._fullscreen_btn.clicked.connect(self._toggle_fullscreen)
+        transport.addWidget(self._fullscreen_btn)
+        controls.addLayout(transport)
 
         secondary = QHBoxLayout()
-        secondary.addWidget(QLabel("Volume:", self))
+        secondary.setSpacing(7)
+        volume_icon = QLabel("Vol", self)
+        volume_icon.setObjectName("dialogHint")
+        secondary.addWidget(volume_icon)
         self._volume_slider = QSlider(Qt.Orientation.Horizontal, self)
         self._volume_slider.setRange(0, 100)
-        self._volume_slider.setFixedWidth(130)
+        self._volume_slider.setFixedWidth(120)
         self._volume_slider.setValue(self._volume)
         self._volume_slider.setToolTip(f"Volume: {self._volume}%")
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
         secondary.addWidget(self._volume_slider)
         self._volume_label = QLabel(f"{self._volume}%", self)
-        self._volume_label.setMinimumWidth(36)
+        self._volume_label.setMinimumWidth(34)
+        self._volume_label.setObjectName("playerMeta")
         secondary.addWidget(self._volume_label)
 
         self._mute_btn = QPushButton("Unmute" if self._muted else "Mute", self)
+        self._mute_btn.setObjectName("playerButton")
         self._mute_btn.setCheckable(True)
         self._mute_btn.setChecked(self._muted)
         self._mute_btn.clicked.connect(self._on_mute_clicked)
         secondary.addWidget(self._mute_btn)
-
-        self._save_frame_btn = QPushButton("Save frame", self)
-        self._save_frame_btn.setToolTip("Save the current frame as JPEG")
-        self._save_frame_btn.clicked.connect(self._save_frame)
-        secondary.addWidget(self._save_frame_btn)
-
-        self._fullscreen_btn = QPushButton("Fullscreen", self)
-        self._fullscreen_btn.setToolTip("Fullscreen")
-        self._fullscreen_btn.clicked.connect(self._toggle_fullscreen)
-        secondary.addWidget(self._fullscreen_btn)
-
         secondary.addStretch(1)
         self._open_btn = QPushButton("Open externally", self)
+        self._open_btn.setObjectName("playerButton")
         self._open_btn.clicked.connect(self._open_external)
         secondary.addWidget(self._open_btn)
-        layout.addLayout(secondary)
+        controls.addLayout(secondary)
+        layout.addWidget(control_bar)
 
         self._audio = QAudioOutput(self)
         self._player = QMediaPlayer(self)
@@ -458,6 +529,8 @@ class PlayerWindow(QDialog):
             f"{format_clock(self._duration_ms)} / {format_clock(self._duration_ms)}"
         )
         self._play_btn.setText("Play")
+        self._stage_play_btn.setText("▶")
+        self._stage_play_btn.setVisible(True)
         player_state.clear_position(self.clip_path, self._positions_path)
 
     def _on_position(self, position: int) -> None:
@@ -493,6 +566,7 @@ class PlayerWindow(QDialog):
             state == QMediaPlayer.PlaybackState.PlayingState
         )
         self._play_btn.setText("Pause" if self._playing else "Play")
+        self._stage_play_btn.setVisible(not self._playing)
         self._update_hotkey_tooltips()
         if not self._playing and self._initial_playback_started:
             self._remember_position()
@@ -715,8 +789,9 @@ class PlayerWindow(QDialog):
             return
         self._saving_frame = True
         self._save_frame_btn.setEnabled(False)
-        self._status_label.setStyleSheet("color: #8b98a8;")
+        self._status_label.setStyleSheet("color: #8fa3bf;")
         self._status_label.setText("Saving frame…")
+        self._status_label.setVisible(True)
         position = self._position_ms / 1000.0
         if self._duration_ms > 0:
             # At the exact end (or after playback finishes) ffmpeg has no
@@ -736,21 +811,24 @@ class PlayerWindow(QDialog):
         if self._closing:
             return
         if error or result is None:
-            self._status_label.setStyleSheet("color: #e06c75;")
+            self._status_label.setStyleSheet("color: #fb7185;")
             self._status_label.setText(
                 f"Could not save frame: {error or 'unknown error'}"
             )
+            self._status_label.setVisible(True)
         else:
             self._last_saved_frame = Path(result)
-            self._status_label.setStyleSheet("color: #55d68a;")
+            self._status_label.setStyleSheet("color: #34d399;")
             self._status_label.setText(f"Frame saved: {Path(result).name}")
+            self._status_label.setVisible(True)
 
     def _open_external(self) -> None:
         try:
             winutil.open_path(self.clip_path)
         except OSError as exc:
-            self._status_label.setStyleSheet("color: #e06c75;")
+            self._status_label.setStyleSheet("color: #fb7185;")
             self._status_label.setText(f"Could not open the clip: {exc}")
+            self._status_label.setVisible(True)
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt API)
         if not self._closing:

@@ -224,6 +224,57 @@ class InstanceTests(unittest.TestCase):
         worker.join(2.0)
         self.assertEqual(results, [{"ok": True, "slow": True}])
 
+    def test_raw_half_open_client_does_not_stall_concurrent_requests(self) -> None:
+        import threading
+
+        handler = _RecordingHandler()
+        with mock.patch.object(instance, "_HANDSHAKE_TIMEOUT", 0.4):
+            self.start_server(handler)
+            address = instance.instance_address(self.data)
+            raw_socket = None
+            raw_pipe = None
+            if os.name == "nt":
+                try:
+                    raw_pipe = open(address, "wb", buffering=0)
+                except OSError as exc:
+                    self.skipTest(f"could not open raw test pipe: {exc}")
+            else:
+                raw_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                raw_socket.connect(address)
+            try:
+                started = time.monotonic()
+                self.assertEqual(
+                    instance.request_existing(
+                        {"cmd": "ping"}, timeout=1.5, data_dir=self.data
+                    ),
+                    {"ok": True},
+                )
+                self.assertLess(time.monotonic() - started, 1.0)
+                echoed = instance.request_existing(
+                    {"cmd": "echo", "value": "still-live"},
+                    timeout=1.5,
+                    data_dir=self.data,
+                )
+                self.assertEqual(echoed, {"ok": True, "echo": "still-live"})
+                # The raw client never completes auth; the worker's bounded
+                # handshake timeout closes its socket without stalling others.
+                if raw_socket is not None:
+                    raw_socket.settimeout(2.0)
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline:
+                        chunk = raw_socket.recv(4096)
+                        if not chunk:
+                            break
+                    else:
+                        self.fail("half-open raw client was not closed")
+            finally:
+                for resource in (raw_socket, raw_pipe):
+                    if resource is not None:
+                        try:
+                            resource.close()
+                        except Exception:
+                            pass
+
 
 class SaveCliTests(unittest.TestCase):
     def test_save_forwards_to_running_instance(self) -> None:

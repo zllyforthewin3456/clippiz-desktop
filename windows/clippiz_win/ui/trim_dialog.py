@@ -4,17 +4,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QLabel,
     QMessageBox,
     QVBoxLayout,
 )
 
 from .. import library
+from . import theme
 
 
 class TrimDialog(QDialog):
@@ -32,28 +35,51 @@ class TrimDialog(QDialog):
         self.setMinimumWidth(420)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(11)
+        eyebrow = QLabel("FRAME-ACCURATE TRIM", self)
+        eyebrow.setObjectName("eyebrow")
+        layout.addWidget(eyebrow)
+        heading = QLabel("Trim clip", self)
+        heading.setObjectName("libraryTitle")
+        layout.addWidget(heading)
+        filename = QLabel(self.clip_path.name, self)
+        filename.setObjectName("subtitle")
+        filename.setWordWrap(True)
+        layout.addWidget(filename)
         intro = QLabel(
             "Trim saves a new MP4 next to the clip. The original clip is not "
             "changed.",
             self,
         )
+        intro.setObjectName("dialogIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
+        card = QFrame(self)
+        card.setObjectName("dialogCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
         form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(9)
+        form.setLabelAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        card_layout.addLayout(form)
         duration_text = (
             f"{float(duration):.2f} s"
             if duration is not None and float(duration) > 0
             else "unknown"
         )
-        form.addRow("Clip duration:", QLabel(duration_text, self))
+        form.addRow("Clip duration:", QLabel(duration_text, card))
 
         maximum = (
             float(duration)
             if duration is not None and float(duration) > 0
             else 86400.0
         )
-        self._start = QDoubleSpinBox(self)
+        self._start = QDoubleSpinBox(card)
         self._start.setDecimals(2)
         self._start.setSingleStep(0.5)
         self._start.setRange(0.0, maximum)
@@ -61,7 +87,7 @@ class TrimDialog(QDialog):
         self._start.setValue(0.0)
         form.addRow("Start:", self._start)
 
-        self._end = QDoubleSpinBox(self)
+        self._end = QDoubleSpinBox(card)
         self._end.setDecimals(2)
         self._end.setSingleStep(0.5)
         self._end.setRange(0.0, maximum)
@@ -73,19 +99,25 @@ class TrimDialog(QDialog):
             output = library.trim_output_name(self.clip_path)
         except Exception:
             output = f"{self.clip_path.stem}-trimmed.mp4"
-        self._output_label = QLabel(output, self)
+        self._output_label = QLabel(output, card)
+        self._output_label.setObjectName("dialogHint")
         self._output_label.setWordWrap(True)
         form.addRow("Output file:", self._output_label)
 
-        self._length_label = QLabel("", self)
+        self._length_label = QLabel("", card)
         form.addRow("Trimmed length:", self._length_label)
-        layout.addLayout(form)
+        layout.addWidget(card)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_button is not None:
+            ok_button.setText("Trim clip")
+            ok_button.setObjectName("primary")
+            theme.repolish(ok_button)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

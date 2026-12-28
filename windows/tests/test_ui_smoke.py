@@ -2371,5 +2371,141 @@ class UiSmokeTests(unittest.TestCase):
             self.app.processEvents()
 
 
+    def test_status_timer_skips_controller_while_save_is_in_progress(self) -> None:
+        from unittest import mock
+
+        from PySide6.QtCore import QTimer
+
+        from clippiz_win import config
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        class _BlockingController(_FakeController):
+            def __init__(self) -> None:
+                super().__init__()
+                self.save_started = threading.Event()
+                self.save_release = threading.Event()
+                self.refresh_calls = 0
+
+            def refresh(self, cfg, allow_launch=False):
+                self.refresh_calls += 1
+                return super().refresh(cfg, allow_launch=allow_launch)
+
+            def save(self, cfg, *, seconds=None):
+                self.save_started.set()
+                self.save_release.wait(3.0)
+                return super().save(cfg, seconds=seconds)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            clip = clips / "Replay.mp4"
+            clip.write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            controller = _BlockingController()
+            controller.saved_path = str(clip)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            timer = QTimer()
+            timer.setInterval(20)
+            timer.timeout.connect(window._poll_status)
+            with mock.patch.object(
+                main_window_module.sounds, "play_save_sound", return_value=False
+            ):
+                timer.start()
+                try:
+                    window._on_save_clip()
+                    self.assertTrue(controller.save_started.wait(2.0))
+                    self.assertTrue(window._saving)
+                    deadline = time.monotonic() + 0.3
+                    while time.monotonic() < deadline:
+                        self.app.processEvents()
+                        time.sleep(0.01)
+                    self.assertEqual(controller.refresh_calls, 0)
+                    controller.save_release.set()
+                    self.assertTrue(self._wait_for(lambda: not window._saving))
+                    self.assertTrue(
+                        self._wait_for(
+                            lambda: controller.refresh_calls > 0, timeout=1.0
+                        )
+                    )
+                finally:
+                    timer.stop()
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_search_typing_debounce_and_immediate_programmatic_filter(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            (clips / "Alpha.mp4").write_bytes(b"a")
+            (clips / "Beta.mp4").write_bytes(b"b")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            window._search_edit.setText("Alpha")
+            self.assertEqual(window._clip_list.count(), 1)
+            self.assertEqual(
+                config.load_config(cfg_path)["gallery_search"], "Alpha"
+            )
+            with mock.patch.object(
+                window, "_defer_search_change", return_value=True
+            ):
+                window._search_edit.setText("Beta")
+            self.assertTrue(window._search_debounce_timer.isActive())
+            self.assertEqual(
+                config.load_config(cfg_path)["gallery_search"], "Alpha"
+            )
+            window._search_debounce_timer.stop()
+            window._apply_search_change()
+            self.assertEqual(
+                config.load_config(cfg_path)["gallery_search"], "Beta"
+            )
+            self.assertEqual(window._clip_list.count(), 1)
+            self.assertEqual(window._clips[0].name, "Beta.mp4")
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_theme_stylesheet_has_refined_surface_selectors(self) -> None:
+        from clippiz_win.ui import theme
+
+        sheet = theme.STYLESHEET
+        for selector in (
+            "QPushButton#saveClipButton",
+            "QFrame#selectionBar",
+            "QPushButton#chip",
+            "QPushButton#playPill",
+            "QLabel#statusDot",
+            "QLabel#toast",
+            "QPushButton#stagePlayButton",
+            "QSlider#playerSeek",
+            "QFrame#playerStage",
+            "QFrame#controlBar",
+        ):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, sheet)
+        self.assertIsNotNone(theme.brand_pixmap(42))
+        self.assertFalse(theme.category_swatch_icon("green", "star").isNull())
+
+
 if __name__ == "__main__":
     unittest.main()

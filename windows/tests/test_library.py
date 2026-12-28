@@ -75,6 +75,25 @@ class LibraryTests(unittest.TestCase):
         library.delete_clip(clip, self.clips)
         self.assertFalse(clip.exists())
 
+    def test_delete_clip_rejects_symlink_and_symlinked_parent(self) -> None:
+        real_dir = self.clips / "Real"
+        real_dir.mkdir()
+        clip = self._clip("Inside.mp4", real_dir)
+        target_link = self.clips / "LinkClip.mp4"
+        parent_link = self.clips / "Alias"
+        try:
+            target_link.symlink_to(clip)
+            parent_link.symlink_to(real_dir, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not supported in this environment")
+        with self.assertRaises(ValueError):
+            library.delete_clip(target_link, self.clips)
+        with self.assertRaises(ValueError):
+            library.delete_clip(parent_link / "Inside.mp4", self.clips)
+        self.assertTrue(clip.is_file())
+        library.delete_clip(clip, self.clips)
+        self.assertFalse(clip.exists())
+
     def test_format_helpers(self) -> None:
         self.assertEqual(library.format_duration(None), "--:--")
         self.assertEqual(library.format_duration(65), "1:05")

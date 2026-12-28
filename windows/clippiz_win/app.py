@@ -12,7 +12,8 @@ from . import __version__, config, instance, library, paths, winutil
 from .backend import create_controller
 from .obs import ObsError
 
-CLI_CONTROL_TIMEOUT = 30.0
+CLI_CONTROL_TIMEOUT = instance.CONTROL_REQUEST_TIMEOUT
+CLI_RESTART_TIMEOUT = instance.RESTART_REQUEST_TIMEOUT
 CLI_SAVE_TIMEOUT = instance.SAVE_REQUEST_TIMEOUT
 
 
@@ -148,7 +149,7 @@ def _run_control_cli(command: str) -> int:
     timeouts = {
         "start-capture": CLI_CONTROL_TIMEOUT,
         "stop-capture": CLI_CONTROL_TIMEOUT,
-        "restart": CLI_CONTROL_TIMEOUT + 15.0,
+        "restart": CLI_RESTART_TIMEOUT,
         "reload": CLI_CONTROL_TIMEOUT,
         "show": instance.DEFAULT_REQUEST_TIMEOUT,
         "quit": instance.DEFAULT_REQUEST_TIMEOUT,
@@ -435,7 +436,7 @@ def _start_instance_server(window):
 
     def handler(message):
         cmd = str(message.get("cmd") or "")
-        wait = instance.SAVE_REQUEST_TIMEOUT + 5.0 if cmd == "save" else 10.0
+        wait = instance.bridge_wait_timeout(cmd)
         box = {"event": threading.Event(), "response": None}
         bridge.requested.emit(message, box)
         if not box["event"].wait(wait):

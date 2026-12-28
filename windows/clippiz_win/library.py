@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -668,19 +669,42 @@ def thumbnail_path(
 
 
 def delete_clip(clip_path: Path, clips_dir: Path) -> None:
-    """Delete one clip from inside *clips_dir* (never folders or outside paths)."""
-    root = Path(clips_dir).resolve()
+    """Delete one clip from inside *clips_dir* (never folders or outside paths).
+
+    Mirrors the shared Linux delete guard: reject symlink clips and symlinked
+    category parents before resolving/unlinking so a link inside the clips
+    folder can never redirect deletion to another file.
+    """
+    root = Path(clips_dir)
+    try:
+        resolved_root = root.resolve()
+    except OSError as exc:
+        raise FileNotFoundError(f"Clips folder not found: {root}") from exc
     target = Path(clip_path)
     try:
-        resolved = target.resolve()
-    except OSError as exc:
-        raise FileNotFoundError(f"Clip not found: {target}") from exc
-    if resolved == root or root not in resolved.parents:
-        raise ValueError("Refusing to delete a file outside the clips folder")
-    if resolved.is_file() and resolved.suffix.lower() in VIDEO_EXTENSIONS:
         if target.is_symlink():
             raise ValueError("Refusing to delete a symlink")
-        resolved.unlink()
+        resolved = target.resolve(strict=True)
+    except ValueError:
+        raise
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {target}") from exc
+    if resolved == resolved_root or resolved_root not in resolved.parents:
+        raise ValueError("Refusing to delete a file outside the clips folder")
+    try:
+        if (
+            target.parent.resolve() != resolved_root
+            and target.parent.is_symlink()
+        ):
+            raise ValueError("Refusing to delete through a symlinked folder")
+        target_stat = os.lstat(target)
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {target}") from exc
+    if (
+        stat.S_ISREG(target_stat.st_mode)
+        and resolved.suffix.lower() in VIDEO_EXTENSIONS
+    ):
+        target.unlink()
         forget_clip_metadata(target)
         return
     raise FileNotFoundError(f"Clip not found: {target}")

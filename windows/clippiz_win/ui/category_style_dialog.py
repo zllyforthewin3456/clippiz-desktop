@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import library
+from . import theme
 
 
 def _color_icon(hex_color: str) -> QIcon:
@@ -38,16 +40,32 @@ class CategoryStyleDialog(QDialog):
         self.setMinimumWidth(380)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(11)
+        eyebrow = QLabel("CATEGORY STYLE", self)
+        eyebrow.setObjectName("eyebrow")
+        layout.addWidget(eyebrow)
+        heading = QLabel(self.category, self)
+        heading.setObjectName("libraryTitle")
+        layout.addWidget(heading)
         intro = QLabel(
             "Choose the color and icon shown in the category selector and on "
             "clips in this category.",
             self,
         )
+        intro.setObjectName("dialogIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
+        card = QFrame(self)
+        card.setObjectName("dialogCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setSpacing(10)
         form = QFormLayout()
-        self.color_combo = QComboBox(self)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(10)
+        self.color_combo = QComboBox(card)
         colors = list(library.category_colors())
         self._color_keys: list[str] = []
         for key, label, hex_color in colors:
@@ -58,7 +76,7 @@ class CategoryStyleDialog(QDialog):
         self.color_combo.currentIndexChanged.connect(self._update_preview)
         form.addRow("Color:", self.color_combo)
 
-        self.icon_combo = QComboBox(self)
+        self.icon_combo = QComboBox(card)
         icons = list(library.category_icons())
         self._icon_keys: list[str] = []
         for key, label, _icon_name in icons:
@@ -68,24 +86,34 @@ class CategoryStyleDialog(QDialog):
         self.icon_combo.setCurrentIndex(icon_index if icon_index >= 0 else 0)
         self.icon_combo.currentIndexChanged.connect(self._update_preview)
         form.addRow("Icon:", self.icon_combo)
-        layout.addLayout(form)
+        card_layout.addLayout(form)
 
         preview_row = QHBoxLayout()
-        preview_row.addWidget(QLabel("Preview:", self))
-        self.preview_label = QLabel("", self)
-        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        preview_row.setSpacing(10)
+        preview_title = QLabel("Preview", card)
+        preview_title.setObjectName("sectionTitle")
+        preview_row.addWidget(preview_title)
+        self.preview_label = QLabel("", card)
+        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview_row.addWidget(self.preview_label, 1)
-        layout.addLayout(preview_row)
+        card_layout.addLayout(preview_row)
 
-        reset_btn = QPushButton("Reset to defaults", self)
+        reset_btn = QPushButton("Reset to defaults", card)
+        reset_btn.setObjectName("compactButton")
         reset_btn.clicked.connect(self._reset_defaults)
-        layout.addWidget(reset_btn)
+        card_layout.addWidget(reset_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(card)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
             | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
+        save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        if save_button is not None:
+            save_button.setText("Save style")
+            save_button.setObjectName("primary")
+            theme.repolish(save_button)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -113,9 +141,13 @@ class CategoryStyleDialog(QDialog):
         icon = self.selected_icon()
         glyph = library.category_icon_glyph(icon)
         hex_color = library.category_color_hex(color)
-        self.preview_label.setText(f"{glyph} {self.category}")
+        qcolor = QColor(hex_color)
+        self.preview_label.setText(f"{glyph}  {self.category}")
         self.preview_label.setStyleSheet(
-            f"color: {hex_color}; font-weight: 700; padding: 2px 6px;"
+            f"color: {hex_color}; font-weight: 700; padding: 6px 16px;"
+            f" border-radius: 12px; border: 1px solid {hex_color};"
+            f" background-color: rgba({qcolor.red()}, {qcolor.green()}, "
+            f"{qcolor.blue()}, 36);"
         )
 
     def _on_accept(self) -> None:

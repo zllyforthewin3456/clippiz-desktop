@@ -304,6 +304,41 @@ class CliOfflineTests(unittest.TestCase):
         self.assertIn("[FAIL] Config loadable", out)
         self.assertEqual(broken.read_bytes(), before)
 
+    def test_control_timeouts_align_with_bridge_wait_and_restart(self) -> None:
+        self.assertGreater(
+            instance.bridge_wait_timeout("save"), instance.SAVE_REQUEST_TIMEOUT
+        )
+        self.assertGreater(
+            instance.bridge_wait_timeout("start-capture"),
+            app.CLI_CONTROL_TIMEOUT,
+        )
+        self.assertGreater(
+            instance.bridge_wait_timeout("restart"), app.CLI_RESTART_TIMEOUT
+        )
+        self.assertGreaterEqual(
+            instance.bridge_wait_timeout("stop-capture"),
+            app.CLI_CONTROL_TIMEOUT,
+        )
+        self.assertGreaterEqual(
+            instance.bridge_wait_timeout("reload"), app.CLI_CONTROL_TIMEOUT
+        )
+        self.assertGreater(
+            instance.bridge_wait_timeout("status"),
+            instance.DEFAULT_REQUEST_TIMEOUT,
+        )
+        self.assertGreaterEqual(app.CLI_CONTROL_TIMEOUT, 60.0)
+        with mock.patch.object(
+            instance,
+            "request_existing",
+            return_value={"ok": True, "message": "Capture restarted."},
+        ) as request_mock:
+            code, out, _err = self._run(["restart"])
+        self.assertEqual(code, 0)
+        self.assertIn("Capture restarted", out)
+        request_mock.assert_called_once_with(
+            {"cmd": "restart"}, timeout=app.CLI_RESTART_TIMEOUT
+        )
+
     def test_parser_defaults_gui_and_invalid_seconds(self) -> None:
         with mock.patch.object(
             instance, "request_existing", return_value={"ok": True}

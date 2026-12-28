@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import config
+from . import theme
 
 
 class ProfileDialog(QDialog):
@@ -32,22 +35,43 @@ class ProfileDialog(QDialog):
         source = deepcopy(profile) if isinstance(profile, dict) else {}
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(11)
+        eyebrow = QLabel("APP PROFILE", self)
+        eyebrow.setObjectName("eyebrow")
+        layout.addWidget(eyebrow)
+        heading = QLabel(
+            "Edit profile" if profile else "New profile", self
+        )
+        heading.setObjectName("libraryTitle")
+        layout.addWidget(heading)
         intro = QLabel(
             "Match a foreground process wildcard and/or window-title substring. "
             "Blank capture fields inherit the global settings.",
             self,
         )
+        intro.setObjectName("dialogIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
+        card = QFrame(self)
+        card.setObjectName("dialogCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
         form = QFormLayout()
-        self.name_edit = QLineEdit(str(source.get("name") or ""), self)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(9)
+        form.setLabelAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        card_layout.addLayout(form)
+        self.name_edit = QLineEdit(str(source.get("name") or ""), card)
         self.name_edit.setMaxLength(64)
         self.name_edit.setPlaceholderText("e.g. Valorant")
         form.addRow("Profile name:", self.name_edit)
 
         self.match_process_edit = QLineEdit(
-            str(source.get("match_process") or ""), self
+            str(source.get("match_process") or ""), card
         )
         self.match_process_edit.setMaxLength(128)
         self.match_process_edit.setPlaceholderText(
@@ -56,7 +80,7 @@ class ProfileDialog(QDialog):
         form.addRow("Match process:", self.match_process_edit)
 
         self.match_title_edit = QLineEdit(
-            str(source.get("match_title") or ""), self
+            str(source.get("match_title") or ""), card
         )
         self.match_title_edit.setMaxLength(256)
         self.match_title_edit.setPlaceholderText(
@@ -64,7 +88,7 @@ class ProfileDialog(QDialog):
         )
         form.addRow("Match title contains:", self.match_title_edit)
 
-        self.category_combo = QComboBox(self)
+        self.category_combo = QComboBox(card)
         self.category_combo.setEditable(True)
         self.category_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.category_combo.addItem("")
@@ -85,21 +109,21 @@ class ProfileDialog(QDialog):
         )
         form.addRow("Category:", self.category_combo)
 
-        self.buffer_seconds = QSpinBox(self)
+        self.buffer_seconds = QSpinBox(card)
         self.buffer_seconds.setRange(0, 600)
         self.buffer_seconds.setSuffix(" s")
         self.buffer_seconds.setSpecialValueText("Inherit")
         self.buffer_seconds.setValue(int(source.get("buffer_seconds") or 0))
         form.addRow("Buffer seconds:", self.buffer_seconds)
 
-        self.capture_fps = QSpinBox(self)
+        self.capture_fps = QSpinBox(card)
         self.capture_fps.setRange(0, 120)
         self.capture_fps.setSuffix(" fps")
         self.capture_fps.setSpecialValueText("Inherit")
         self.capture_fps.setValue(int(source.get("capture_fps") or 0))
         form.addRow("Capture FPS:", self.capture_fps)
 
-        self.capture_bitrate = QSpinBox(self)
+        self.capture_bitrate = QSpinBox(card)
         self.capture_bitrate.setRange(0, 100000)
         self.capture_bitrate.setSingleStep(500)
         self.capture_bitrate.setSuffix(" kbps")
@@ -110,25 +134,30 @@ class ProfileDialog(QDialog):
         form.addRow("Video bitrate:", self.capture_bitrate)
 
         self.audio_device = QLineEdit(
-            str(source.get("capture_audio_device") or ""), self
+            str(source.get("capture_audio_device") or ""), card
         )
         self.audio_device.setMaxLength(260)
         self.audio_device.setPlaceholderText("Inherit (leave blank)")
         form.addRow("Desktop audio device:", self.audio_device)
 
         self.mic_device = QLineEdit(
-            str(source.get("capture_mic_device") or ""), self
+            str(source.get("capture_mic_device") or ""), card
         )
         self.mic_device.setMaxLength(260)
         self.mic_device.setPlaceholderText("Inherit (leave blank)")
         form.addRow("Microphone device:", self.mic_device)
-        layout.addLayout(form)
+        layout.addWidget(card)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel,
             self,
         )
+        ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok_button is not None:
+            ok_button.setText("Save profile")
+            ok_button.setObjectName("primary")
+            theme.repolish(ok_button)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

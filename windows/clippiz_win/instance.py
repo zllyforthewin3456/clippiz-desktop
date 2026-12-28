@@ -18,15 +18,50 @@ import os
 import pickle
 import threading
 import time
-from multiprocessing.connection import AuthenticationError, Client, Listener
+from multiprocessing.connection import (
+    AuthenticationError,
+    Client,
+    Listener,
+    _CHALLENGE,
+    _FAILURE,
+    _MD5ONLY_MESSAGE_LENGTH,
+    _WELCOME,
+    _create_response,
+    _verify_challenge,
+)
 from pathlib import Path
 from typing import Any, Callable
 
 from . import paths
 
 DEFAULT_REQUEST_TIMEOUT = 5.0
+CONTROL_REQUEST_TIMEOUT = 90.0
+RESTART_REQUEST_TIMEOUT = 105.0
 SAVE_REQUEST_TIMEOUT = 240.0
+_HANDSHAKE_TIMEOUT = 2.0
+_REQUEST_RECV_TIMEOUT = 10.0
 _MAX_MESSAGE_BYTES = 64 * 1024
+
+
+def bridge_wait_timeout(command: str) -> float:
+    """How long the UI-thread bridge waits before returning a busy reply.
+
+    Each value is slightly larger than the matching CLI IPC client timeout
+    so the client receives a clean busy/timeout error instead of the server
+    bridge dropping the request early. Slow legacy OBS starts can take tens
+    of seconds, so start-capture/restart allow that time.
+    """
+    if command == "save":
+        return SAVE_REQUEST_TIMEOUT + 5.0
+    if command in ("start-capture", "stop-capture", "reload"):
+        return CONTROL_REQUEST_TIMEOUT + 2.0
+    if command == "restart":
+        return RESTART_REQUEST_TIMEOUT + 2.0
+    if command in ("status", "show", "quit"):
+        return DEFAULT_REQUEST_TIMEOUT + 2.0
+    if command == "ping":
+        return 2.0
+    return CONTROL_REQUEST_TIMEOUT + 2.0
 
 
 class InstanceError(RuntimeError):
@@ -320,14 +355,27 @@ class InstanceServer:
             )
             self._thread.start()
 
+    @staticmethod
+    def _accept_raw(listener: Listener) -> Any:
+        """Accept a raw connection without blocking the accept loop on auth."""
+        inner = getattr(listener, "_listener", None)
+        if inner is not None and hasattr(inner, "accept"):
+            return inner.accept()
+        return listener.accept()
+
     def _serve(self) -> None:
         listener = self._listener
         if listener is None:
             return
         while not self._stopping.is_set():
             try:
-                connection = listener.accept()
-            except (AuthenticationError, EOFError, ConnectionResetError, BrokenPipeError):
+                connection = self._accept_raw(listener)
+            except (
+                AuthenticationError,
+                EOFError,
+                ConnectionResetError,
+                BrokenPipeError,
+            ):
                 # Malformed/unauthenticated clients must never kill the server.
                 if self._stopping.is_set():
                     break
@@ -340,8 +388,9 @@ class InstanceServer:
             if self._stopping.is_set():
                 _close_quietly(connection)
                 break
-            # Handle each connection independently so a slow save request
-            # cannot block a second launch or another CLI call.
+            # Authenticate and handle each connection independently so a raw
+            # half-open client (or a slow save request) cannot block a second
+            # launch or another CLI call.
             try:
                 threading.Thread(
                     target=self._handle_connection,
@@ -352,27 +401,92 @@ class InstanceServer:
             except Exception:
                 _close_quietly(connection)
 
+    @staticmethod
+    def _recv_bytes_bounded(
+        connection: Any, timeout: float, maxlength: int
+    ) -> bytes:
+        deadline = time.monotonic() + max(0.05, float(timeout))
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("IPC handshake timed out")
+            if connection.poll(min(0.05, remaining)):
+                data = connection.recv_bytes(maxlength)
+                if data is None:
+                    raise ValueError("IPC message is too large")
+                return data
+
+    def _authenticate_connection(self, connection: Any) -> None:
+        authkey = self._key
+        if not authkey:
+            raise AuthenticationError("Authentication key is unavailable")
+        # Same challenge/response protocol as multiprocessing's
+        # deliver_challenge, but with bounded waits so a half-open raw client
+        # cannot hold a handshake worker open indefinitely.
+        message = os.urandom(40)
+        message = b"{%s}%s" % (b"sha256", message)
+        connection.send_bytes(_CHALLENGE + message)
+        response = self._recv_bytes_bounded(
+            connection, _HANDSHAKE_TIMEOUT, 256
+        )
+        try:
+            _verify_challenge(authkey, message, response)
+        except AuthenticationError:
+            try:
+                connection.send_bytes(_FAILURE)
+            except (OSError, EOFError):
+                pass
+            raise
+        connection.send_bytes(_WELCOME)
+        # Complete the mutual challenge: Client() also challenges the server.
+        client_message = self._recv_bytes_bounded(
+            connection, _HANDSHAKE_TIMEOUT, 256
+        )
+        if not client_message.startswith(_CHALLENGE):
+            raise AuthenticationError("Expected client challenge")
+        challenge = client_message[len(_CHALLENGE):]
+        if len(challenge) < _MD5ONLY_MESSAGE_LENGTH:
+            raise AuthenticationError("Client challenge too short")
+        connection.send_bytes(_create_response(authkey, challenge))
+        welcome = self._recv_bytes_bounded(
+            connection, _HANDSHAKE_TIMEOUT, 256
+        )
+        if welcome != _WELCOME:
+            raise AuthenticationError("Client did not accept challenge")
+
     def _handle_connection(self, connection: Any) -> None:
         try:
             try:
+                self._authenticate_connection(connection)
+            except (AuthenticationError, TimeoutError, OSError, EOFError, ValueError):
+                # Bad auth, raw/half-open connects and malformed handshakes are
+                # dropped without affecting the listener or other clients.
+                return
+            try:
+                if not connection.poll(_REQUEST_RECV_TIMEOUT):
+                    return
                 message = connection.recv()
             except AuthenticationError:
+                try:
+                    connection.send(
+                        {"ok": False, "error": "Authentication failed"}
+                    )
+                except (OSError, EOFError):
+                    pass
+                return
+            except (OSError, EOFError):
+                return
+            if self._stopping.is_set():
+                return
+            if not _within_message_limit(message):
                 response: dict[str, Any] = {
                     "ok": False,
-                    "error": "Authentication failed",
+                    "error": "Request is too large",
                 }
-            except (OSError, EOFError):
-                # Raw client connected and closed without sending anything.
-                return
             else:
-                if self._stopping.is_set():
-                    return
-                if not _within_message_limit(message):
-                    response = {"ok": False, "error": "Request is too large"}
-                else:
-                    response = self._dispatch(message)
-                if not _within_message_limit(response):
-                    response = {"ok": False, "error": "Response is too large"}
+                response = self._dispatch(message)
+            if not _within_message_limit(response):
+                response = {"ok": False, "error": "Response is too large"}
             try:
                 connection.send(response)
             except (AuthenticationError, OSError, EOFError):

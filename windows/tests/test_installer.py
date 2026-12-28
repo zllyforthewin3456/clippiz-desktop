@@ -63,6 +63,27 @@ class WindowsInstallerTests(unittest.TestCase):
             "New-ClippizShortcut -LinkPath (Join-Path $startup", script
         )
 
+    def test_checksum_is_fail_closed_and_startup_seeds_config(self) -> None:
+        script = (WINDOWS_DIR / "install.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("continuing with the HTTPS download", script)
+        self.assertIn(
+            "Could not verify the FFmpeg SHA-256 checksum (fail-closed)",
+            script,
+        )
+        self.assertIn('if ($expected -notmatch "^[0-9a-f]{64}$")', script)
+        self.assertIn(
+            '$configPath = Join-Path $configDir "config.json"', script
+        )
+        self.assertIn('$configObj["start_with_windows"] = $true', script)
+        self.assertIn(
+            "[System.IO.File]::WriteAllText($configPath, $configJson, $utf8NoBom)",
+            script,
+        )
+        self.assertGreater(
+            script.index('$configObj["start_with_windows"] = $true'),
+            script.index("if ($StartWithWindows)"),
+        )
+
     def test_double_click_cmd_launches_installer(self) -> None:
         cmd = (WINDOWS_DIR / "install.cmd").read_text(encoding="utf-8")
         self.assertIn("powershell.exe -NoProfile -ExecutionPolicy Bypass", cmd)

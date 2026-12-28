@@ -378,14 +378,16 @@ function Install-FfmpegDirect {
     try {
         $checksumText = (Invoke-WebRequest -Uri ($url + ".sha256") -UseBasicParsing -TimeoutSec 30).Content
         $expected = ([string]$checksumText).Trim().Split()[0].ToLowerInvariant()
+        if ($expected -notmatch "^[0-9a-f]{64}$") {
+            Fail "FFmpeg checksum response was invalid; refusing to install unverified binaries."
+        }
         $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $expected) {
             Fail "FFmpeg checksum mismatch (expected $expected, got $actual)."
         }
         Write-Ok "FFmpeg SHA-256 verified"
     } catch {
-        if ($_.Exception.Message -like "FFmpeg checksum mismatch*") { throw }
-        Write-Warn "Could not verify the FFmpeg SHA-256 checksum; continuing with the HTTPS download."
+        Fail "Could not verify the FFmpeg SHA-256 checksum (fail-closed): $($_.Exception.Message)"
     }
     $toolsRoot = Join-Path $InstallDir "tools\ffmpeg"
     $extractDir = Join-Path $temp "ffmpeg-extract"
@@ -670,6 +672,28 @@ try {
         }
         $startupCommand = '"' + $VenvPythonw + '" "' + $RunScript + '" --minimized'
         New-ItemProperty -Path $runKey -Name "Clippiz" -Value $startupCommand -PropertyType String -Force | Out-Null
+        # Keep config.json in sync so the first Settings Apply keeps startup
+        # enabled instead of the checkbox showing false and removing the Run key.
+        $configDir = Join-Path $env:LOCALAPPDATA "Clippiz"
+        $configPath = Join-Path $configDir "config.json"
+        try {
+            New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+            $configObj = @{}
+            if (Test-Path -LiteralPath $configPath) {
+                $parsedConfig = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($parsedConfig) {
+                    foreach ($prop in $parsedConfig.PSObject.Properties) {
+                        $configObj[$prop.Name] = $prop.Value
+                    }
+                }
+            }
+            $configObj["start_with_windows"] = $true
+            $configJson = $configObj | ConvertTo-Json -Depth 20
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($configPath, $configJson, $utf8NoBom)
+        } catch {
+            Fail "Start with Windows registry entry was written but config.json could not be updated: $($_.Exception.Message)"
+        }
         # Remove any legacy Startup-folder shortcut so Settings and -StartWithWindows
         # use the same HKCU Run mechanism (and unchecking Settings disables it).
         $legacyStartup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\Clippiz.lnk"
