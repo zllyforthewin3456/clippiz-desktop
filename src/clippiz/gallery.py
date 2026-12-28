@@ -19,6 +19,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -53,6 +54,82 @@ SORT_OPTIONS = [
     ("largest", "Largest first"),
     ("smallest", "Smallest first"),
 ]
+
+DURATION_CACHE_NAME = "clip_meta.json"
+DURATION_CACHE_MAX = 3000
+
+
+def _duration_cache_file() -> Path:
+    return paths.CACHE_DIR / DURATION_CACHE_NAME
+
+
+def load_duration_cache() -> dict[tuple[str, int, int], float]:
+    """Load cached clip durations (best-effort, never raises)."""
+    path = _duration_cache_file()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, list):
+        return {}
+    result: dict[tuple[str, int, int], float] = {}
+    for entry in raw[-DURATION_CACHE_MAX:]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            clip_path = str(entry["path"])
+            mtime_ns = int(entry["mtime_ns"])
+            size = int(entry["size"])
+            duration = float(entry["duration"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if (
+            not clip_path
+            or mtime_ns <= 0
+            or size <= 0
+            or not math.isfinite(duration)
+            or duration <= 0
+        ):
+            continue
+        result[(clip_path, mtime_ns, size)] = duration
+    return result
+
+
+def save_duration_cache(cache: dict[tuple[str, int, int], float]) -> bool:
+    """Persist cached durations atomically as a private cache file."""
+    entries = []
+    for (clip_path, mtime_ns, size), duration in list(cache.items())[-DURATION_CACHE_MAX:]:
+        if not math.isfinite(duration) or duration <= 0:
+            continue
+        entries.append(
+            {
+                "path": clip_path,
+                "mtime_ns": int(mtime_ns),
+                "size": int(size),
+                "duration": round(float(duration), 3),
+            }
+        )
+    path = _duration_cache_file()
+    tmp_name = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".clip-meta-", suffix=".tmp", dir=str(path.parent)
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(entries, fh, separators=(",", ":"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+        return True
+    except OSError:
+        try:
+            if tmp_name is not None:
+                os.unlink(tmp_name)
+        except OSError:
+            pass
+        return False
 
 
 def filter_sort_clips(
@@ -1113,10 +1190,8 @@ class _ClipCard:
             self.badge.set_label(format_duration(duration))
             self.badge.set_visible(True)
         if thumb is not None:
-            try:
-                texture = Gdk.Texture.new_from_filename(str(thumb))
-            except (GLib.Error, OSError) as exc:
-                _log_gui(f"Could not load thumbnail {thumb}: {exc}")
+            texture = self.window._texture_for(thumb)
+            if texture is None:
                 return
             self._texture = texture
             picture = _ThumbPicture()
@@ -1137,7 +1212,7 @@ class _ClipCard:
 class GalleryWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application):
         super().__init__(application=app)
-        self.set_title("Clippiz")
+        self.set_title(theme.active_app_name())
         self.add_css_class("app-window")
         self.set_default_size(1120, 760)
         self.set_size_request(700, 500)
@@ -1180,6 +1255,11 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
         self._section_headers: dict[str, Gtk.Box] = {}
         self._section_flows: dict[str, Gtk.FlowBox] = {}
+        self._duration_cache: dict[tuple[str, int, int], float] = load_duration_cache()
+        self._duration_save_id = 0
+        self._texture_cache: dict[str, Gdk.Texture] = {}
+        self._clips_loaded = False
+        self._last_clips_dir_sig: Any = None
         self._meta_cache: dict[tuple[str, int, int], tuple[Optional[float], Optional[Path]]] = {}
         self._pending_jobs: set[tuple[str, int, int]] = set()
         self._thumb_sem = threading.Semaphore(2)
@@ -1206,10 +1286,12 @@ class GalleryWindow(Adw.ApplicationWindow):
 
         title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
         title_box.set_valign(Gtk.Align.CENTER)
-        title_box.append(theme.make_app_logo(28))
-        title_label = Gtk.Label(label="Clippiz")
-        title_label.add_css_class("app-header-title")
-        title_box.append(title_label)
+        self._logo_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self._logo_slot.append(theme.make_app_logo(28))
+        title_box.append(self._logo_slot)
+        self._header_title_label = Gtk.Label(label=theme.active_app_name())
+        self._header_title_label.add_css_class("app-header-title")
+        title_box.append(self._header_title_label)
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh_btn.add_css_class("flat")
         refresh_btn.add_css_class("icon-button")
@@ -1618,6 +1700,13 @@ class GalleryWindow(Adw.ApplicationWindow):
                 pass
             self._state_save_id = 0
             self._save_gallery_state()
+        if self._duration_save_id:
+            try:
+                GLib.source_remove(self._duration_save_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._duration_save_id = 0
+            save_duration_cache(self._duration_cache)
         self._closed = True
         self._poll_wake.set()
         if self._settings_win is not None:
@@ -1774,14 +1863,46 @@ class GalleryWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     # ------------------------------------------------------------- clips
+    def _clips_directory_signature(self) -> tuple:
+        root = paths.CLIPS_DIR
+        items: list[tuple[str, int]] = []
+        try:
+            items.append((str(root), int(root.stat().st_mtime_ns)))
+            entries = list(root.iterdir())
+        except OSError:
+            return (str(root), 0, ())
+        for entry in entries:
+            try:
+                if (
+                    entry.is_symlink()
+                    or not entry.is_dir()
+                    or entry.name.startswith(".")
+                ):
+                    continue
+                items.append((entry.name, int(entry.stat().st_mtime_ns)))
+            except OSError:
+                continue
+        return (str(root), tuple(sorted(items)))
+
     def _refresh_clips(self, force: bool = False) -> None:
         try:
             paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
-        all_clips = scan_clips()
-        category_names = categories.list_categories()
-        self._category_meta = categories.load_category_meta()
+        dir_sig = self._clips_directory_signature()
+        if (
+            not force
+            and self._clips_loaded
+            and dir_sig == self._last_clips_dir_sig
+        ):
+            all_clips = self._all_clips
+            category_names = self._categories
+        else:
+            all_clips = scan_clips()
+            category_names = categories.list_categories()
+            self._category_meta = categories.load_category_meta()
+            self._last_clips_dir_sig = self._clips_directory_signature()
+            self._clips_loaded = True
         existing_fav_keys = {favorites.clip_key(c.path) for c in all_clips}
         pruned_favs = self._favorites & existing_fav_keys
         if pruned_favs != self._favorites:
@@ -1925,7 +2046,7 @@ class GalleryWindow(Adw.ApplicationWindow):
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._search_text = entry.get_text() or ""
         self._schedule_gallery_state_save()
-        self._refresh_clips(force=True)
+        self._refresh_clips(force=False)
 
     def _on_sort_changed(self, dropdown: Gtk.DropDown, *_args: Any) -> None:
         try:
@@ -1937,7 +2058,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         else:
             self._sort_mode = "newest"
         self._schedule_gallery_state_save()
-        self._refresh_clips(force=True)
+        self._refresh_clips(force=False)
 
     # ----------------------------------------------------------- favorites
     def _is_favorite(self, clip: Clip) -> bool:
@@ -2130,20 +2251,32 @@ class GalleryWindow(Adw.ApplicationWindow):
                 card = _ClipCard(self, clip)
                 self._cards_by_key[key] = card
                 cached = self._meta_cache.get(key)
+                if cached is None:
+                    known_duration = self._duration_cache.get(key)
+                    if known_duration is not None:
+                        thumb_path = thumbnail_cache_path(clip)
+                        thumb: Optional[Path] = None
+                        try:
+                            if thumb_path.is_file() and thumb_path.stat().st_size > 0:
+                                thumb = thumb_path
+                        except OSError:
+                            thumb = None
+                        cached = (known_duration, thumb)
+                        self._meta_cache[key] = cached
                 if cached is not None:
                     card.set_meta(cached[0], cached[1])
+                    if cached[1] is None:
+                        self._schedule_meta_job(clip, key)
                 else:
                     self._schedule_meta_job(clip, key)
                 flow.insert(card.child, -1)
                 if key in previous_keys:
                     card.reveal()
-                else:
-                    delay_ms = (
-                        min(delay_index * 45, 270)
-                        if _animations_enabled()
-                        else 0
-                    )
+                elif _animations_enabled() and delay_index < 32:
+                    delay_ms = min(delay_index * 45, 270)
                     GLib.timeout_add(delay_ms, self._reveal_card, card)
+                else:
+                    card.reveal()
                 delay_index += 1
             section.append(flow)
             self._sections_box.append(section)
@@ -2165,7 +2298,11 @@ class GalleryWindow(Adw.ApplicationWindow):
                 with self._thumb_sem:
                     if self._closed:
                         return
-                    duration = probe_duration(clip.path)
+                    known = self._meta_cache.get(key)
+                    if known is not None and known[0] is not None:
+                        duration = float(known[0])
+                    else:
+                        duration = probe_duration(clip.path)
                     thumb_path = thumbnail_cache_path(clip)
                     thumb: Optional[Path] = None
                     try:
@@ -2188,19 +2325,63 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _meta_ready(self, key: tuple[str, int, int]) -> None:
         meta = self._meta_cache.get(key)
+        if meta is not None and meta[0] is not None:
+            known = self._duration_cache.get(key)
+            if known is None or abs(known - float(meta[0])) > 0.001:
+                self._duration_cache[key] = float(meta[0])
+                self._schedule_duration_save()
         card = self._cards_by_key.get(key)
         if meta is None or card is None:
             return
         card.set_meta(meta[0], meta[1])
 
-    def _remove_cached_files(self, clip: Clip) -> None:
+    def _texture_for(self, thumb: Path) -> Optional[Gdk.Texture]:
+        key = str(thumb)
+        cached = self._texture_cache.get(key)
+        if cached is not None:
+            return cached
         try:
-            thumbnail_cache_path(clip).unlink()
+            texture = Gdk.Texture.new_from_filename(key)
+        except (GLib.Error, OSError) as exc:
+            _log_gui(f"Could not load thumbnail {thumb}: {exc}")
+            return None
+        if len(self._texture_cache) >= 512:
+            try:
+                self._texture_cache.pop(next(iter(self._texture_cache)))
+            except (StopIteration, KeyError):
+                pass
+        self._texture_cache[key] = texture
+        return texture
+
+    def _schedule_duration_save(self) -> None:
+        if self._duration_save_id or self._closed:
+            return
+        try:
+            self._duration_save_id = GLib.timeout_add(
+                900, self._save_duration_cache_now
+            )
+        except Exception:
+            self._duration_save_id = 0
+
+    def _save_duration_cache_now(self) -> bool:
+        self._duration_save_id = 0
+        if not self._closed:
+            save_duration_cache(self._duration_cache)
+        return GLib.SOURCE_REMOVE
+
+    def _remove_cached_files(self, clip: Clip) -> None:
+        thumb = thumbnail_cache_path(clip)
+        try:
+            thumb.unlink()
         except OSError:
             pass
+        self._texture_cache.pop(str(thumb), None)
         stale = [k for k in self._meta_cache if k[0] == str(clip.path)]
         for key in stale:
             self._meta_cache.pop(key, None)
+            self._duration_cache.pop(key, None)
+        if stale:
+            self._schedule_duration_save()
 
     # ----------------------------------------------------------- categories
     def _set_dialog(self, dialog: Adw.Window) -> None:
@@ -3966,6 +4147,18 @@ class GalleryWindow(Adw.ApplicationWindow):
             _log_gui(f"Could not build settings window: {exc!r}")
             self._toast(f"Could not open settings: {exc}", 6000)
 
+    def refresh_theme_branding(self) -> None:
+        try:
+            name = theme.active_app_name()
+            self.set_title(name)
+            self._header_title_label.set_label(name)
+            child = self._logo_slot.get_first_child()
+            if child is not None:
+                self._logo_slot.remove(child)
+            self._logo_slot.append(theme.make_app_logo(28))
+        except Exception as exc:  # noqa: BLE001 - branding refresh is best effort
+            _log_gui(f"Could not refresh theme branding: {exc!r}")
+
     def _on_settings_applied(self, cfg: dict, message: Optional[str]) -> None:
         try:
             self._cfg = config.load_config()
@@ -3977,6 +4170,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
         self._update_cfg_dependent_ui()
+        self.refresh_theme_branding()
         self._refresh_hotkey_banner()
         self._refresh_clips(force=False)
         self._update_storage_warning()

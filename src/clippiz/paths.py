@@ -54,6 +54,7 @@ THUMB_DIR = CACHE_DIR / "thumbs"
 
 INTEGRATIONS_DIR = ROOT / "integrations"
 NIRI_BINDS_FILE = INTEGRATIONS_DIR / "niri-binds.kdl"
+THEME_DIR = ROOT / "theme"
 
 BUGS_DIR = ROOT / "bugs"
 
@@ -89,6 +90,7 @@ def ensure_dirs(*, tighten_runtime: bool = True) -> None:
         XDG_CACHE_DIR,
         THUMB_DIR,
         INTEGRATIONS_DIR,
+        THEME_DIR,
         BUGS_DIR,
     )
     for d in directories:

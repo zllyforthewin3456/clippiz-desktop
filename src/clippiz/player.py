@@ -754,6 +754,10 @@ class PlayerWindow(Adw.Window):
         self._frame_count = 0
         self._tick_id: Optional[int] = None
         self._saving_frame = False
+        self._pending_volume_save_id = 0
+        self._pending_volume_value: Optional[int] = None
+        self._last_volume_config_save = 0.0
+        self._pending_volume_apply_id = 0
         self._last_position_save = time.monotonic()
         self._resume_start_pos = 0.0
         if self._media_error is None and self._duration > 0:
@@ -761,7 +765,7 @@ class PlayerWindow(Adw.Window):
                 self.path, self._duration
             )
 
-        self.set_title(f"Clippiz — {self.clip_name}")
+        self.set_title(f"{theme.active_app_name()} — {self.clip_name}")
         self.add_css_class("app-window")
         self.set_default_size(self._window_width, self._window_height)
         self.set_size_request(config.PLAYER_MIN_WIDTH, config.PLAYER_MIN_HEIGHT)
@@ -1075,6 +1079,49 @@ class PlayerWindow(Adw.Window):
         except Exception as exc:  # noqa: BLE001 - persistence must not break playback
             log.warning("Could not save player preferences: %s", exc)
 
+    def _save_volume_preference(self, value: int) -> None:
+        now = time.monotonic()
+        if (
+            not self._pending_volume_save_id
+            and now - self._last_volume_config_save >= 0.25
+        ):
+            self._last_volume_config_save = now
+            self._update_config(player_volume=int(value))
+            return
+        self._pending_volume_value = int(value)
+        if self._pending_volume_save_id:
+            try:
+                GLib.source_remove(self._pending_volume_save_id)
+            except Exception:  # noqa: BLE001
+                pass
+        self._pending_volume_save_id = GLib.timeout_add(
+            250, self._flush_volume_preference
+        )
+
+    def _flush_volume_preference(self) -> bool:
+        self._pending_volume_save_id = 0
+        value = self._pending_volume_value
+        self._pending_volume_value = None
+        if value is not None:
+            self._last_volume_config_save = time.monotonic()
+            self._update_config(player_volume=int(value))
+        return GLib.SOURCE_REMOVE
+
+    def _schedule_volume_apply(self) -> None:
+        if self._pending_volume_apply_id:
+            try:
+                GLib.source_remove(self._pending_volume_apply_id)
+            except Exception:  # noqa: BLE001
+                pass
+        self._pending_volume_apply_id = GLib.timeout_add(
+            80, self._flush_volume_apply
+        )
+
+    def _flush_volume_apply(self) -> bool:
+        self._pending_volume_apply_id = 0
+        self._apply_volume_live()
+        return GLib.SOURCE_REMOVE
+
     def _apply_player_preferences(self, cfg: dict) -> None:
         try:
             volume = int(cfg.get("player_volume", 100))
@@ -1215,8 +1262,8 @@ class PlayerWindow(Adw.Window):
             return
         self._volume = value
         self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
-        self._update_config(player_volume=value)
-        self._apply_volume_live()
+        self._save_volume_preference(value)
+        self._schedule_volume_apply()
 
     def _apply_volume_live(self) -> None:
         if self._media_error is not None:
@@ -1974,6 +2021,19 @@ class PlayerWindow(Adw.Window):
         self._remember_position()
         self._save_geometry()
         self._closing = True
+        if self._pending_volume_save_id:
+            try:
+                GLib.source_remove(self._pending_volume_save_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._pending_volume_save_id = 0
+            self._flush_volume_preference()
+        if self._pending_volume_apply_id:
+            try:
+                GLib.source_remove(self._pending_volume_apply_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._pending_volume_apply_id = 0
         if self._tick_id is not None:
             try:
                 GLib.source_remove(self._tick_id)

@@ -15,6 +15,7 @@ __pycache__/
 /cache/
 /integrations/
 /tests/tmp/
+/theme/
 
 # Built release artifacts and local Windows build output
 /dist/
