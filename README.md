@@ -99,13 +99,14 @@ installation; the app itself makes no network calls.
   restart capture (Portal may ask for the screen again); Clippiz's own
   settings/gallery windows are ignored so opening them does not switch
   profiles.
-- **Share clips as MP4**: click the **Share** button on a clip card or use
-  right-click → **Share (copy MP4 to paste)**. MP4 clips are placed on the
+- **Share clips as MP4**: click the **Share** button on a clip card, use
+  right-click → **Share (copy MP4 to paste)**, or select multiple cards and
+  click **Share selected** in the selection bar. MP4 clips are placed on the
   clipboard as file attachments (`text/uri-list` and GNOME copied-files MIME
   data) so you can press **Ctrl+V** in a chat or email app. Other formats are
-  converted in the background with ffmpeg to a private cached MP4
+  converted in the background with ffmpeg to private cached MP4s
   (`cache/share/`, mode `0600`, reused and pruned automatically); the original
-  clip is never modified. Nothing is uploaded — you choose where to paste.
+  clips are never modified. Nothing is uploaded — you choose where to paste.
 - **Trim clips**: click the scissors button on a clip card or right-click →
   **Trim clip…** to pick start/end times. Clippiz writes a frame-accurate
   H.264/AAC MP4 copy (`<name>-trimmed.mp4`, with ` (2)` collision suffixes) in

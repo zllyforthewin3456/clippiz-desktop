@@ -67,6 +67,20 @@ class ShareTests(unittest.TestCase):
             payloads["x-special/gnome-copied-files"],
             ("copy\n" + uri).encode(),
         )
+        second = self.root / "Second.mp4"
+        second.write_bytes(b"y")
+        second_uri = second.resolve().as_uri()
+        multi = dict(share.clipboard_mime_data_many([clip, second]))
+        self.assertEqual(
+            multi["text/uri-list"],
+            (uri + "\r\n" + second_uri + "\r\n").encode(),
+        )
+        self.assertEqual(
+            multi["x-special/gnome-copied-files"],
+            ("copy\n" + uri + "\n" + second_uri).encode(),
+        )
+        with self.assertRaises(ValueError):
+            share.clipboard_mime_data_many([])
 
     def test_mp4_is_returned_as_is_without_ffmpeg(self) -> None:
         clip = self.root / "Already.mp4"

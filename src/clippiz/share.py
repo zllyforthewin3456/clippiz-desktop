@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from . import paths
 
@@ -37,13 +37,24 @@ def file_uri(path: Path | str) -> str:
     return Path(path).resolve().as_uri()
 
 
+def clipboard_mime_data_many(
+    paths: Iterable[Path | str],
+) -> list[tuple[str, bytes]]:
+    """MIME payloads for one or more files (multi-file clipboard copy)."""
+    uris = [file_uri(path) for path in paths]
+    if not uris:
+        raise ValueError("At least one file is required")
+    uri_list = "\r\n".join(uris) + "\r\n"
+    gnome = "copy\n" + "\n".join(uris)
+    return [
+        ("text/uri-list", uri_list.encode("utf-8")),
+        ("x-special/gnome-copied-files", gnome.encode("utf-8")),
+    ]
+
+
 def clipboard_mime_data(path: Path | str) -> list[tuple[str, bytes]]:
     """MIME payloads understood by file managers and chat/email paste targets."""
-    uri = file_uri(path)
-    return [
-        ("text/uri-list", (uri + "\r\n").encode("utf-8")),
-        ("x-special/gnome-copied-files", ("copy\n" + uri).encode("utf-8")),
-    ]
+    return clipboard_mime_data_many([path])
 
 
 def _share_dir(share_dir: Optional[Path] = None) -> Path:
