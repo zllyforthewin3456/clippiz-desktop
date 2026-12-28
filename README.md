@@ -61,14 +61,17 @@ installation; the app itself makes no network calls.
   context menu (Play, Open in folder, Copy path, Rename, Move, Delete), and
   search/sort/filter state persisted across launches. Also capture status with
   retry when the portal picker is canceled, delete with confirmation, open
-  clips folder, and a **built-in player**: play/pause,
-  skip back/forward 10 s, clickable or draggable progress bar, time display,
-  mute, fullscreen, and optional/configurable keyboard shortcuts (defaults:
-  `Space` play/pause, `←`/`→` skip 10 s, `M` mute, `F` fullscreen, `Home`/`End`
-  jump). It uses FFmpeg for video frames and `ffplay` for audio; if FFmpeg is
-  unavailable it falls back to an external player. New cards slide in with a
-  short stagger, previews fade in when ready, and hover/focus states give
-  lightweight feedback.
+  clips folder, and a **built-in player**: play/pause, skip back/forward 10 s,
+  frame-by-frame stepping, clickable/draggable progress bar, time display,
+  volume slider, mute, fullscreen, loop playback, playback speed
+  (0.25×/0.5×/1×/1.5×/2×), per-clip resume position, remembered window
+  size/fullscreen, media info (resolution, fps, codecs), and
+  optional/configurable keyboard shortcuts (defaults: `Space` play/pause,
+  `←`/`→` skip 10 s, `M` mute, `F` fullscreen, `Home`/`End` jump). It uses
+  FFmpeg for video frames and `ffplay` for audio; if FFmpeg is unavailable it
+  falls back to an external player. New cards slide in with a short stagger,
+  previews fade in when ready, and hover/focus states give lightweight
+  feedback.
 - **Clip categories**: create categories from the gallery, filter with All
   clips / Uncategorized / category chips, and use **Move** on any clip card to
   move it between categories or back to Uncategorized. Selecting a category
@@ -314,9 +317,11 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
   Right-click a clip card for **Play**, **Open in folder**, **Copy path**,
   **Rename…**, **Add/Remove favorite**, **Move to category…**, and **Delete…**.
 - **Clip cards**: click a thumbnail or **Play** to open the built-in player
-  window with a YouTube-style control bar (play/pause, 10-second skip
-  buttons, clickable/draggable progress bar, time display, mute, fullscreen).
-  **Move** (folder icon) moves a clip into a category; **folder** opens
+  window with a control bar: play/pause, 10-second skip, previous/next frame,
+  playback speed, draggable progress bar, time display, volume slider, mute,
+  loop, fullscreen, and an info line with resolution/FPS/codecs. Player
+  volume/mute, window size/fullscreen, and per-clip resume positions are
+  remembered across opens. **Move** (folder icon) moves a clip into a category; **folder** opens
   `clips/`; trash icon deletes after confirmation. Cards show duration, file
   size, date, filename and a category badge when categorized.
 - **Categories**: use the **All clips**, **Uncategorized**, and category chips
@@ -454,7 +459,8 @@ src/clippiz/              application package
   niri.py                 generated niri binds include file
   cli.py                  CLI commands
   gallery.py              GTK4/libadwaita clip gallery window
-  player.py               built-in GTK4 clip player
+  player.py               built-in GTK4 clip player (speed, loop, volume, stepping, resume)
+  player_state.py         private per-clip resume positions (config/player_positions.json)
   settings.py             GTK4/libadwaita settings window
   tray.py                 StatusNotifierItem system tray icon (green dot while recording)
   window_capture.py       niri window listing + Dynamic Cast Target binding
@@ -501,7 +507,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 71 tests run in ~70 seconds; all artifacts stay under `tests/tmp/` and are
+- 81 tests run in ~80 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
@@ -530,8 +536,8 @@ cd /path/to/clippiz-source-checkout
   getcap/pkexec/setcap (and its opt-out), and portable `launch.sh` relocation; `test_player_ui.py` probes
   media/scaling and checks the built-in player opening from the gallery,
   autoplay/frame rendering, pause, skip ±10 s, seek, default/remapped/disabled
-  player hotkeys, source Settings player-shortcut choices, resume, and process
-  cleanup under Xvfb; `test_window_capture.py` tests window listing/dynamic
+  player hotkeys, volume, playback speed, frame stepping, loop, resume,
+  remembered geometry/fullscreen, media info, and process cleanup under Xvfb; `test_window_capture.py` tests window listing/dynamic
   cast binding, daemon success + selected-window-closed stop, non-dynamic
   picker rejection, missing-window no-spawn, and Settings source selector /
   refresh / unavailable window / persistence under Xvfb; `test_tray.py` checks
