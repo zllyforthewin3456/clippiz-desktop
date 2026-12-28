@@ -99,10 +99,18 @@ class WindowsInstallerTests(unittest.TestCase):
         self.assertIn(16, sizes)
         self.assertIn(256, sizes)
 
-    def test_exe_build_uses_shared_icon(self) -> None:
+    def test_exe_build_uses_shared_icon_and_bundles_ffmpeg(self) -> None:
         build = (WINDOWS_DIR / "build_windows.ps1").read_text(encoding="utf-8")
         self.assertIn("clippiz.ico", build)
         self.assertIn("--icon", build)
+        for needle in (
+            "ffmpeg.exe",
+            "ffprobe.exe",
+            "ffplay.exe",
+            "--add-binary",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, build)
 
 
 if __name__ == "__main__":

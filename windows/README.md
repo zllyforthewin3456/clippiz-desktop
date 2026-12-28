@@ -10,12 +10,24 @@ longer required** and is only an optional legacy backend.
 > Status: source MVP. The built-in capture backend and installer still need
 > live Windows verification before a packaged Windows release is published.
 
+## Standalone exe (everything bundled)
+
+`dist\windows\Clippiz.exe` is a single-file portable app that already contains
+Python, PySide6, websocket-client, FFmpeg (`ffmpeg.exe`, `ffprobe.exe`,
+`ffplay.exe`), and Clippiz assets. Copy that one `.exe` to any Windows 10/11
+x64 PC and double-click it — no installer, Python, FFmpeg, OBS, or internet
+connection is needed. Clips still go to `Videos\Clippiz` and settings live in
+`%LOCALAPPDATA%\Clippiz`.
+
+The one-step installer (`install.cmd` / `ClippizInstaller.exe`) below remains
+available if you prefer Start Menu/Desktop shortcuts and automatic updates of
+prerequisites.
+
 ## Requirements
 
 - Windows 10 or Windows 11 (x86_64)
-- Python 3.10+ (for running from source)
-- **FFmpeg** (the installer downloads it; `ffprobe`/`ffplay` are recommended for
-  thumbnails and custom sounds; built-in WAV sounds work without ffmpeg)
+- Python 3.10+ (for running from source; not needed for `Clippiz.exe`)
+- **FFmpeg** for source runs (`Clippiz.exe` already bundles it)
 - OBS Studio 28+ is **optional legacy only** (not required for built-in capture)
 
 ## Built-in capture settings
@@ -162,13 +174,15 @@ open, save, start/stop capture, or quit.
 powershell -ExecutionPolicy Bypass -File windows\build_windows.ps1
 ```
 
-This uses PyInstaller to create `dist\windows\Clippiz.exe`. The executable is
-windowed (no console), uses `windows\clippiz.ico`, and bundles the Clippiz
-SVG/sounds and shared category logic. OBS Studio is only required on the
-target machine if you use the legacy OBS backend; FFmpeg is required for
-built-in capture. For the one-step installer that also sets up Python/FFmpeg
-and shortcuts (with optional `-InstallObs`), use `windows\install.cmd` or
-`build_installer.ps1` above.
+This uses PyInstaller to create a single-file `dist\windows\Clippiz.exe`. The
+executable is windowed (no console), uses `windows\clippiz.ico`, and bundles
+Python, PySide6/Qt Multimedia, websocket-client, the Clippiz SVG/sounds and
+shared category logic, plus `ffmpeg.exe`, `ffprobe.exe`, and `ffplay.exe` from
+PATH (or from the Clippiz install folder). The resulting exe is fully
+self-contained and does not need OBS, Python, FFmpeg, or internet access on
+the target PC. For the one-step installer that also sets up shortcuts (with
+optional `-InstallObs`), use `windows\install.cmd` or `build_installer.ps1`
+above.
 
 ## Data and configuration
 
@@ -209,8 +223,8 @@ for this MVP. Do not share that file.
 - Built-in capture records the desktop (with optional desktop/mic audio)
   rather than a per-game or per-window source; specific-app capture is
   available through the optional legacy OBS backend.
-- Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); stopping
-  capture clears the replay buffer.
+- Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); the
+  standalone `Clippiz.exe` bundles it. Stopping capture clears the replay buffer.
 - Legacy OBS replay duration, capture sources, audio devices, encoder/quality,
   and output path are configured in OBS, not in Clippiz.
 - Auto-categorization only moves files saved inside Clippiz's configured clips

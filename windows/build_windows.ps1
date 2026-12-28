@@ -1,5 +1,7 @@
-# Build a standalone Windows Clippiz folder/exe using PyInstaller.
-# Run from anywhere after installing Python 3.10+ and OBS Studio.
+# Build a standalone single-file Windows Clippiz.exe using PyInstaller.
+# Bundles Python, PySide6, websocket-client, Clippiz assets, and FFmpeg tools
+# (ffmpeg/ffprobe/ffplay) so the resulting Clippiz.exe needs no installation
+# and no internet connection. Run on Windows after installing Python 3.10+.
 $ErrorActionPreference = "Stop"
 $WindowsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root = Split-Path -Parent $WindowsDir
@@ -18,6 +20,32 @@ if (Test-Path $IconPath) {
     $IconArgs = @("--icon", $IconPath)
 }
 
+$FfmpegDirs = New-Object System.Collections.Generic.List[string]
+$ffmpegCmd = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+if ($ffmpegCmd) {
+    $FfmpegDirs.Add((Split-Path -Parent $ffmpegCmd.Source))
+}
+$installerFfmpegDir = Join-Path $env:LOCALAPPDATA "Programs\Clippiz\tools\ffmpeg\bin"
+if (Test-Path -LiteralPath $installerFfmpegDir) {
+    $FfmpegDirs.Add($installerFfmpegDir)
+}
+$FfmpegBinArgs = @()
+foreach ($tool in @("ffmpeg.exe", "ffprobe.exe", "ffplay.exe")) {
+    $found = $null
+    foreach ($dir in $FfmpegDirs) {
+        $candidate = Join-Path $dir $tool
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $found = $candidate
+            break
+        }
+    }
+    if ($found) {
+        $FfmpegBinArgs += @("--add-binary", "$found;.")
+    } elseif ($tool -eq "ffmpeg.exe") {
+        Write-Warning "ffmpeg.exe was not found on PATH or in the Clippiz install folder; the built Clippiz.exe will need FFmpeg installed separately."
+    }
+}
+
 python -m PyInstaller `
     --noconfirm `
     --clean `
@@ -32,6 +60,7 @@ python -m PyInstaller `
     --hidden-import "clippiz.categories" `
     --hidden-import "clippiz.paths" `
     --add-data "$(Join-Path $Root 'src\clippiz\assets');assets" `
+    @FfmpegBinArgs `
     @IconArgs `
     (Join-Path $WindowsDir "run_clippiz.py")
 

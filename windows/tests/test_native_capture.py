@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from clippiz_win import config
+from clippiz_win import config, winutil
 from clippiz_win.backend import create_controller
 from clippiz_win.controller import ObsController
 from clippiz_win.native_capture import (
@@ -384,6 +386,26 @@ class NativeCaptureTests(unittest.TestCase):
         self.assertTrue(session2.exists())
         self.assertEqual(harness.controller.status()["state"], "running")
         harness.controller.disconnect()
+
+    def test_bundled_ffmpeg_tools_are_preferred_when_frozen(self) -> None:
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        ffmpeg = bundle / "ffmpeg.exe"
+        ffprobe = bundle / "ffprobe.exe"
+        ffplay = bundle / "ffplay.exe"
+        for tool in (ffmpeg, ffprobe, ffplay):
+            tool.write_bytes(b"fake")
+        with mock.patch.object(winutil.sys, "frozen", True, create=True), \
+                mock.patch.object(winutil.sys, "_MEIPASS", str(bundle), create=True), \
+                mock.patch.dict(os.environ, {"CLIPPIZ_FFMPEG_PATH": ""}, clear=False), \
+                mock.patch.object(winutil.shutil, "which", return_value=None):
+            self.assertEqual(winutil.find_ffmpeg_executable(), ffmpeg)
+            self.assertEqual(
+                winutil.find_sibling_tool(ffmpeg, "ffprobe"), ffprobe
+            )
+            self.assertEqual(
+                winutil.find_sibling_tool(ffmpeg, "ffplay"), ffplay
+            )
 
     def test_backend_selects_controller_by_engine(self) -> None:
         self.assertIsInstance(create_controller(config.normalize_config({})), NativeController)

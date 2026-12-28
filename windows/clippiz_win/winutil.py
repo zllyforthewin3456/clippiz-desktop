@@ -226,8 +226,21 @@ def find_obs_executable(configured: str = "") -> Path | None:
     return None
 
 
+def _bundled_tool_roots() -> list[Path]:
+    roots: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass))
+        try:
+            roots.append(Path(sys.executable).resolve().parent)
+        except OSError:
+            pass
+    return roots
+
+
 def find_ffmpeg_executable(configured: str = "") -> Path | None:
-    """Find ffmpeg from an explicit path, env var, PATH, or Clippiz install."""
+    """Find ffmpeg from an explicit path, env var, bundle, PATH, or install."""
     raw = (configured or "").strip()
     if not raw:
         raw = os.environ.get("CLIPPIZ_FFMPEG_PATH", "").strip()
@@ -242,6 +255,16 @@ def find_ffmpeg_executable(configured: str = "") -> Path | None:
         if candidate.is_file():
             return candidate
         return None
+
+    for root in _bundled_tool_roots():
+        for relative in (
+            Path("ffmpeg.exe"),
+            Path("ffmpeg"),
+            Path("tools") / "ffmpeg" / "bin" / "ffmpeg.exe",
+        ):
+            candidate = root / relative
+            if candidate.is_file():
+                return candidate
 
     for name in ("ffmpeg", "ffmpeg.exe"):
         found = shutil.which(name)
