@@ -533,7 +533,9 @@ class NativeController:
             suffix += 1
         return candidate
 
-    def save(self, cfg: dict[str, Any]) -> str:
+    def save(
+        self, cfg: dict[str, Any], *, seconds: float | None = None
+    ) -> str:
         self.configure(cfg)
         with self._lock:
             self._ensure_running_locked()
@@ -546,6 +548,21 @@ class NativeController:
             # The newest segment is still open in FFmpeg; only use completed ones.
             completed = files[:-1]
             max_segments = _max_buffer_segments(self._cfg, self._segment_seconds)
+            if seconds is not None:
+                try:
+                    requested = float(seconds)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ObsError(
+                        "Save duration must be a positive number of seconds."
+                    ) from exc
+                if not math.isfinite(requested) or requested <= 0:
+                    raise ObsError(
+                        "Save duration must be a positive number of seconds."
+                    )
+                requested_segments = max(
+                    1, int(math.ceil(requested / self._segment_seconds))
+                )
+                max_segments = min(max_segments, requested_segments)
             selected = completed[-max_segments:]
             if not selected:
                 raise ObsError(

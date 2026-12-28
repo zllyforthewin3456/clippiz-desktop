@@ -244,6 +244,54 @@ class NativeCaptureTests(unittest.TestCase):
         self.assertEqual(harness.controller.status()["saved_counter"], 2)
         harness.controller.disconnect()
 
+    def test_save_seconds_limits_to_recent_completed_segments(self) -> None:
+        seen_concat: list[list[str]] = []
+
+        def fake_run(cmd, timeout=None):
+            concat_path = Path(cmd[cmd.index("-i") + 1])
+            seen_concat.append(
+                concat_path.read_text(encoding="utf-8").splitlines()
+            )
+            Path(cmd[-1]).write_bytes(b"fake-mp4-data")
+            return SimpleNamespace(returncode=0, stderr="")
+
+        harness = _Harness(self.root, run_command=fake_run)
+        cfg = harness.cfg(buffer_seconds=60)
+        harness.controller.start(cfg)
+        session = Path(harness.popen_calls[0][0][-1]).parent
+        for index in range(10):
+            (session / f"seg_{index:05d}.ts").write_bytes(
+                f"segment-{index}".encode()
+            )
+
+        # 5 seconds at 2-second segments keeps ceil(5/2) = 3 completed segments.
+        harness.controller.save(cfg, seconds=5)
+        self.assertEqual(len(seen_concat[0]), 3)
+        for name in ("seg_00006.ts", "seg_00007.ts", "seg_00008.ts"):
+            self.assertTrue(
+                any(name in line for line in seen_concat[0]), seen_concat[0]
+            )
+        self.assertFalse(
+            any("seg_00009.ts" in line for line in seen_concat[0])
+        )
+
+        # Shorter range selects just the newest completed segment.
+        harness.controller.save(cfg, seconds=1.5)
+        self.assertEqual(len(seen_concat[1]), 1)
+        self.assertIn("seg_00008.ts", seen_concat[1][0])
+
+        # Full-buffer save ignores seconds and keeps all available completed.
+        harness.controller.save(cfg)
+        self.assertEqual(len(seen_concat[2]), 9)
+
+        before = len(harness.run_calls)
+        for bad in (0, -3, float("nan"), "bad"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ObsError):
+                    harness.controller.save(cfg, seconds=bad)
+        self.assertEqual(len(harness.run_calls), before)
+        harness.controller.disconnect()
+
     def test_save_requires_running_capture_and_filled_buffer(self) -> None:
         harness = _Harness(self.root)
         cfg = harness.cfg()

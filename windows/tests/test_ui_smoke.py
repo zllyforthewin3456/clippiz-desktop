@@ -28,8 +28,11 @@ class _FakeController:
         self.connected = False
         self.saved_path = ""
         self.save_error: Exception | None = None
+        self.configure_calls: list[dict] = []
+        self.save_seconds: list[object] = []
 
     def configure(self, cfg) -> None:
+        self.configure_calls.append(dict(cfg))
         self.cfg = dict(cfg)
 
     def refresh(self, cfg, allow_launch=False):
@@ -48,7 +51,8 @@ class _FakeController:
         self.message = "OBS connected — Replay Buffer stopped"
         return self.status()
 
-    def save(self, cfg):
+    def save(self, cfg, *, seconds=None):
+        self.save_seconds.append(seconds)
         if self.save_error is not None:
             raise self.save_error
         if self.saved_path:
@@ -118,6 +122,20 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(dialog._retention_days.value(), 0)
             self.assertEqual(dialog._max_clips.value(), 0)
             self.assertEqual(dialog._min_free_space.value(), 1)
+            tab_labels = [
+                dialog._tabs.tabText(i) for i in range(dialog._tabs.count())
+            ]
+            self.assertGreaterEqual(dialog._tabs.count(), 7)
+            for label in (
+                "Capture",
+                "Apps",
+                "Sounds",
+                "Player",
+                "Storage",
+                "Hotkey & Startup",
+                "OBS (Legacy)",
+            ):
+                self.assertIn(label, tab_labels)
             dialog._engine.setCurrentIndex(dialog._engine.findData("obs"))
             self.assertFalse(dialog._buffer_seconds.isEnabled())
             self.assertFalse(dialog._detect_audio_btn.isEnabled())
@@ -866,10 +884,10 @@ class UiSmokeTests(unittest.TestCase):
                 self.save_started = threading.Event()
                 self.save_release = threading.Event()
 
-            def save(self, cfg):
+            def save(self, cfg, *, seconds=None):
                 self.save_started.set()
                 self.save_release.wait(3.0)
-                return super().save(cfg)
+                return super().save(cfg, seconds=seconds)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -912,6 +930,487 @@ class UiSmokeTests(unittest.TestCase):
             window.close()
             window.deleteLater()
             self.app.processEvents()
+
+    def test_settings_tabs_player_hotkeys_and_duplicate_rejection(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+        from clippiz_win.ui.settings_dialog import SettingsDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            cfg_path = root / "config.json"
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "gallery_search": "clips",
+                    "gallery_sort": "name_desc",
+                },
+                cfg_path,
+            )
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            dialog = SettingsDialog(window.cfg, window)
+            labels = [
+                dialog._tabs.tabText(i) for i in range(dialog._tabs.count())
+            ]
+            self.assertEqual(
+                labels,
+                [
+                    "Capture",
+                    "Apps",
+                    "Sounds",
+                    "Player",
+                    "Storage",
+                    "Hotkey & Startup",
+                    "OBS (Legacy)",
+                ],
+            )
+            # Existing controls still live and usable across tabs.
+            dialog._tabs.setCurrentIndex(labels.index("Storage"))
+            self.assertEqual(dialog._clips_dir.text(), str(clips))
+            dialog._tabs.setCurrentIndex(labels.index("Player"))
+            self.assertTrue(dialog._player_hotkeys_enabled.isChecked())
+            self.assertEqual(
+                dialog._player_hotkey_combos["play_pause"].currentData(),
+                "Space",
+            )
+            dialog._player_hotkey_combos["play_pause"].setCurrentIndex(
+                dialog._player_hotkey_combos["play_pause"].findData("P")
+            )
+            dialog._player_hotkey_combos["skip_back"].setCurrentIndex(
+                dialog._player_hotkey_combos["skip_back"].findData("None")
+            )
+            dialog._on_accept()
+            result = dialog.result_config()
+            self.assertEqual(result["player_hotkey_play_pause"], "P")
+            self.assertEqual(result["player_hotkey_skip_back"], "None")
+            self.assertEqual(result["gallery_search"], "clips")
+            self.assertEqual(result["gallery_sort"], "name_desc")
+            dialog.deleteLater()
+
+            duplicate = SettingsDialog(window.cfg, window)
+            duplicate._player_hotkey_combos["skip_forward"].setCurrentIndex(
+                duplicate._player_hotkey_combos["skip_forward"].findData("P")
+            )
+            duplicate._player_hotkey_combos["play_pause"].setCurrentIndex(
+                duplicate._player_hotkey_combos["play_pause"].findData("P")
+            )
+            with mock.patch.object(
+                main_window_module.QMessageBox, "warning"
+            ) as warning:
+                duplicate._on_accept()
+            warning.assert_called_once()
+            self.assertIn(
+                "assigned to both", warning.call_args.args[2]
+            )
+            self.assertNotEqual(
+                duplicate.result(), SettingsDialog.DialogCode.Accepted
+            )
+            duplicate.deleteLater()
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_category_style_dialog_persistence_and_rename_delete(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, library
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.category_style_dialog import CategoryStyleDialog
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            (clips / "Funny").mkdir(parents=True)
+            (clips / "Funny" / "Clip.mp4").write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            controller = _FakeController()
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            meta_path = window.category_meta_path
+            self.assertEqual(meta_path, root / "category_meta.json")
+            configure_before = len(controller.configure_calls)
+
+            dialog = CategoryStyleDialog("Funny", "red", "star")
+            self.assertEqual(dialog.selected_color(), "red")
+            self.assertEqual(dialog.selected_icon(), "star")
+            self.assertIn("Funny", dialog.preview_label.text())
+            dialog._reset_defaults()
+            self.assertEqual(dialog.selected_color(), "blue")
+            self.assertEqual(dialog.selected_icon(), "folder")
+            dialog.color_combo.setCurrentIndex(dialog.color_combo.findData("green"))
+            dialog.icon_combo.setCurrentIndex(dialog.icon_combo.findData("record"))
+            dialog._on_accept()
+            self.assertEqual(dialog.result_style(), ("green", "record"))
+            dialog.deleteLater()
+
+            self.assertTrue(
+                window._save_category_style("Funny", "green", "record")
+            )
+            self.assertTrue(meta_path.is_file())
+            self.assertEqual(
+                library.load_category_meta(meta_path).get("Funny"),
+                {"color": "green", "icon": "record"},
+            )
+            self.assertEqual(len(controller.configure_calls), configure_before)
+            funny_index = window._category_combo.findData("Funny")
+            self.assertGreaterEqual(funny_index, 0)
+            self.assertFalse(window._category_combo.itemIcon(funny_index).isNull())
+            self.assertIn("●", window._category_combo.itemText(funny_index))
+            self.assertIn(
+                "● Funny",
+                window._clip_list.item(0).text(),
+            )
+
+            # Renaming the category moves its style metadata.
+            window._category_combo.setCurrentIndex(funny_index)
+            with mock.patch.object(
+                main_window_module.QInputDialog,
+                "getText",
+                return_value=("Clutch", True),
+            ):
+                window._on_rename_category()
+            self.assertEqual(
+                library.load_category_meta(meta_path).get("Clutch"),
+                {"color": "green", "icon": "record"},
+            )
+            self.assertNotIn("Funny", library.load_category_meta(meta_path))
+            self.assertEqual(len(controller.configure_calls), configure_before)
+
+            # Deleting the category removes its style metadata.
+            with mock.patch.object(
+                main_window_module.QMessageBox,
+                "question",
+                return_value=main_window_module.QMessageBox.StandardButton.Yes,
+            ):
+                window._on_delete_category()
+            self.assertNotIn(
+                "Clutch", library.load_category_meta(meta_path)
+            )
+            self.assertEqual(len(controller.configure_calls), configure_before)
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_player_controls_resume_frame_hotkeys_and_geometry(self) -> None:
+        from unittest import mock
+
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QKeyEvent
+
+        from clippiz_win import config, player_state
+        from clippiz_win.ui import player as player_module
+        from clippiz_win.ui.player import PlayerWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clip = root / "Clip.mp4"
+            clip.write_bytes(b"not a real video")
+            cfg_path = root / "config.json"
+            positions_path = root / "player_positions.json"
+            config.save_config(
+                {
+                    "player_volume": 42,
+                    "player_muted": True,
+                    "player_width": 800,
+                    "player_height": 500,
+                    "player_fullscreen": False,
+                    "player_hotkey_play_pause": "P",
+                    "player_hotkey_skip_back": "None",
+                },
+                cfg_path,
+            )
+            self.assertTrue(
+                player_state.save_position(clip, 12.0, positions_path)
+            )
+            media_info = {
+                "width": 1280,
+                "height": 720,
+                "fps": 25.0,
+                "video_codec": "h264",
+                "audio_codec": "aac",
+                "has_audio": True,
+                "duration": 60.0,
+            }
+            with mock.patch.object(
+                player_module.player_utils,
+                "probe_media",
+                return_value=media_info,
+            ):
+                player = PlayerWindow(
+                    clip,
+                    config_path=cfg_path,
+                    positions_path=positions_path,
+                )
+            try:
+                player._initial_playback_started = True
+                self.assertEqual(player._volume, 42)
+                self.assertEqual(player._volume_slider.value(), 42)
+                self.assertTrue(player._muted)
+                self.assertEqual(player._windowed_size, (800, 500))
+                self.assertIn("1280×720", player._media_info_label.text())
+                self.assertIn("H.264", player._media_info_label.text())
+                self.assertIn("AAC", player._media_info_label.text())
+                self.assertEqual(player._fps, 25.0)
+
+                player._on_duration(60000)
+                self.assertEqual(player._resume_target_ms, 12000)
+                self.assertTrue(player._resume_applied)
+                self.assertEqual(player._position_ms, 12000)
+
+                player._position_ms = 2000
+                player._skip_forward_btn.click()
+                self.assertEqual(player._position_ms, 12000)
+                player._skip_back_btn.click()
+                self.assertEqual(player._position_ms, 2000)
+                player._on_position(59000)
+                player._skip(10.0)
+                self.assertEqual(player._position_ms, 60000)
+
+                player._position_ms = 1000
+                player._frame_forward_btn.click()
+                self.assertEqual(player._position_ms, 1040)
+                player._frame_back_btn.click()
+                self.assertEqual(player._position_ms, 1000)
+
+                player._speed_btn.click()
+                self.assertEqual(player._speed, 1.5)
+                player._speed_btn.click()
+                self.assertEqual(player._speed, 2.0)
+                player._speed_btn.click()
+                self.assertEqual(player._speed, 0.25)
+                self.assertIn("0.25", player._speed_btn.text())
+
+                self.assertFalse(player._loop)
+                player._loop_btn.click()
+                self.assertTrue(player._loop)
+                player._loop_btn.click()
+                self.assertFalse(player._loop)
+
+                player._volume_slider.setValue(55)
+                self.assertEqual(player._volume, 55)
+                self.assertEqual(
+                    config.load_config(cfg_path)["player_volume"], 55
+                )
+                player._mute_btn.click()
+                self.assertFalse(player._muted)
+                self.assertFalse(
+                    config.load_config(cfg_path)["player_muted"]
+                )
+                player._mute_btn.click()
+                self.assertTrue(player._muted)
+
+                with (
+                    mock.patch.object(player, "showFullScreen") as fs_mock,
+                    mock.patch.object(player, "showNormal") as normal_mock,
+                ):
+                    player._fullscreen_btn.click()
+                    self.assertTrue(player._fullscreen)
+                    fs_mock.assert_called_once()
+                    self.assertTrue(
+                        config.load_config(cfg_path)["player_fullscreen"]
+                    )
+                    player._fullscreen_btn.click()
+                    self.assertFalse(player._fullscreen)
+                    normal_mock.assert_called_once()
+
+                # Custom hotkey P triggers play/pause, disabled Left doesn't skip.
+                cfg = config.load_config(cfg_path)
+                cfg["player_hotkeys_enabled"] = True
+                cfg["player_hotkey_play_pause"] = "P"
+                cfg["player_hotkey_skip_back"] = "None"
+                config.save_config(cfg, cfg_path)
+                player.reload_preferences(config.load_config(cfg_path))
+                with (
+                    mock.patch.object(player, "_toggle_play") as toggle_mock,
+                    mock.patch.object(player, "_skip") as skip_mock,
+                ):
+                    p_event = QKeyEvent(
+                        QEvent.Type.KeyPress,
+                        Qt.Key.Key_P,
+                        Qt.KeyboardModifier.NoModifier,
+                    )
+                    player.keyPressEvent(p_event)
+                    self.assertEqual(toggle_mock.call_count, 1)
+                    space_event = QKeyEvent(
+                        QEvent.Type.KeyPress,
+                        Qt.Key.Key_Space,
+                        Qt.KeyboardModifier.NoModifier,
+                    )
+                    player.keyPressEvent(space_event)
+                    self.assertEqual(toggle_mock.call_count, 1)
+                    left_event = QKeyEvent(
+                        QEvent.Type.KeyPress,
+                        Qt.Key.Key_Left,
+                        Qt.KeyboardModifier.NoModifier,
+                    )
+                    player.keyPressEvent(left_event)
+                    skip_mock.assert_not_called()
+                    cfg["player_hotkeys_enabled"] = False
+                    config.save_config(cfg, cfg_path)
+                    player.reload_preferences(config.load_config(cfg_path))
+                    player.keyPressEvent(p_event)
+                    self.assertEqual(toggle_mock.call_count, 1)
+
+                # Save frame runs asynchronously and reports status.
+                started = threading.Event()
+                release = threading.Event()
+                frame_out = root / "Clip-frame-0m02s.jpg"
+
+                def fake_extract(path, position, **kwargs):
+                    started.set()
+                    release.wait(2.0)
+                    frame_out.write_bytes(b"\xff\xd8\xff\xd9jpeg")
+                    return frame_out
+
+                player._position_ms = 2500
+                with mock.patch.object(
+                    player_module.library,
+                    "extract_frame",
+                    side_effect=fake_extract,
+                ) as extract_mock:
+                    player._save_frame_btn.click()
+                    self.assertFalse(player._save_frame_btn.isEnabled())
+                    self.assertTrue(started.wait(2.0))
+                    release.set()
+                    self.assertTrue(
+                        self._wait_for(lambda: not player._saving_frame)
+                    )
+                self.assertTrue(player._save_frame_btn.isEnabled())
+                extract_mock.assert_called_once_with(clip, 2.5)
+                self.assertEqual(player._last_saved_frame, frame_out)
+                self.assertTrue(frame_out.is_file())
+                self.assertIn("Frame saved", player._status_label.text())
+
+                # Natural end clears resume; near start/end positions ignored.
+                player_state.save_position(clip, 15.0, positions_path)
+                player._loop = False
+                player._handle_end_of_media()
+                self.assertEqual(
+                    player_state.load_positions(positions_path), {}
+                )
+                player._position_ms = 500
+                player._remember_position()
+                self.assertEqual(
+                    player_state.get_position(clip, positions_path), 0.0
+                )
+                player._position_ms = 15000
+                player._remember_position()
+                self.assertEqual(
+                    player_state.get_position(clip, positions_path), 15.0
+                )
+                player._position_ms = 59500
+                player._remember_position()
+                self.assertEqual(
+                    player_state.get_position(clip, positions_path), 0.0
+                )
+
+                # Window resize/close persists geometry and stops timers.
+                player.resize(840, 520)
+                self.app.processEvents()
+                player.close()
+                self.app.processEvents()
+                saved = config.load_config(cfg_path)
+                self.assertEqual(saved["player_width"], 840)
+                self.assertEqual(saved["player_height"], 520)
+            finally:
+                if not player._closing:
+                    player.close()
+                player.deleteLater()
+                self.app.processEvents()
+
+    def test_tray_menu_extras_and_save_last_seconds(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            clip = clips / "Replay.mp4"
+            clip.write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            controller = _FakeController()
+            controller.saved_path = str(clip)
+            with mock.patch.object(
+                main_window_module.QSystemTrayIcon,
+                "isSystemTrayAvailable",
+                return_value=True,
+            ):
+                window = MainWindow(
+                    config_path=cfg_path,
+                    controller=controller,
+                    start_timers=False,
+                )
+            try:
+                self.assertIsNotNone(window._tray)
+                menu = window._tray.contextMenu()
+                menu_actions = menu.actions()
+                labels = [action.text() for action in menu_actions]
+                self.assertIn("Save last", labels)
+                self.assertIn("Open clips folder", labels)
+                save_last_action = next(
+                    action for action in menu_actions if action.text() == "Save last"
+                )
+                self.assertIsNotNone(save_last_action.menu())
+                sub_labels = [
+                    action.text()
+                    for action in save_last_action.menu().actions()
+                ]
+                self.assertEqual(
+                    sub_labels,
+                    ["Save last 30 seconds", "Save last 60 seconds"],
+                )
+                self.assertEqual(
+                    window._tray_open_folder_action.text(),
+                    "Open clips folder",
+                )
+                with mock.patch.object(
+                    main_window_module.sounds,
+                    "play_save_sound",
+                    return_value=False,
+                ):
+                    window._tray_save_last_30_action.trigger()
+                    self.assertTrue(
+                        self._wait_for(lambda: not window._saving)
+                    )
+                self.assertEqual(controller.save_seconds[-1], 30)
+                self.assertTrue(window._save_btn.isEnabled())
+
+                with mock.patch.object(
+                    main_window_module.sounds,
+                    "play_save_sound",
+                    return_value=False,
+                ):
+                    response = window.handle_instance_request(
+                        {"cmd": "save", "seconds": 60}
+                    )
+                self.assertTrue(response["ok"], response)
+                self.assertEqual(controller.save_seconds[-1], 60)
+            finally:
+                window._really_quit = True
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
 
 
 if __name__ == "__main__":

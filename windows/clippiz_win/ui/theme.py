@@ -1,8 +1,16 @@
 """Dark theme and icon helpers for the Windows Clippiz app."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap, QPolygon
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QPainter,
+    QPalette,
+    QPixmap,
+    QPolygon,
+)
 from PySide6.QtWidgets import QApplication
 
 from .. import paths
@@ -125,6 +133,51 @@ def logo_pixmap(size: int = 34) -> QPixmap:
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )
+
+
+_CATEGORY_HEX = {
+    "blue": "#2f69ad",
+    "green": "#2e9e5b",
+    "red": "#c94848",
+    "orange": "#d9822b",
+    "purple": "#8a5cd1",
+    "pink": "#c75b9b",
+    "teal": "#2b9c9c",
+    "gray": "#6b7a8f",
+}
+_CATEGORY_GLYPHS = {
+    "folder": "▸",
+    "star": "★",
+    "video": "▶",
+    "game": "◆",
+    "favorite": "♥",
+    "record": "●",
+    "flag": "⚑",
+    "important": "!",
+    "bookmark": "▪",
+    "music": "♪",
+}
+
+
+def category_swatch_icon(color_key: str, icon_key: str = "folder") -> QIcon:
+    """Small colored category swatch with the category icon glyph."""
+    color = QColor(_CATEGORY_HEX.get(str(color_key), "#2f69ad"))
+    pixmap = QPixmap(18, 18)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawRoundedRect(QRect(1, 1, 16, 16), 4, 4)
+    painter.setPen(QColor("#ffffff"))
+    font = QFont()
+    font.setPixelSize(11)
+    font.setBold(True)
+    painter.setFont(font)
+    glyph = _CATEGORY_GLYPHS.get(str(icon_key), "▸")
+    painter.drawText(QRect(1, 1, 16, 16), Qt.AlignmentFlag.AlignCenter, glyph)
+    painter.end()
+    return QIcon(pixmap)
 
 
 def apply_theme(app: QApplication) -> None:

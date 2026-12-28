@@ -241,6 +241,56 @@ class SaveCliTests(unittest.TestCase):
             {"cmd": "save"}, timeout=instance.SAVE_REQUEST_TIMEOUT
         )
 
+    def test_save_seconds_forwards_and_validates(self) -> None:
+        with mock.patch.object(
+            instance,
+            "request_existing",
+            return_value={"ok": True, "path": "C:/Videos/clip.mp4"},
+        ) as request_mock:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = app.main(["save", "30"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Saved clip: C:/Videos/clip.mp4", out.getvalue())
+        request_mock.assert_called_once_with(
+            {"cmd": "save", "seconds": 30},
+            timeout=instance.SAVE_REQUEST_TIMEOUT,
+        )
+        with mock.patch.object(instance, "request_existing") as request_mock:
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = app._run_save_cli(0)
+        self.assertEqual(rc, 2)
+        self.assertIn("greater than 0", err.getvalue())
+        request_mock.assert_not_called()
+
+        class _FakeController:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def save(self, cfg, *, seconds=None):
+                self.calls.append(seconds)
+                return "C:/Videos/obs.mp4"
+
+            def disconnect(self) -> None:
+                pass
+
+        fake = _FakeController()
+        with (
+            mock.patch.object(
+                instance,
+                "request_existing",
+                side_effect=instance.InstanceUnavailable("not running"),
+            ),
+            mock.patch.object(app.config, "load_config", return_value={}),
+            mock.patch.object(app, "create_controller", return_value=fake),
+        ):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = app._run_save_cli(45)
+        self.assertEqual(rc, 0)
+        self.assertEqual(fake.calls, [45])
+
     def test_save_reports_forwarded_error(self) -> None:
         with mock.patch.object(
             instance,

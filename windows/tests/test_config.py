@@ -127,6 +127,52 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertEqual(category_filter["gallery_filter"], "Funny")
 
+        defaults = config.normalize_config({})
+        self.assertTrue(defaults["player_hotkeys_enabled"])
+        self.assertEqual(defaults["player_volume"], 100)
+        self.assertFalse(defaults["player_muted"])
+        self.assertEqual(defaults["player_width"], 1000)
+        self.assertEqual(defaults["player_height"], 680)
+        self.assertFalse(defaults["player_fullscreen"])
+        for action, key in config.PLAYER_HOTKEY_DEFAULTS.items():
+            self.assertEqual(defaults[f"player_hotkey_{action}"], key)
+        self.assertEqual(config.validate_player_hotkey("space"), "Space")
+        self.assertEqual(config.validate_player_hotkey("p"), "P")
+        self.assertEqual(config.validate_player_hotkey("Disabled"), "None")
+        with self.assertRaises(ValueError):
+            config.validate_player_hotkey("NotAKey")
+        player_cfg = config.normalize_config(
+            {
+                "player_hotkeys_enabled": "no",
+                "player_hotkey_play_pause": "p",
+                "player_hotkey_skip_back": "None",
+                "player_hotkey_skip_forward": "NotAKey",
+                "player_volume": 150,
+                "player_muted": "yes",
+                "player_width": 99999,
+                "player_height": "bad",
+                "player_fullscreen": "true",
+            }
+        )
+        self.assertFalse(player_cfg["player_hotkeys_enabled"])
+        self.assertEqual(player_cfg["player_hotkey_play_pause"], "P")
+        self.assertEqual(player_cfg["player_hotkey_skip_back"], "None")
+        self.assertEqual(
+            player_cfg["player_hotkey_skip_forward"],
+            config.PLAYER_HOTKEY_DEFAULTS["skip_forward"],
+        )
+        self.assertEqual(player_cfg["player_volume"], 100)
+        self.assertTrue(player_cfg["player_muted"])
+        self.assertEqual(player_cfg["player_width"], config.PLAYER_MAX_WIDTH)
+        self.assertEqual(player_cfg["player_height"], 680)
+        self.assertTrue(player_cfg["player_fullscreen"])
+        clamped = config.normalize_config(
+            {"player_volume": -20, "player_width": 10, "player_height": 1}
+        )
+        self.assertEqual(clamped["player_volume"], 0)
+        self.assertEqual(clamped["player_width"], config.PLAYER_MIN_WIDTH)
+        self.assertEqual(clamped["player_height"], config.PLAYER_MIN_HEIGHT)
+
     def test_invalid_utf8_config_recovers_to_defaults(self) -> None:
         path = self.dir / "config.json"
         path.write_bytes(b'{"obs_host": "\xff\xfe"}')

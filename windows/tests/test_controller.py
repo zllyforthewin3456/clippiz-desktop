@@ -94,6 +94,24 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("Replay Buffer is not running", str(ctx.exception))
         self.assertEqual(controller.status()["state"], "connected")
 
+    def test_obs_save_with_seconds_reports_unsupported_clearly(self) -> None:
+        calls = []
+
+        def factory(cfg, cb):
+            client = _FakeClient(cfg, cb)
+            calls.append(client)
+            return client
+
+        controller = ObsController(client_factory=factory)
+        with self.assertRaises(ObsError) as ctx:
+            controller.save(_cfg(), seconds=30)
+        self.assertIn("built-in capture", str(ctx.exception))
+        self.assertIn("legacy OBS", str(ctx.exception))
+        self.assertEqual(calls, [])
+        with self.assertRaises(ObsError) as ctx:
+            controller.save(_cfg(), seconds=0)
+        self.assertIn("positive", str(ctx.exception))
+
     def test_auto_launch_retries_until_connect(self) -> None:
         launched: list[Path] = []
         attempts = {"count": 0}

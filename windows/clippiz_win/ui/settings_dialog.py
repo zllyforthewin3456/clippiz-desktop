@@ -1,4 +1,4 @@
-"""Settings dialog for the Windows Clippiz app."""
+"""Tabbed settings dialog for the Windows Clippiz app."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -16,11 +16,12 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import config, winutil
+from .. import __version__, config, winutil
 from ..hotkey import normalize_hotkey
 
 SOUND_LABELS = [
@@ -41,7 +42,7 @@ class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Clippiz Settings")
-        self.setMinimumWidth(600)
+        self.setMinimumSize(680, 560)
         self._base_cfg = deepcopy(cfg)
         self._result = deepcopy(cfg)
 
@@ -55,42 +56,51 @@ class SettingsDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        form = QFormLayout()
+        self._tabs = QTabWidget(self)
+        layout.addWidget(self._tabs, 1)
 
-        self._engine = QComboBox(self)
+        # ------------------------------------------------------- Capture
+        capture_tab = QWidget(self)
+        capture_form = QFormLayout(capture_tab)
+
+        self._engine = QComboBox(capture_tab)
         for label, value in ENGINE_LABELS:
             self._engine.addItem(label, value)
         current_engine = str(cfg.get("capture_engine") or "builtin")
         engine_index = self._engine.findData(current_engine)
         self._engine.setCurrentIndex(engine_index if engine_index >= 0 else 0)
-        form.addRow("Capture engine:", self._engine)
+        capture_form.addRow("Capture engine:", self._engine)
 
-        self._buffer_seconds = QSpinBox(self)
+        self._buffer_seconds = QSpinBox(capture_tab)
         self._buffer_seconds.setRange(5, 600)
         self._buffer_seconds.setSuffix(" s")
         self._buffer_seconds.setValue(int(cfg.get("buffer_seconds") or 60))
         self._buffer_seconds.setToolTip(
             "How many seconds of gameplay Save Clip keeps in the replay buffer."
         )
-        form.addRow("Replay buffer length:", self._buffer_seconds)
+        capture_form.addRow("Replay buffer length:", self._buffer_seconds)
 
-        self._capture_fps = QSpinBox(self)
+        self._capture_fps = QSpinBox(capture_tab)
         self._capture_fps.setRange(15, 120)
         self._capture_fps.setSuffix(" fps")
         self._capture_fps.setValue(int(cfg.get("capture_fps") or 60))
-        form.addRow("Capture frame rate:", self._capture_fps)
+        capture_form.addRow("Capture frame rate:", self._capture_fps)
 
-        self._capture_bitrate = QSpinBox(self)
+        self._capture_bitrate = QSpinBox(capture_tab)
         self._capture_bitrate.setRange(1000, 100000)
         self._capture_bitrate.setSingleStep(500)
         self._capture_bitrate.setSuffix(" kbps")
-        self._capture_bitrate.setValue(int(cfg.get("capture_bitrate_kbps") or 12000))
-        form.addRow("Video bitrate:", self._capture_bitrate)
+        self._capture_bitrate.setValue(
+            int(cfg.get("capture_bitrate_kbps") or 12000)
+        )
+        capture_form.addRow("Video bitrate:", self._capture_bitrate)
 
-        self._audio_device = QComboBox(self)
+        self._audio_device = QComboBox(capture_tab)
         self._audio_device.setEditable(True)
         self._audio_device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self._audio_device.setEditText(str(cfg.get("capture_audio_device") or ""))
+        self._audio_device.setEditText(
+            str(cfg.get("capture_audio_device") or "")
+        )
         self._audio_device.lineEdit().setPlaceholderText(
             "Optional: Speakers / Stereo Mix"
         )
@@ -98,9 +108,9 @@ class SettingsDialog(QDialog):
             "DirectShow audio device name for desktop/game audio. Use "
             "Detect audio devices below or type a name manually."
         )
-        form.addRow("Desktop audio device:", self._audio_device)
+        capture_form.addRow("Desktop audio device:", self._audio_device)
 
-        self._mic_device = QComboBox(self)
+        self._mic_device = QComboBox(capture_tab)
         self._mic_device.setEditable(True)
         self._mic_device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self._mic_device.setEditText(str(cfg.get("capture_mic_device") or ""))
@@ -109,40 +119,119 @@ class SettingsDialog(QDialog):
             "DirectShow microphone device name. Leave both audio fields empty "
             "for a video-only clip."
         )
-        form.addRow("Microphone device:", self._mic_device)
+        capture_form.addRow("Microphone device:", self._mic_device)
 
-        self._detect_audio_btn = QPushButton("Detect audio devices", self)
+        self._detect_audio_btn = QPushButton(
+            "Detect audio devices", capture_tab
+        )
         self._detect_audio_btn.clicked.connect(self._detect_audio_devices)
-        form.addRow("", self._detect_audio_btn)
+        capture_form.addRow("", self._detect_audio_btn)
+        self._capture_source_note = QLabel(
+            "Capture source: full desktop via FFmpeg gdigrab. A specific "
+            "window/game source selector is planned for a later batch.",
+            capture_tab,
+        )
+        self._capture_source_note.setWordWrap(True)
+        capture_form.addRow("", self._capture_source_note)
+        self._tabs.addTab(capture_tab, "Capture")
 
-        self._host = QLineEdit(str(cfg.get("obs_host") or "127.0.0.1"), self)
-        form.addRow("OBS host:", self._host)
+        # ---------------------------------------------------------- Apps
+        apps_tab = QWidget(self)
+        apps_layout = QVBoxLayout(apps_tab)
+        self._auto_categorize = QCheckBox(
+            "Automatically create categories for games/apps when clips are saved",
+            apps_tab,
+        )
+        self._auto_categorize.setChecked(
+            bool(cfg.get("auto_categorize", True))
+        )
+        apps_layout.addWidget(self._auto_categorize)
+        apps_note = QLabel(
+            "When enabled, saved clips are sorted into folders named for the "
+            "foreground game/app and can be styled from the gallery. Per-app "
+            "profiles and clip name templates are planned for a later batch.",
+            apps_tab,
+        )
+        apps_note.setWordWrap(True)
+        apps_layout.addWidget(apps_note)
+        apps_layout.addStretch(1)
+        self._tabs.addTab(apps_tab, "Apps")
 
-        self._port = QSpinBox(self)
-        self._port.setRange(1, 65535)
-        self._port.setValue(int(cfg.get("obs_port") or 4455))
-        form.addRow("OBS WebSocket port:", self._port)
+        # -------------------------------------------------------- Sounds
+        sounds_tab = QWidget(self)
+        sounds_form = QFormLayout(sounds_tab)
+        self._sound = QComboBox(sounds_tab)
+        for label, value in SOUND_LABELS:
+            self._sound.addItem(label, value)
+        current_sound = str(cfg.get("save_sound") or "chime")
+        index = self._sound.findData(current_sound)
+        self._sound.setCurrentIndex(index if index >= 0 else 0)
+        self._sound.currentIndexChanged.connect(self._sync_sound_controls)
+        sounds_form.addRow("Clip saved sound:", self._sound)
 
-        self._password = QLineEdit(str(cfg.get("obs_password") or ""), self)
-        self._password.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("OBS WebSocket password:", self._password)
+        self._sound_file = QLineEdit(str(cfg.get("save_sound_file") or ""), sounds_tab)
+        sounds_form.addRow(
+            "Custom sound file:",
+            self._path_row(self._sound_file, self._browse_sound),
+        )
+        self._tabs.addTab(sounds_tab, "Sounds")
 
-        self._auto_launch = QCheckBox("Start OBS automatically when needed", self)
-        self._auto_launch.setChecked(bool(cfg.get("auto_launch_obs", True)))
-        form.addRow("", self._auto_launch)
+        # -------------------------------------------------------- Player
+        player_tab = QWidget(self)
+        player_layout = QVBoxLayout(player_tab)
+        self._player_hotkeys_enabled = QCheckBox(
+            "Enable player keyboard shortcuts", player_tab
+        )
+        self._player_hotkeys_enabled.setChecked(
+            bool(cfg.get("player_hotkeys_enabled", True))
+        )
+        player_layout.addWidget(self._player_hotkeys_enabled)
+        player_form = QFormLayout()
+        self._player_hotkey_combos: dict[str, QComboBox] = {}
+        for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
+            combo = QComboBox(player_tab)
+            for key_name in config.PLAYER_HOTKEY_CHOICES:
+                combo.addItem(
+                    "Disabled" if key_name == "None" else key_name, key_name
+                )
+            raw = cfg.get(
+                f"player_hotkey_{action}",
+                config.PLAYER_HOTKEY_DEFAULTS[action],
+            )
+            try:
+                current_key = config.validate_player_hotkey(raw)
+            except ValueError:
+                current_key = config.PLAYER_HOTKEY_DEFAULTS[action]
+            combo_index = combo.findData(current_key)
+            combo.setCurrentIndex(combo_index if combo_index >= 0 else 0)
+            player_form.addRow(f"{action_label}:", combo)
+            self._player_hotkey_combos[action] = combo
+        player_layout.addLayout(player_form)
+        player_note = QLabel(
+            "Keys apply while the built-in player window is focused. "
+            "Duplicates are rejected when saving settings; choose Disabled to "
+            "turn an action off.",
+            player_tab,
+        )
+        player_note.setWordWrap(True)
+        player_layout.addWidget(player_note)
+        player_layout.addStretch(1)
+        self._player_hotkeys_enabled.toggled.connect(
+            self._sync_player_controls
+        )
+        self._tabs.addTab(player_tab, "Player")
 
-        self._obs_path = QLineEdit(str(cfg.get("obs_path") or ""), self)
-        self._obs_path_row = self._path_row(self._obs_path, self._browse_obs)
-        form.addRow("OBS executable (optional):", self._obs_path_row)
-
-        self._clips_dir = QLineEdit(str(cfg.get("clips_dir") or ""), self)
+        # ------------------------------------------------------- Storage
+        storage_tab = QWidget(self)
+        storage_form = QFormLayout(storage_tab)
+        self._clips_dir = QLineEdit(str(cfg.get("clips_dir") or ""), storage_tab)
         self._clips_dir.setPlaceholderText("Default: Videos\\Clippiz")
-        form.addRow(
+        storage_form.addRow(
             "Clips folder:",
             self._path_row(self._clips_dir, self._browse_clips),
         )
 
-        self._retention_days = QSpinBox(self)
+        self._retention_days = QSpinBox(storage_tab)
         self._retention_days.setRange(0, 3650)
         self._retention_days.setSuffix(" days")
         self._retention_days.setSpecialValueText("Forever")
@@ -150,9 +239,9 @@ class SettingsDialog(QDialog):
         self._retention_days.setToolTip(
             "Delete saved clips older than this many days (0 = keep forever)."
         )
-        form.addRow("Keep clips for:", self._retention_days)
+        storage_form.addRow("Keep clips for:", self._retention_days)
 
-        self._max_clips = QSpinBox(self)
+        self._max_clips = QSpinBox(storage_tab)
         self._max_clips.setRange(0, 100000)
         self._max_clips.setSpecialValueText("Unlimited")
         self._max_clips.setValue(int(cfg.get("max_clips") or 0))
@@ -160,9 +249,9 @@ class SettingsDialog(QDialog):
             "Keep at most this many clips, deleting the oldest first "
             "(0 = unlimited)."
         )
-        form.addRow("Maximum clips:", self._max_clips)
+        storage_form.addRow("Maximum clips:", self._max_clips)
 
-        self._min_free_space = QSpinBox(self)
+        self._min_free_space = QSpinBox(storage_tab)
         self._min_free_space.setRange(0, 100000)
         self._min_free_space.setSuffix(" GB")
         self._min_free_space.setSpecialValueText("Off")
@@ -171,45 +260,69 @@ class SettingsDialog(QDialog):
             "Show a low-disk warning in the gallery below this free space "
             "(0 = no warning)."
         )
-        form.addRow("Low-disk warning below:", self._min_free_space)
+        storage_form.addRow("Low-disk warning below:", self._min_free_space)
+        self._tabs.addTab(storage_tab, "Storage")
 
-        self._hotkey = QLineEdit(str(cfg.get("hotkey") or "Ctrl+Shift+S"), self)
+        # ------------------------------------------------ Hotkey / About
+        hotkey_tab = QWidget(self)
+        hotkey_form = QFormLayout(hotkey_tab)
+        self._hotkey = QLineEdit(
+            str(cfg.get("hotkey") or "Ctrl+Shift+S"), hotkey_tab
+        )
         self._hotkey.setPlaceholderText("Ctrl+Shift+S")
-        form.addRow("Save Clip hotkey:", self._hotkey)
-
-        self._auto_categorize = QCheckBox(
-            "Automatically create categories for games/apps when clips are saved",
-            self,
-        )
-        self._auto_categorize.setChecked(
-            bool(cfg.get("auto_categorize", True))
-        )
-        form.addRow("", self._auto_categorize)
-
+        hotkey_form.addRow("Save Clip hotkey:", self._hotkey)
         self._start_with_windows = QCheckBox(
-            "Start Clippiz minimized when Windows starts",
-            self,
+            "Start Clippiz minimized when Windows starts", hotkey_tab
         )
         self._start_with_windows.setChecked(
             bool(cfg.get("start_with_windows", False))
         )
-        form.addRow("", self._start_with_windows)
-
-        self._sound = QComboBox(self)
-        for label, value in SOUND_LABELS:
-            self._sound.addItem(label, value)
-        current_sound = str(cfg.get("save_sound") or "chime")
-        index = self._sound.findData(current_sound)
-        self._sound.setCurrentIndex(index if index >= 0 else 0)
-        self._sound.currentIndexChanged.connect(self._sync_sound_controls)
-        form.addRow("Clip saved sound:", self._sound)
-
-        self._sound_file = QLineEdit(str(cfg.get("save_sound_file") or ""), self)
-        form.addRow(
-            "Custom sound file:",
-            self._path_row(self._sound_file, self._browse_sound),
+        hotkey_form.addRow("", self._start_with_windows)
+        about = QLabel(
+            f"Clippiz {__version__} — built-in FFmpeg capture, no OBS required. "
+            "OBS Studio is available as an optional legacy backend.",
+            hotkey_tab,
         )
-        layout.addLayout(form)
+        about.setWordWrap(True)
+        hotkey_form.addRow("About:", about)
+        self._tabs.addTab(hotkey_tab, "Hotkey & Startup")
+
+        # ----------------------------------------------------------- OBS
+        obs_tab = QWidget(self)
+        obs_form = QFormLayout(obs_tab)
+        self._host = QLineEdit(
+            str(cfg.get("obs_host") or "127.0.0.1"), obs_tab
+        )
+        obs_form.addRow("OBS host:", self._host)
+
+        self._port = QSpinBox(obs_tab)
+        self._port.setRange(1, 65535)
+        self._port.setValue(int(cfg.get("obs_port") or 4455))
+        obs_form.addRow("OBS WebSocket port:", self._port)
+
+        self._password = QLineEdit(str(cfg.get("obs_password") or ""), obs_tab)
+        self._password.setEchoMode(QLineEdit.EchoMode.Password)
+        obs_form.addRow("OBS WebSocket password:", self._password)
+
+        self._auto_launch = QCheckBox(
+            "Start OBS automatically when needed", obs_tab
+        )
+        self._auto_launch.setChecked(bool(cfg.get("auto_launch_obs", True)))
+        obs_form.addRow("", self._auto_launch)
+
+        self._obs_path = QLineEdit(str(cfg.get("obs_path") or ""), obs_tab)
+        self._obs_path_row = self._path_row(
+            self._obs_path, self._browse_obs, parent=obs_tab
+        )
+        obs_form.addRow("OBS executable (optional):", self._obs_path_row)
+        obs_note = QLabel(
+            "Legacy backend only: enable OBS WebSocket + Replay Buffer in OBS, "
+            "then choose OBS Studio (legacy) on the Capture tab.",
+            obs_tab,
+        )
+        obs_note.setWordWrap(True)
+        obs_form.addRow("", obs_note)
+        self._tabs.addTab(obs_tab, "OBS (Legacy)")
 
         self._native_widgets = [
             self._buffer_seconds,
@@ -239,13 +352,16 @@ class SettingsDialog(QDialog):
 
         self._sync_sound_controls()
         self._sync_engine_controls()
+        self._sync_player_controls()
 
-    def _path_row(self, line_edit: QLineEdit, browse) -> QWidget:
-        container = QWidget(self)
+    def _path_row(
+        self, line_edit: QLineEdit, browse, *, parent=None
+    ) -> QWidget:
+        container = QWidget(parent if parent is not None else self)
         row = QHBoxLayout(container)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(line_edit, 1)
-        button = QPushButton("Browse…", self)
+        button = QPushButton("Browse…", container)
         button.clicked.connect(browse)
         row.addWidget(button)
         return container
@@ -314,6 +430,11 @@ class SettingsDialog(QDialog):
     def _sync_sound_controls(self) -> None:
         self._sound_file.setEnabled(self._sound.currentData() == "custom")
 
+    def _sync_player_controls(self) -> None:
+        enabled = self._player_hotkeys_enabled.isChecked()
+        for combo in self._player_hotkey_combos.values():
+            combo.setEnabled(enabled)
+
     def _sync_engine_controls(self) -> None:
         native = self._engine.currentData() == "builtin"
         for widget in self._native_widgets:
@@ -324,13 +445,38 @@ class SettingsDialog(QDialog):
     def _on_accept(self) -> None:
         sound = str(self._sound.currentData() or "chime")
         if sound == "custom" and not self._sound_file.text().strip():
-            QMessageBox.warning(self, "Clippiz", "Choose a custom sound file or select another sound.")
+            QMessageBox.warning(
+                self,
+                "Clippiz",
+                "Choose a custom sound file or select another sound.",
+            )
             return
         try:
             hotkey = normalize_hotkey(self._hotkey.text())
         except ValueError as exc:
             QMessageBox.warning(self, "Clippiz", f"Invalid hotkey: {exc}")
             return
+        player_hotkeys: dict[str, str] = {}
+        used_player_keys: dict[str, str] = {}
+        for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
+            combo = self._player_hotkey_combos[action]
+            key_data = combo.currentData()
+            try:
+                key_name = config.validate_player_hotkey(key_data)
+            except ValueError:
+                key_name = "None"
+            if key_name != "None":
+                if key_name in used_player_keys:
+                    QMessageBox.warning(
+                        self,
+                        "Clippiz",
+                        f"Player shortcut '{key_name}' is assigned to both "
+                        f"'{used_player_keys[key_name]}' and '{action_label}'. "
+                        "Choose a different key or Disabled for one of them.",
+                    )
+                    return
+                used_player_keys[key_name] = action_label
+            player_hotkeys[f"player_hotkey_{action}"] = key_name
         raw = dict(self._base_cfg)
         raw.update(
             {
@@ -354,6 +500,8 @@ class SettingsDialog(QDialog):
                 "start_with_windows": self._start_with_windows.isChecked(),
                 "save_sound": sound,
                 "save_sound_file": self._sound_file.text(),
+                "player_hotkeys_enabled": self._player_hotkeys_enabled.isChecked(),
+                **player_hotkeys,
             }
         )
         self._result = config.normalize_config(raw)

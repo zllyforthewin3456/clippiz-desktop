@@ -45,6 +45,14 @@ def favorites_file() -> Path:
     return data_dir() / "favorites.json"
 
 
+def category_meta_file() -> Path:
+    return data_dir() / "category_meta.json"
+
+
+def player_positions_file() -> Path:
+    return data_dir() / "player_positions.json"
+
+
 def cache_dir() -> Path:
     return data_dir() / "cache"
 

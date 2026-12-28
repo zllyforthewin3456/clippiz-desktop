@@ -29,6 +29,110 @@ GALLERY_SORT_MODES = (
 GALLERY_FILTER_ALL = "__all__"
 GALLERY_FILTER_FAVORITES = "__favorites__"
 
+PLAYER_HOTKEY_ACTIONS = [
+    ("play_pause", "Play / Pause"),
+    ("skip_back", "Skip back 10 seconds"),
+    ("skip_forward", "Skip forward 10 seconds"),
+    ("mute", "Mute / Unmute"),
+    ("fullscreen", "Fullscreen"),
+    ("jump_start", "Jump to start"),
+    ("jump_end", "Jump to end"),
+]
+PLAYER_HOTKEY_DEFAULTS = {
+    "play_pause": "Space",
+    "skip_back": "Left",
+    "skip_forward": "Right",
+    "mute": "M",
+    "fullscreen": "F",
+    "jump_start": "Home",
+    "jump_end": "End",
+}
+_PLAYER_KEY_NAMES = (
+    ["None", "Space", "Left", "Right", "Up", "Down", "Home", "End",
+     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab"]
+    + [chr(code) for code in range(ord("A"), ord("Z") + 1)]
+    + [str(digit) for digit in range(10)]
+    + [f"F{number}" for number in range(1, 13)]
+)
+PLAYER_HOTKEY_CHOICES = tuple(_PLAYER_KEY_NAMES)
+_PLAYER_KEY_ALIASES: dict[str, str] = {
+    "none": "None",
+    "disabled": "None",
+    "off": "None",
+    "": "None",
+    "space": "Space",
+    "spacebar": "Space",
+    "left": "Left",
+    "arrowleft": "Left",
+    "leftarrow": "Left",
+    "right": "Right",
+    "arrowright": "Right",
+    "rightarrow": "Right",
+    "up": "Up",
+    "arrowup": "Up",
+    "uparrow": "Up",
+    "down": "Down",
+    "arrowdown": "Down",
+    "downarrow": "Down",
+    "home": "Home",
+    "end": "End",
+    "page_up": "Page_Up",
+    "pageup": "Page_Up",
+    "pgup": "Page_Up",
+    "page_down": "Page_Down",
+    "pagedown": "Page_Down",
+    "pgdown": "Page_Down",
+    "escape": "Escape",
+    "esc": "Escape",
+    "return": "Return",
+    "enter": "Return",
+    "backspace": "BackSpace",
+    "back_space": "BackSpace",
+    "tab": "Tab",
+}
+for _letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+    _PLAYER_KEY_ALIASES[_letter] = _letter
+    _PLAYER_KEY_ALIASES[_letter.lower()] = _letter
+for _digit in "0123456789":
+    _PLAYER_KEY_ALIASES[_digit] = _digit
+for _number in range(1, 13):
+    _PLAYER_KEY_ALIASES[f"f{_number}"] = f"F{_number}"
+    _PLAYER_KEY_ALIASES[f"F{_number}"] = f"F{_number}"
+
+PLAYER_HOTKEY_CONFIG_KEYS = {
+    "player_hotkeys_enabled",
+    *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
+}
+PLAYER_DEFAULT_WIDTH = 1000
+PLAYER_DEFAULT_HEIGHT = 680
+PLAYER_MIN_WIDTH = 620
+PLAYER_MIN_HEIGHT = 420
+PLAYER_MAX_WIDTH = 7680
+PLAYER_MAX_HEIGHT = 4320
+PLAYER_STATE_CONFIG_KEYS = {
+    "player_volume",
+    "player_muted",
+    "player_width",
+    "player_height",
+    "player_fullscreen",
+}
+
+
+def validate_player_hotkey(value: object) -> str:
+    """Validate one player shortcut key; return canonical name or ``None``."""
+    if not isinstance(value, str):
+        raise ValueError("Player shortcut must be text")
+    key = value.strip()
+    canonical = _PLAYER_KEY_ALIASES.get(key)
+    if canonical is None:
+        canonical = _PLAYER_KEY_ALIASES.get(key.lower())
+    if canonical is None:
+        raise ValueError(
+            f"Unsupported player key '{key}'. Use a key from the Settings list "
+            "(for example Space, Left, M, F or F11) or None."
+        )
+    return canonical
+
 DEFAULTS: dict[str, Any] = {
     "capture_engine": "builtin",
     "buffer_seconds": 60,
@@ -54,6 +158,16 @@ DEFAULTS: dict[str, Any] = {
     "retention_days": 0,
     "max_clips": 0,
     "min_free_space_gb": 1,
+    "player_hotkeys_enabled": True,
+    **{
+        f"player_hotkey_{action}": key
+        for action, key in PLAYER_HOTKEY_DEFAULTS.items()
+    },
+    "player_volume": 100,
+    "player_muted": False,
+    "player_width": PLAYER_DEFAULT_WIDTH,
+    "player_height": PLAYER_DEFAULT_HEIGHT,
+    "player_fullscreen": False,
 }
 
 
@@ -211,6 +325,37 @@ def normalize_config(raw: Any) -> dict[str, Any]:
         ):
             filter_value = GALLERY_FILTER_ALL
     cfg["gallery_filter"] = filter_value
+
+    cfg["player_hotkeys_enabled"] = _as_bool(
+        raw.get("player_hotkeys_enabled"), cfg["player_hotkeys_enabled"]
+    )
+    for action, _label in PLAYER_HOTKEY_ACTIONS:
+        key_name = f"player_hotkey_{action}"
+        try:
+            cfg[key_name] = validate_player_hotkey(raw.get(key_name))
+        except ValueError:
+            cfg[key_name] = PLAYER_HOTKEY_DEFAULTS[action]
+    cfg["player_volume"] = _clamp_int(
+        raw.get("player_volume"), cfg["player_volume"], 0, 100
+    )
+    cfg["player_muted"] = _as_bool(
+        raw.get("player_muted"), cfg["player_muted"]
+    )
+    cfg["player_width"] = _clamp_int(
+        raw.get("player_width"),
+        cfg["player_width"],
+        PLAYER_MIN_WIDTH,
+        PLAYER_MAX_WIDTH,
+    )
+    cfg["player_height"] = _clamp_int(
+        raw.get("player_height"),
+        cfg["player_height"],
+        PLAYER_MIN_HEIGHT,
+        PLAYER_MAX_HEIGHT,
+    )
+    cfg["player_fullscreen"] = _as_bool(
+        raw.get("player_fullscreen"), cfg["player_fullscreen"]
+    )
     return cfg
 
 

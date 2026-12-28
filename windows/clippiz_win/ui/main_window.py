@@ -1,6 +1,7 @@
 """Main gallery window for the Windows Clippiz app."""
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -49,6 +50,7 @@ from .. import config, favorites, library, maintenance, paths, share, sounds, wi
 from ..backend import create_controller
 from ..obs import ObsError
 from . import theme
+from .category_style_dialog import CategoryStyleDialog
 from .hotkey_filter import WinHotkeyFilter
 from .player import PlayerWindow
 from .settings_dialog import SettingsDialog
@@ -101,17 +103,23 @@ class _SaveSignals(QObject):
 
 
 class _SaveJob(QRunnable):
-    def __init__(self, controller, cfg: dict) -> None:
+    def __init__(self, controller, cfg: dict, seconds=None) -> None:
         super().__init__()
         self.controller = controller
         self.cfg = dict(cfg)
+        self.seconds = seconds
         self.show_errors = True
         self.on_done = None
         self.signals = _SaveSignals()
 
     def run(self) -> None:
         try:
-            saved_path = self.controller.save(self.cfg)
+            if self.seconds is not None:
+                saved_path = self.controller.save(
+                    self.cfg, seconds=self.seconds
+                )
+            else:
+                saved_path = self.controller.save(self.cfg)
         except Exception as exc:
             self.signals.finished.emit("", str(exc) or type(exc).__name__)
         else:
@@ -171,11 +179,18 @@ class MainWindow(QMainWindow):
             if favorites_path is not None
             else self.cfg_path.with_name("favorites.json")
         )
+        self.category_meta_path = self.cfg_path.with_name("category_meta.json")
+        self.player_positions_path = self.cfg_path.with_name(
+            "player_positions.json"
+        )
         self.controller = controller if controller is not None else create_controller(self.cfg)
         self.clips_dir = config.resolved_clips_dir(self.cfg)
         self.thumbs_dir = paths.thumbs_dir()
         self._ensure_clips_dir()
         self._favorites: set[str] = favorites.load_favorites(self.favorites_path)
+        self._category_meta: dict = library.load_category_meta(
+            self.category_meta_path
+        )
         self._gallery_search = str(self.cfg.get("gallery_search") or "")
         self._gallery_sort = str(self.cfg.get("gallery_sort") or "newest")
         self._gallery_filter = str(
@@ -210,6 +225,9 @@ class MainWindow(QMainWindow):
         self._tray_open_action: QAction | None = None
         self._tray_save_action: QAction | None = None
         self._tray_capture_action: QAction | None = None
+        self._tray_save_last_30_action: QAction | None = None
+        self._tray_save_last_60_action: QAction | None = None
+        self._tray_open_folder_action: QAction | None = None
         self._hotkey_filter = None
         self._hotkey_registered = False
         self._hotkey_hwnd = 0
@@ -323,6 +341,9 @@ class MainWindow(QMainWindow):
         self._delete_cat_btn = QPushButton("Delete category", self)
         self._delete_cat_btn.clicked.connect(self._on_delete_category)
         filters.addWidget(self._delete_cat_btn)
+        self._style_cat_btn = QPushButton("Style category…", self)
+        self._style_cat_btn.clicked.connect(self._on_style_category)
+        filters.addWidget(self._style_cat_btn)
         layout.addLayout(filters)
 
         self._storage_warning_label = QLabel("", self)
@@ -431,12 +452,26 @@ class MainWindow(QMainWindow):
         self._category_combo.addItem(
             "All clips", config.GALLERY_FILTER_ALL
         )
-        self._category_combo.addItem("Uncategorized", "")
         self._category_combo.addItem(
-            "★ Favorites", config.GALLERY_FILTER_FAVORITES
+            theme.category_swatch_icon("gray", "folder"),
+            "Uncategorized",
+            "",
+        )
+        self._category_combo.addItem(
+            theme.category_swatch_icon("orange", "star"),
+            "★ Favorites",
+            config.GALLERY_FILTER_FAVORITES,
         )
         for name in library.list_categories(self.clips_dir):
-            self._category_combo.addItem(name, name)
+            color_key, icon_key = library.category_style(
+                self._category_meta, name
+            )
+            glyph = library.category_icon_glyph(icon_key)
+            self._category_combo.addItem(
+                theme.category_swatch_icon(color_key, icon_key),
+                f"{glyph} {name}",
+                name,
+            )
         index = self._combo_index_for_data(desired)
         if index < 0:
             desired = config.GALLERY_FILTER_ALL
@@ -460,6 +495,7 @@ class MainWindow(QMainWindow):
         )
         self._rename_cat_btn.setEnabled(specific)
         self._delete_cat_btn.setEnabled(specific)
+        self._style_cat_btn.setEnabled(specific)
 
     def _on_selection_changed(self) -> None:
         self._update_clip_buttons()
@@ -526,7 +562,9 @@ class MainWindow(QMainWindow):
         self._refresh_clips(force=True)
 
     def _persist_gallery_state(self) -> None:
-        updated = dict(self.cfg)
+        # Re-read first so player preference updates saved by an open player
+        # window are preserved when gallery state changes.
+        updated = config.load_config(self.cfg_path)
         updated["gallery_search"] = self._gallery_search[:200]
         updated["gallery_sort"] = self._gallery_sort
         updated["gallery_filter"] = self._gallery_filter
@@ -584,6 +622,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_clips(self, force: bool = False) -> None:
         self._ensure_clips_dir()
+        self._category_meta = library.load_category_meta(self.category_meta_path)
         all_clips = library.scan_clips(self.clips_dir, library.ALL_CATEGORIES)
         category_names = library.list_categories(self.clips_dir)
 
@@ -626,6 +665,19 @@ class MainWindow(QMainWindow):
             sort_mode,
             tuple(sorted(self._favorites)),
             tuple(category_names),
+            tuple(
+                sorted(
+                    (
+                        name,
+                        tuple(
+                            sorted(
+                                (self._category_meta.get(name) or {}).items()
+                            )
+                        ),
+                    )
+                    for name in category_names
+                )
+            ),
             tuple(
                 (
                     str(clip.path),
@@ -675,7 +727,11 @@ class MainWindow(QMainWindow):
             if self._is_favorite(clip):
                 label = f"★ {label}"
             if clip.category:
-                label = f"[{clip.category}] {label}"
+                _color_key, icon_key = library.category_style(
+                    self._category_meta, clip.category
+                )
+                glyph = library.category_icon_glyph(icon_key)
+                label = f"[{glyph} {clip.category}] {label}"
             label += (
                 f"\n{library.format_duration(clip.duration)}  ·  "
                 f"{library.format_size(clip.size)}  ·  "
@@ -858,12 +914,30 @@ class MainWindow(QMainWindow):
     def _on_save_clip(self) -> None:
         self._begin_save(show_errors=True)
 
+    def _on_save_last(self, seconds: int) -> None:
+        self._begin_save(show_errors=True, seconds=seconds)
+
     def _begin_save(
         self,
         *,
         show_errors: bool = True,
         on_done=None,
+        seconds: float | int | None = None,
     ) -> bool:
+        clean_seconds: float | int | None = None
+        if seconds is not None:
+            try:
+                value = float(seconds)
+            except (TypeError, ValueError, OverflowError):
+                value = 0.0
+            if not math.isfinite(value) or value <= 0:
+                message = "Save duration must be greater than 0 seconds."
+                if show_errors:
+                    self.statusBar().showMessage(message, 5000)
+                if callable(on_done):
+                    on_done("", message)
+                return False
+            clean_seconds = int(value) if value.is_integer() else value
         if self._saving:
             message = "A clip save is already in progress."
             if show_errors:
@@ -882,8 +956,13 @@ class MainWindow(QMainWindow):
         self._saving = True
         self._save_btn.setEnabled(False)
         self._capture_btn.setEnabled(False)
-        self.statusBar().showMessage("Saving clip…", 10000)
-        job = _SaveJob(self.controller, self.cfg)
+        if clean_seconds is not None:
+            self.statusBar().showMessage(
+                f"Saving last {clean_seconds} seconds…", 10000
+            )
+        else:
+            self.statusBar().showMessage("Saving clip…", 10000)
+        job = _SaveJob(self.controller, self.cfg, seconds=clean_seconds)
         job.show_errors = show_errors
         job.on_done = on_done
         job.signals.finished.connect(self._on_save_job_finished)
@@ -930,7 +1009,9 @@ class MainWindow(QMainWindow):
         if quit_after:
             self._quit_app()
 
-    def _save_clip(self, *, show_errors: bool = True) -> tuple[str, str]:
+    def _save_clip(
+        self, *, show_errors: bool = True, seconds: float | int | None = None
+    ) -> tuple[str, str]:
         """Run a save and wait without blocking the Qt event loop."""
         holder: dict[str, object] = {}
         loop = QEventLoop()
@@ -941,7 +1022,9 @@ class MainWindow(QMainWindow):
             holder["done"] = True
             loop.quit()
 
-        if not self._begin_save(show_errors=show_errors, on_done=done):
+        if not self._begin_save(
+            show_errors=show_errors, on_done=done, seconds=seconds
+        ):
             return str(holder.get("path") or ""), str(holder.get("error") or "")
         if not holder.get("done"):
             loop.exec()
@@ -958,7 +1041,9 @@ class MainWindow(QMainWindow):
             self._show_window()
             return {"ok": True}
         if command == "save":
-            saved_path, error = self._save_clip(show_errors=False)
+            saved_path, error = self._save_clip(
+                show_errors=False, seconds=message.get("seconds")
+            )
             if error:
                 return {"ok": False, "error": error}
             return {"ok": True, "path": saved_path}
@@ -1085,7 +1170,12 @@ class MainWindow(QMainWindow):
         self._play_clip(clip)
 
     def _play_clip(self, clip: library.Clip) -> None:
-        player = PlayerWindow(clip.path, self)
+        player = PlayerWindow(
+            clip.path,
+            self,
+            config_path=self.cfg_path,
+            positions_path=self.player_positions_path,
+        )
         player.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self._players.append(player)
         player.destroyed.connect(
@@ -1479,6 +1569,11 @@ class MainWindow(QMainWindow):
         if changed:
             self._favorites = remapped
             favorites.save_favorites(self._favorites, self.favorites_path)
+        try:
+            library.rename_category_meta(old, new, self.category_meta_path)
+        except ValueError:
+            pass
+        self._category_meta = library.load_category_meta(self.category_meta_path)
         if self._gallery_filter == old:
             self._gallery_filter = new
             self._persist_gallery_state()
@@ -1530,12 +1625,61 @@ class MainWindow(QMainWindow):
         if new_favorites != self._favorites:
             self._favorites = new_favorites
             favorites.save_favorites(self._favorites, self.favorites_path)
+        try:
+            library.delete_category_meta(name, self.category_meta_path)
+        except ValueError:
+            pass
+        self._category_meta = library.load_category_meta(self.category_meta_path)
         if self._gallery_filter == name:
             self._gallery_filter = config.GALLERY_FILTER_ALL
             self._persist_gallery_state()
         self._last_clip_signature = None
         self._populate_categories()
         self._refresh_clips(force=True)
+
+    def _on_style_category(self) -> None:
+        name = self._gallery_filter
+        if not isinstance(name, str) or name in (
+            "",
+            config.GALLERY_FILTER_ALL,
+            config.GALLERY_FILTER_FAVORITES,
+        ):
+            self.statusBar().showMessage(
+                "Select a category first to style it.", 3000
+            )
+            return
+        current_color, current_icon = library.category_style(
+            self._category_meta, name
+        )
+        dialog = CategoryStyleDialog(
+            name, current_color, current_icon, self
+        )
+        if dialog.exec() != CategoryStyleDialog.DialogCode.Accepted:
+            return
+        style = dialog.result_style()
+        if style is None:
+            return
+        self._save_category_style(name, style[0], style[1])
+
+    def _save_category_style(self, name: str, color: str, icon: str) -> bool:
+        try:
+            ok = library.set_category_meta(
+                name, color, icon, self.category_meta_path
+            )
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Category style failed", str(exc))
+            return False
+        if not ok:
+            QMessageBox.warning(
+                self, "Category style failed", "Could not save category style."
+            )
+            return False
+        self._category_meta = library.load_category_meta(self.category_meta_path)
+        self._last_clip_signature = None
+        self._populate_categories()
+        self._refresh_clips(force=True)
+        self.statusBar().showMessage(f"Updated style for {name}", 4000)
+        return True
 
     def _open_clips_folder(self) -> None:
         self._ensure_clips_dir()
@@ -1545,7 +1689,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open clips folder failed", str(exc))
 
     def _on_settings(self) -> None:
-        old_engine = str(self.cfg.get("capture_engine") or "builtin")
+        latest = config.load_config(self.cfg_path)
+        old_engine = str(latest.get("capture_engine") or "builtin")
+        self.cfg = latest
         dialog = SettingsDialog(self.cfg, self)
         if dialog.exec() != SettingsDialog.DialogCode.Accepted:
             return
@@ -1597,6 +1743,11 @@ class MainWindow(QMainWindow):
                 self, "Could not update startup setting", str(exc)
             )
         self._setup_hotkey()
+        for player in list(self._players):
+            try:
+                player.reload_preferences(self.cfg)
+            except Exception:
+                pass
         self._populate_categories()
         self._refresh_clips(force=True)
         self.statusBar().showMessage("Settings saved.", 4000)
@@ -1660,9 +1811,19 @@ class MainWindow(QMainWindow):
         save_action.triggered.connect(self._on_save_clip)
         menu.addAction(save_action)
 
+        save_last_menu = menu.addMenu("Save last")
+        save_last_30 = save_last_menu.addAction("Save last 30 seconds")
+        save_last_30.triggered.connect(lambda: self._on_save_last(30))
+        save_last_60 = save_last_menu.addAction("Save last 60 seconds")
+        save_last_60.triggered.connect(lambda: self._on_save_last(60))
+
         capture_action = QAction("Start Capture", self)
         capture_action.triggered.connect(self._on_toggle_capture)
         menu.addAction(capture_action)
+
+        open_folder_action = QAction("Open clips folder", self)
+        open_folder_action.triggered.connect(self._open_clips_folder)
+        menu.addAction(open_folder_action)
         menu.addSeparator()
 
         quit_action = QAction("Quit Clippiz", self)
@@ -1677,6 +1838,9 @@ class MainWindow(QMainWindow):
         self._tray_open_action = open_action
         self._tray_save_action = save_action
         self._tray_capture_action = capture_action
+        self._tray_save_last_30_action = save_last_30
+        self._tray_save_last_60_action = save_last_60
+        self._tray_open_folder_action = open_folder_action
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (

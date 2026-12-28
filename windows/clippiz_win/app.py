@@ -10,12 +10,18 @@ from .backend import create_controller
 from .obs import ObsError
 
 
-def _run_save_cli() -> int:
+def _run_save_cli(seconds: int | None = None) -> int:
+    if seconds is not None and int(seconds) <= 0:
+        print("Clippiz: Save duration must be greater than 0 seconds.", file=sys.stderr)
+        return 2
+    request: dict = {"cmd": "save"}
+    if seconds is not None:
+        request["seconds"] = int(seconds)
     # Prefer asking the already-running app (works for built-in capture, and
     # keeps auto-categorization, sounds and tray notifications consistent).
     try:
         response = instance.request_existing(
-            {"cmd": "save"}, timeout=instance.SAVE_REQUEST_TIMEOUT
+            request, timeout=instance.SAVE_REQUEST_TIMEOUT
         )
     except instance.InstanceUnavailable:
         response = None
@@ -40,7 +46,10 @@ def _run_save_cli() -> int:
     cfg = config.load_config()
     controller = create_controller(cfg)
     try:
-        saved_path = controller.save(cfg)
+        if seconds is not None:
+            saved_path = controller.save(cfg, seconds=int(seconds))
+        else:
+            saved_path = controller.save(cfg)
         if saved_path:
             print(f"Saved clip: {saved_path}")
         else:
@@ -119,10 +128,16 @@ def main(argv: list[str] | None = None) -> int:
         choices=["save"],
         help="Optional command: 'save' saves one clip from the active/replay buffer",
     )
+    parser.add_argument(
+        "seconds",
+        nargs="?",
+        type=int,
+        help="Optional save duration in seconds for 'save' (e.g. save 30)",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "save":
-        return _run_save_cli()
+        return _run_save_cli(args.seconds)
 
     # Single-instance: forward a second launch to the running app and exit.
     launch_request = {"cmd": "ping" if args.minimized else "show"}

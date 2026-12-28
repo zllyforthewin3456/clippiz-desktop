@@ -23,10 +23,12 @@ if not getattr(sys, "frozen", False) and _SRC.is_dir() and str(_SRC) not in sys.
     sys.path.insert(0, str(_SRC))
 try:
     from clippiz import categories as _categories
+    from clippiz import frame as _shared_frame
     from clippiz import safe_fs as _safe_fs
     from clippiz import trim as _shared_trim
 except ImportError:  # pragma: no cover - helpful error only in broken bundles
     _categories = None  # type: ignore[assignment]
+    _shared_frame = None  # type: ignore[assignment]
     _safe_fs = None  # type: ignore[assignment]
     _shared_trim = None  # type: ignore[assignment]
 
@@ -69,6 +71,72 @@ def _require_trim():
     if _shared_trim is None:
         raise RuntimeError("Shared Clippiz trim module is unavailable")
     return _shared_trim
+
+
+def _require_frame():
+    if _shared_frame is None:
+        raise RuntimeError("Shared Clippiz frame module is unavailable")
+    return _shared_frame
+
+
+def load_category_meta(meta_path: Optional[Path] = None):
+    return _require_categories().load_category_meta(meta_path)
+
+
+def save_category_meta(meta: dict, meta_path: Optional[Path] = None) -> bool:
+    return _require_categories().save_category_meta(meta, meta_path)
+
+
+def set_category_meta(
+    name: str,
+    color: str = "",
+    icon: str = "",
+    meta_path: Optional[Path] = None,
+) -> bool:
+    return _require_categories().set_category_meta(name, color, icon, meta_path)
+
+
+def delete_category_meta(name: str, meta_path: Optional[Path] = None) -> bool:
+    return _require_categories().delete_category_meta(name, meta_path)
+
+
+def rename_category_meta(
+    old_name: str, new_name: str, meta_path: Optional[Path] = None
+) -> bool:
+    return _require_categories().rename_category_meta(old_name, new_name, meta_path)
+
+
+def category_style(meta: dict, name: str) -> tuple[str, str]:
+    return _require_categories().category_style(meta, name)
+
+
+def category_colors():
+    return getattr(_require_categories(), "CATEGORY_COLORS", ())
+
+
+def category_color_hex(color_key: str) -> str:
+    return getattr(_require_categories(), "CATEGORY_COLOR_HEX", {}).get(
+        color_key, "#2f69ad"
+    )
+
+
+def category_icons():
+    return getattr(_require_categories(), "CATEGORY_ICONS", ())
+
+
+def category_icon_glyph(icon_key: str) -> str:
+    return {
+        "folder": "▸",
+        "star": "★",
+        "video": "▶",
+        "game": "◆",
+        "favorite": "♥",
+        "record": "●",
+        "flag": "⚑",
+        "important": "!",
+        "bookmark": "▪",
+        "music": "♪",
+    }.get(str(icon_key or ""), "▸")
 
 
 @dataclass(frozen=True)
@@ -201,6 +269,29 @@ def trim_clip(
 
 def trim_output_name(clip_path: Path) -> str:
     return _require_trim().output_name(clip_path)
+
+
+def frame_output_name(clip_path: Path, position: float) -> str:
+    return _require_frame().frame_output_name(clip_path, position)
+
+
+def extract_frame(
+    clip_path: Path,
+    position: float,
+    *,
+    timeout: float = 60.0,
+    run_command=None,
+) -> Path:
+    """Extract a still JPEG next to the clip with the shared frame module."""
+    module = _require_frame()
+    runner = run_command or winutil.run_hidden
+    return module.extract_frame(
+        clip_path,
+        position,
+        timeout=timeout,
+        ffmpeg_finder=winutil.find_ffmpeg_executable,
+        run_command=runner,
+    )
 
 
 def validate_trim_range(

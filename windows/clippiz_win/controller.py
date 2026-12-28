@@ -255,7 +255,25 @@ class ObsController:
             self._last_error = ""
         return self.status()
 
-    def save(self, cfg: dict[str, Any]) -> str:
+    def save(
+        self, cfg: dict[str, Any], *, seconds: float | None = None
+    ) -> str:
+        if seconds is not None:
+            try:
+                requested = float(seconds)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ObsError(
+                    "Save duration must be a positive number of seconds."
+                ) from exc
+            if requested <= 0 or requested != requested:
+                raise ObsError(
+                    "Save duration must be a positive number of seconds."
+                )
+            raise ObsError(
+                "Saving only the last N seconds requires the built-in capture "
+                "backend; legacy OBS saves the replay buffer length configured "
+                "in OBS."
+            )
         client = self.ensure_connected(cfg, allow_launch=True)
         try:
             state_data = client.request("GetReplayBufferState")
