@@ -111,6 +111,13 @@ installation; the app itself makes no network calls.
   **Trim clip…** to pick start/end times. Clippiz writes a frame-accurate
   H.264/AAC MP4 copy (`<name>-trimmed.mp4`, with ` (2)` collision suffixes) in
   the same category folder using ffmpeg; the original clip is never modified.
+- **Merge clips**: select two or more clips and click **Merge selected** in the
+  batch action bar to combine them in gallery order into a new
+  `<first-name>-merged.mp4` next to the first clip (with ` (2)` collision
+  suffixes). Clips are normalized to the first clip's resolution/FPS
+  (letterboxed as needed), clips without audio get silent audio, and the
+  result is encoded as H.264/AAC MP4 with ffmpeg. Source clips are never
+  modified.
 - **Clip-saved sound**: a short sound plays after every successful save (gallery
   button, CLI, or hotkey). Choose **Chime**, **Pop**, **Success**, **Custom
   MP3 / audio file**, or **Off** in **Settings → Sounds**, with **Choose…**,
@@ -524,6 +531,7 @@ src/clippiz/              application package
   share.py                clipboard MP4 sharing + private non-MP4 conversion
   trim.py                 frame-accurate clip trimming into new MP4 files
   frame.py                extract still JPEG frames from clips
+  merge.py                normalize and concatenate selected clips into one MP4
   maintenance.py          clip retention + low-disk-space warnings
   favorites.py            persistent favorite-clip markers (config/favorites.json)
   autostart.py            XDG login autostart entry (gui --minimized)
@@ -625,7 +633,10 @@ cd /path/to/clippiz-source-checkout
   `test_frame.py` covers frame filename/collision handling, ffmpeg argument
   construction, temp cleanup, validation/timeout errors, and real JPEG frame
   extraction, while `test_frame_ui.py` clicks the player's Save frame button
-  under Xvfb and verifies the saved JPEG.
+  under Xvfb and verifies the saved JPEG; `test_merge.py` checks merge
+  normalization command construction, collision-safe output, failure cleanup,
+  validation and real ffmpeg merging across sizes/audio, and `test_merge_ui.py`
+  verifies Merge selected in the Xvfb gallery.
   Private runtime
   directory/file modes, `.desktop` control-character rejection, downloader
   symlink safety and HTTPS enforcement, and daemon log redaction are covered

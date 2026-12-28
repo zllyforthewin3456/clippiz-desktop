@@ -31,7 +31,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, niri, paths, safe_fs, share, theme, trim  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, merge, niri, paths, safe_fs, share, theme, trim  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -954,6 +954,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selected_paths: set[str] = set()
         self._sharing_paths: set[str] = set()
         self._trimming_paths: set[str] = set()
+        self._merge_active = False
         self._clip_sig: Any = None
         self._dialog_win = None
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
@@ -1231,6 +1232,14 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selection_label.set_xalign(0.0)
         self._selection_label.set_hexpand(True)
         selection_box.append(self._selection_label)
+        self._merge_sel_btn = Gtk.Button(label="Merge selected")
+        self._merge_sel_btn.add_css_class("flat")
+        self._merge_sel_btn.set_tooltip_text(
+            "Combine selected clips into one MP4 in the first clip's folder"
+        )
+        self._merge_sel_btn.set_sensitive(False)
+        self._merge_sel_btn.connect("clicked", lambda *_: self._merge_selected())
+        selection_box.append(self._merge_sel_btn)
         move_sel_btn = Gtk.Button(label="Move selected")
         move_sel_btn.add_css_class("flat")
         move_sel_btn.connect("clicked", lambda *_: self._prompt_move_selected())
@@ -1749,6 +1758,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selection_label.set_label(
             "1 clip selected" if count == 1 else f"{count} clips selected"
         )
+        try:
+            self._merge_sel_btn.set_sensitive(
+                count >= 2 and not self._merge_active
+            )
+        except Exception:
+            pass
         for key, card in self._cards_by_key.items():
             if key[0] in self._selected_paths:
                 card.card.add_css_class("clip-card-selected")
@@ -2834,6 +2849,53 @@ class GalleryWindow(Adw.ApplicationWindow):
             )
             return
         self._toast(f"Trimmed clip saved: {result.name}", 4500)
+        self._refresh_clips(force=True)
+
+    def _merge_selected(self) -> None:
+        clips = self._selected_clips()
+        if len(clips) < 2:
+            self._toast("Select at least two clips to merge", 3000)
+            return
+        if self._merge_active:
+            self._toast("A merge is already in progress", 3000)
+            return
+        missing = [clip for clip in clips if not clip.path.exists()]
+        if missing:
+            self._toast("Some selected clips no longer exist", 4000)
+            self._refresh_clips(force=True)
+            return
+        self._merge_active = True
+        self._update_selection_ui()
+        self._toast(f"Merging {len(clips)} clips…", 3500)
+        clip_paths = [clip.path for clip in clips]
+
+        def worker() -> None:
+            result: Optional[Path] = None
+            error = ""
+            try:
+                result = merge.merge_clips(clip_paths)
+            except Exception as exc:  # noqa: BLE001 - report merge errors
+                error = str(exc) or exc.__class__.__name__
+            self._post(self._merge_done, result, error)
+
+        try:
+            threading.Thread(
+                target=worker, daemon=True, name="clippiz-merge"
+            ).start()
+        except Exception as exc:  # noqa: BLE001
+            self._merge_active = False
+            self._update_selection_ui()
+            self._toast(f"Could not start merge: {exc}", 4500)
+
+    def _merge_done(self, result: Optional[Path], error: str) -> None:
+        self._merge_active = False
+        self._update_selection_ui()
+        if error or result is None:
+            self._toast(
+                f"Could not merge clips: {error or 'unknown error'}", 6000
+            )
+            return
+        self._toast(f"Merged clip saved: {result.name}", 4500)
         self._refresh_clips(force=True)
 
     def _share_selected(self) -> None:
