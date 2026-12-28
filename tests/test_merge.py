@@ -168,6 +168,54 @@ class MergeTests(unittest.TestCase):
                 merge.merge_clips([self.first, self.second])
             self.assertIn("unreadable clip", str(ctx.exception))
 
+    def test_merge_accepts_custom_finders_and_runner(self) -> None:
+        seen_cmds: list[list[str]] = []
+        probe_payload = json.dumps(
+            {
+                "streams": [
+                    {
+                        "codec_type": "video",
+                        "width": 160,
+                        "height": 90,
+                        "avg_frame_rate": "20/1",
+                    }
+                ],
+                "format": {"duration": "0.6"},
+            }
+        )
+
+        def runner(cmd, timeout=None):
+            seen_cmds.append(list(cmd))
+            if "ffprobe" in cmd[0]:
+                return SimpleNamespace(returncode=0, stdout=probe_payload, stderr="")
+            Path(cmd[-1]).write_bytes(b"custom-runner-merged")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        ffmpeg_calls: list[str] = []
+        ffprobe_calls: list[str] = []
+
+        def ffmpeg_finder(configured):
+            ffmpeg_calls.append(configured)
+            return Path("/bundle/ffmpeg.exe")
+
+        def ffprobe_finder(configured):
+            ffprobe_calls.append(configured)
+            return Path("/bundle/ffprobe.exe")
+
+        result = merge.merge_clips(
+            [self.first, self.second],
+            ffmpeg_finder=ffmpeg_finder,
+            ffprobe_finder=ffprobe_finder,
+            run_command=runner,
+        )
+        self.assertEqual(result, self.root / "First Clip ; 1-merged.mp4")
+        self.assertEqual(result.read_bytes(), b"custom-runner-merged")
+        self.assertEqual(ffmpeg_calls, [""])
+        self.assertEqual(ffprobe_calls, ["", ""])
+        self.assertEqual(seen_cmds[0][0], "/bundle/ffprobe.exe")
+        self.assertEqual(seen_cmds[-1][0], "/bundle/ffmpeg.exe")
+        self.assertEqual(len(seen_cmds), 3)
+
     @unittest.skipUnless(
         shutil.which("ffmpeg") and shutil.which("ffprobe"),
         "ffmpeg and ffprobe are required",
