@@ -186,7 +186,7 @@ class MergeTests(unittest.TestCase):
 
         def runner(cmd, timeout=None):
             seen_cmds.append(list(cmd))
-            if cmd[0].endswith("ffprobe"):
+            if "ffprobe" in cmd[0]:
                 return SimpleNamespace(returncode=0, stdout=probe_payload, stderr="")
             Path(cmd[-1]).write_bytes(b"custom-runner-merged")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
