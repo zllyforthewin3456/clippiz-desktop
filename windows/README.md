@@ -163,17 +163,20 @@ Command-line save:
 
 ```powershell
 .venv\Scripts\python windows\run_clippiz.py save
+.venv\Scripts\python windows\run_clippiz.py save 30
 .venv\Scripts\python windows\run_clippiz.py --version
 ```
 
 If Clippiz is already running (including built-in capture), `save` asks the
 running app to save the replay buffer, so the saved path, automatic foreground
 game category, sound, and tray/status feedback are identical to clicking
-**Save Clip** or pressing the hotkey. If no app is running, the command falls
-back to a direct legacy OBS save (built-in capture requires the app and capture
-to be running). Launching Clippiz a second time focuses the existing window
-instead of starting another tray icon/hotkey instance; `--minimized` launches
-that are already running exit quietly.
+**Save Clip** or pressing the hotkey. `save 30` limits built-in capture saves
+to roughly the last 30 seconds (OBS legacy reports that partial saves are not
+supported instead of silently saving a different length). If no app is
+running, the command falls back to a direct legacy OBS save (built-in capture
+requires the app and capture to be running). Launching Clippiz a second time
+focuses the existing window instead of starting another tray icon/hotkey
+instance; `--minimized` launches that are already running exit quietly.
 
 The default hotkey is **Ctrl+Shift+S**; change it in Settings. Closing the
 main window keeps Clippiz in the system tray; right-click the tray icon to
@@ -201,6 +204,10 @@ above.
 - Favorites: `%LOCALAPPDATA%\Clippiz\favorites.json` (clips-folder-relative
   paths, atomic writes, pruned when files disappear, remapped on
   move/rename, removed on delete)
+- Category styles: `%LOCALAPPDATA%\Clippiz\category_meta.json` (colors/icons
+  validated against the shared palette and moved/removed with categories)
+- Player resume positions: `%LOCALAPPDATA%\Clippiz\player_positions.json`
+  (bounded atomic per-clip positions; cleared at natural end)
 - Single-instance IPC key/socket: `%LOCALAPPDATA%\Clippiz\instance.key` and a
   per-user local named pipe (private to the Windows user session)
 - Thumbnail cache: `%LOCALAPPDATA%\Clippiz\cache\thumbs`
@@ -218,14 +225,23 @@ Gallery view state is persisted in `gallery_search` (up to 200 chars),
 `__favorites__`, or a category name). Storage controls are `retention_days`
 (default `0`, clamp 0–3650), `max_clips` (default `0`, clamp 0–100000), and
 `min_free_space_gb` (default `1`, clamp 0–100000; `0` disables warnings).
+Player preferences are also stored in `config.json`: `player_volume` (0–100),
+`player_muted`, `player_width`, `player_height`, `player_fullscreen`,
+`player_hotkeys_enabled`, and `player_hotkey_*` (`play_pause`, `skip_back`,
+`skip_forward`, `mute`, `fullscreen`, `jump_start`, `jump_end`; defaults
+`Space`, `Left`, `Right`, `M`, `F`, `Home`, `End`; `None` disables an action).
+Player changes never restart capture.
 The OBS WebSocket password is stored locally in `config.json` as plain text
 for this MVP. Do not share that file.
 
 ## Features in this MVP
 
-- Save Clip button, tray action, global hotkey, and `save` CLI command
-  (the CLI forwards to the running app for both built-in and legacy OBS
-  capture, and falls back to direct OBS save when no app is running)
+- Save Clip button, tray action, global hotkey, and `save [seconds]` CLI
+  command (the CLI forwards to the running app for both built-in and legacy
+  OBS capture, and falls back to direct OBS save when no app is running)
+- Tray extras: **Save last → 30/60 seconds** (built-in capture selects the
+  recent completed ring segments losslessly; OBS legacy reports that partial
+  saves are unsupported) and **Open clips folder**
 - Single-instance app: launching Clippiz again focuses the running window, and
   authenticated local IPC forwards CLI saves/launch requests between processes
 - Built-in FFmpeg capture backend: Start/Stop desktop capture with a rolling
@@ -236,6 +252,9 @@ for this MVP. Do not share that file.
   state, multi-select batch move/delete, and a right-click clip menu
 - Favorites: star/unstar clips, **★ Favorites** filter, persisted in
   `favorites.json` and remapped on moves/renames and removed on delete
+- Category styles: **Style category…** chooses colors/icons from the shared
+  palette, shown in the category selector and clip items; styles persist in
+  `category_meta.json` and follow category rename/delete
 - Clip actions/context menu: Play, Trim clip…, Copy clip to clipboard, Open in
   folder, Copy path, Rename…, Add/Remove favorite, Move to category…, Delete
 - Frame-accurate clip trimming with bundled/configured FFmpeg into a new
@@ -255,7 +274,15 @@ for this MVP. Do not share that file.
   `javaw.exe` + `Minecraft* 1.21` → `Minecraft 1.21/`). Opening Clippiz,
   Explorer, or the taskbar keeps the last remembered game. Disable it with
   **Auto-categorize clips by foreground game/app** in Settings.
-- Built-in Qt Multimedia player (with external-player fallback button)
+- Rich built-in Qt Multimedia player: ±10 second skip, frame-by-frame
+  previous/next, playback speed cycle (0.25×/0.5×/1×/1.5×/2×), loop, volume
+  slider + mute, fullscreen, media info (resolution/FPS/codecs), configurable
+  keyboard shortcuts, per-clip resume positions, remembered volume/mute/window
+  geometry/fullscreen, async **Save frame** JPEG export (`<stem>-frame-<m>m<s>s.jpg`,
+  collision-safe, end-of-clip clamped), and external-player fallback button
+- Tabbed Settings dialog: **Capture**, **Apps**, **Sounds**, **Player**,
+  **Storage**, **Hotkey & Startup**, and **OBS (Legacy)** tabs; player shortcut
+  remapping rejects duplicate keys without restarting capture
 - Clip-saved sounds (`chime`, `pop`, `success`, custom file, off)
 - Start with Windows minimized to tray (Settings checkbox)
 - OBS auto-launch and connection settings (legacy backend only)
@@ -264,12 +291,17 @@ for this MVP. Do not share that file.
 ## Current limitations
 
 - Built-in capture records the desktop (with optional desktop/mic audio)
-  rather than a per-game or per-window source; specific-app capture is
-  available through the optional legacy OBS backend.
+  rather than a per-game or per-window source; the capture-source selector,
+  per-app profiles/name templates, and broader CLI parity are planned for a
+  later batch. Specific-app capture is currently available through the
+  optional legacy OBS backend.
 - Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); the
   standalone `Clippiz.exe` bundles it. Stopping capture clears the replay buffer.
-- Trimming re-encodes with H.264/AAC and therefore needs FFmpeg; the standalone
+- Trimming and Save frame re-encode/export via FFmpeg; the standalone
   `Clippiz.exe` and installer include it.
+- **Save last 30/60 seconds** and `save N` are supported by the built-in
+  capture backend; legacy OBS does not support partial replay lengths and
+  reports a clear error instead.
 - Gallery/library actions use safe no-overwrite moves/renames and never follow
   symlinks outside the clips folder; retention only deletes regular video files
   in the clips folder or one-level category folders.

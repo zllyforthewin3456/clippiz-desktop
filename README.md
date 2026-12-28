@@ -14,9 +14,10 @@ installation; the app itself makes no network calls.
 > [`windows/`](windows/README.md). It uses built-in FFmpeg `gdigrab` capture
 > with a rolling replay buffer by default (OBS Studio is optional legacy
 > only), and provides the gallery with search/sort/favorites/multi-select,
-> trimming, storage retention, tray, hotkey, player, settings, single-instance
-> IPC, clipboard sharing, auto-categories, and a standalone bundled exe plus
-> one-step installer.
+> category styles, trimming, storage retention, tray save-last extras, hotkey,
+> a rich player with Save frame/resume/hotkeys, tabbed settings,
+> single-instance IPC, clipboard sharing, auto-categories, and a standalone
+> bundled exe plus one-step installer.
 
 ---
 

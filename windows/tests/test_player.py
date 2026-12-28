@@ -214,6 +214,20 @@ class FrameTests(unittest.TestCase):
                     ),
                 )
             self.assertIn("boom", str(ctx.exception))
+            # Exit code 0 with no output (e.g. seeking past the last frame)
+            # reports a friendly no-frame error.
+            with self.assertRaises(Exception) as ctx:
+                library.extract_frame(
+                    source,
+                    99.0,
+                    run_command=lambda cmd, timeout=None: SimpleNamespace(
+                        returncode=0, stdout="", stderr=""
+                    ),
+                )
+            self.assertIn(
+                "No video frame is available at that position.",
+                str(ctx.exception),
+            )
         self.assertEqual(source.read_bytes(), b"video")
         self.assertEqual(list(self.root.glob(".frame-*")), [])
 

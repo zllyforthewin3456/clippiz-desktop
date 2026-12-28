@@ -717,7 +717,14 @@ class PlayerWindow(QDialog):
         self._save_frame_btn.setEnabled(False)
         self._status_label.setStyleSheet("color: #8b98a8;")
         self._status_label.setText("Saving frame…")
-        job = _FrameJob(self.clip_path, self._position_ms / 1000.0)
+        position = self._position_ms / 1000.0
+        if self._duration_ms > 0:
+            # At the exact end (or after playback finishes) ffmpeg has no
+            # frame; clamp just inside the final frame so Save frame works.
+            duration = self._duration_ms / 1000.0
+            tail = max(0.05, 1.0 / max(self._fps, 1.0))
+            position = min(position, max(0.0, duration - tail))
+        job = _FrameJob(self.clip_path, position)
         job.signals.finished.connect(self._frame_saved)
         self._frame_job = job
         self._frame_pool.start(job)

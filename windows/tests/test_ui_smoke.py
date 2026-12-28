@@ -1297,6 +1297,40 @@ class UiSmokeTests(unittest.TestCase):
                 self.assertTrue(frame_out.is_file())
                 self.assertIn("Frame saved", player._status_label.text())
 
+                # Exact-end position is clamped just inside the final frame.
+                end_out = root / "Clip-frame-0m59s.jpg"
+                player._position_ms = 60000
+                with mock.patch.object(
+                    player_module.library,
+                    "extract_frame",
+                    return_value=end_out,
+                ) as end_extract:
+                    player._save_frame()
+                    self.assertTrue(
+                        self._wait_for(lambda: not player._saving_frame)
+                    )
+                end_position = end_extract.call_args.args[1]
+                self.assertGreaterEqual(end_position, 59.9)
+                self.assertLess(end_position, 60.0)
+
+                # Friendly no-frame error is shown in status.
+                player._position_ms = 2500
+                with mock.patch.object(
+                    player_module.library,
+                    "extract_frame",
+                    side_effect=RuntimeError(
+                        "No video frame is available at that position."
+                    ),
+                ):
+                    player._save_frame()
+                    self.assertTrue(
+                        self._wait_for(lambda: not player._saving_frame)
+                    )
+                self.assertIn(
+                    "No video frame is available at that position.",
+                    player._status_label.text(),
+                )
+
                 # Natural end clears resume; near start/end positions ignored.
                 player_state.save_position(clip, 15.0, positions_path)
                 player._loop = False
