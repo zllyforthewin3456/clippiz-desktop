@@ -91,6 +91,12 @@ class UiSmokeTests(unittest.TestCase):
             self.assertTrue(window.cfg["auto_categorize"])
             dialog = SettingsDialog(window.cfg, window)
             self.assertEqual(dialog.result_config()["clips_dir"], str(clips))
+            self.assertEqual(dialog.result_config()["capture_engine"], "builtin")
+            self.assertGreaterEqual(dialog._engine.findData("obs"), 0)
+            self.assertEqual(dialog._buffer_seconds.value(), 60)
+            dialog._engine.setCurrentIndex(dialog._engine.findData("obs"))
+            self.assertFalse(dialog._buffer_seconds.isEnabled())
+            self.assertTrue(dialog._host.isEnabled())
             dialog.deleteLater()
             controller.state = "running"
             window._apply_status(controller.status())

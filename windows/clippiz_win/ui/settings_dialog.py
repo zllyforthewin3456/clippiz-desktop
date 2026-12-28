@@ -31,26 +31,77 @@ SOUND_LABELS = [
     ("Off", "off"),
 ]
 
+ENGINE_LABELS = [
+    ("Built-in capture (FFmpeg - no OBS needed)", "builtin"),
+    ("OBS Studio (legacy)", "obs"),
+]
+
 
 class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Clippiz Settings")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(600)
         self._result = deepcopy(cfg)
 
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "Clippiz controls OBS Studio's Replay Buffer over obs-websocket. "
-            "In OBS: Tools → WebSocket Server Settings (enable server), and "
-            "Settings → Output → Replay Buffer (enable it and set its directory "
-            "to match the Clips folder below).",
+            "Built-in capture records your desktop with FFmpeg and keeps a "
+            "rolling replay buffer - no OBS required. Choose the legacy OBS "
+            "backend only if you want OBS scenes, sources, or filters.",
             self,
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
         form = QFormLayout()
+
+        self._engine = QComboBox(self)
+        for label, value in ENGINE_LABELS:
+            self._engine.addItem(label, value)
+        current_engine = str(cfg.get("capture_engine") or "builtin")
+        engine_index = self._engine.findData(current_engine)
+        self._engine.setCurrentIndex(engine_index if engine_index >= 0 else 0)
+        form.addRow("Capture engine:", self._engine)
+
+        self._buffer_seconds = QSpinBox(self)
+        self._buffer_seconds.setRange(5, 600)
+        self._buffer_seconds.setSuffix(" s")
+        self._buffer_seconds.setValue(int(cfg.get("buffer_seconds") or 60))
+        self._buffer_seconds.setToolTip(
+            "How many seconds of gameplay Save Clip keeps in the replay buffer."
+        )
+        form.addRow("Replay buffer length:", self._buffer_seconds)
+
+        self._capture_fps = QSpinBox(self)
+        self._capture_fps.setRange(15, 120)
+        self._capture_fps.setSuffix(" fps")
+        self._capture_fps.setValue(int(cfg.get("capture_fps") or 60))
+        form.addRow("Capture frame rate:", self._capture_fps)
+
+        self._capture_bitrate = QSpinBox(self)
+        self._capture_bitrate.setRange(1000, 100000)
+        self._capture_bitrate.setSingleStep(500)
+        self._capture_bitrate.setSuffix(" kbps")
+        self._capture_bitrate.setValue(int(cfg.get("capture_bitrate_kbps") or 12000))
+        form.addRow("Video bitrate:", self._capture_bitrate)
+
+        self._audio_device = QLineEdit(str(cfg.get("capture_audio_device") or ""), self)
+        self._audio_device.setPlaceholderText("Optional: Speakers / Stereo Mix")
+        self._audio_device.setToolTip(
+            "DirectShow audio device name for desktop/game audio. Find names with: "
+            "ffmpeg -list_devices true -f dshow -i dummy"
+        )
+        form.addRow("Desktop audio device:", self._audio_device)
+
+        self._mic_device = QLineEdit(str(cfg.get("capture_mic_device") or ""), self)
+        self._mic_device.setPlaceholderText("Optional: Microphone")
+        self._mic_device.setToolTip(
+            "DirectShow microphone device name. Leave both audio fields empty "
+            "for a video-only clip."
+        )
+        form.addRow("Microphone device:", self._mic_device)
+
         self._host = QLineEdit(str(cfg.get("obs_host") or "127.0.0.1"), self)
         form.addRow("OBS host:", self._host)
 
@@ -68,10 +119,8 @@ class SettingsDialog(QDialog):
         form.addRow("", self._auto_launch)
 
         self._obs_path = QLineEdit(str(cfg.get("obs_path") or ""), self)
-        form.addRow(
-            "OBS executable (optional):",
-            self._path_row(self._obs_path, self._browse_obs),
-        )
+        self._obs_path_row = self._path_row(self._obs_path, self._browse_obs)
+        form.addRow("OBS executable (optional):", self._obs_path_row)
 
         self._clips_dir = QLineEdit(str(cfg.get("clips_dir") or ""), self)
         self._clips_dir.setPlaceholderText("Default: Videos\\Clippiz")
@@ -109,6 +158,22 @@ class SettingsDialog(QDialog):
         )
         layout.addLayout(form)
 
+        self._native_widgets = [
+            self._buffer_seconds,
+            self._capture_fps,
+            self._capture_bitrate,
+            self._audio_device,
+            self._mic_device,
+        ]
+        self._obs_widgets = [
+            self._host,
+            self._port,
+            self._password,
+            self._auto_launch,
+            self._obs_path_row,
+        ]
+        self._engine.currentIndexChanged.connect(self._sync_engine_controls)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel,
@@ -119,6 +184,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
 
         self._sync_sound_controls()
+        self._sync_engine_controls()
 
     def _path_row(self, line_edit: QLineEdit, browse) -> QWidget:
         container = QWidget(self)
@@ -160,6 +226,13 @@ class SettingsDialog(QDialog):
     def _sync_sound_controls(self) -> None:
         self._sound_file.setEnabled(self._sound.currentData() == "custom")
 
+    def _sync_engine_controls(self) -> None:
+        native = self._engine.currentData() == "builtin"
+        for widget in self._native_widgets:
+            widget.setEnabled(native)
+        for widget in self._obs_widgets:
+            widget.setEnabled(not native)
+
     def _on_accept(self) -> None:
         sound = str(self._sound.currentData() or "chime")
         if sound == "custom" and not self._sound_file.text().strip():
@@ -171,6 +244,12 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Clippiz", f"Invalid hotkey: {exc}")
             return
         raw = {
+            "capture_engine": self._engine.currentData(),
+            "buffer_seconds": self._buffer_seconds.value(),
+            "capture_fps": self._capture_fps.value(),
+            "capture_bitrate_kbps": self._capture_bitrate.value(),
+            "capture_audio_device": self._audio_device.text(),
+            "capture_mic_device": self._mic_device.text(),
             "obs_host": self._host.text(),
             "obs_port": self._port.value(),
             "obs_password": self._password.text(),

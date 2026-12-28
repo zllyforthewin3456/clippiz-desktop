@@ -49,6 +49,10 @@ def thumbs_dir() -> Path:
     return cache_dir() / "thumbs"
 
 
+def ring_dir() -> Path:
+    return cache_dir() / "ring"
+
+
 def assets_dir() -> Path:
     """Directory containing clippiz.svg and sounds/ (source or PyInstaller)."""
     if getattr(sys, "frozen", False):

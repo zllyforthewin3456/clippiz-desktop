@@ -35,7 +35,7 @@ else:  # pragma: no cover - non-Windows import fallback
         return None
 
 from .. import config, library, paths, sounds, winutil
-from ..controller import ObsController
+from ..backend import create_controller
 from ..obs import ObsError
 from . import theme
 from .hotkey_filter import WinHotkeyFilter
@@ -72,19 +72,19 @@ class MainWindow(QMainWindow):
         self,
         *,
         config_path: Path | None = None,
-        controller: ObsController | None = None,
+        controller=None,
         start_timers: bool = True,
     ) -> None:
         super().__init__()
         self.cfg_path = Path(config_path) if config_path is not None else paths.config_file()
         self.cfg = config.load_config(self.cfg_path)
-        self.controller = controller or ObsController()
+        self.controller = controller if controller is not None else create_controller(self.cfg)
         self.clips_dir = config.resolved_clips_dir(self.cfg)
         self.thumbs_dir = paths.thumbs_dir()
         self._ensure_clips_dir()
 
         self._busy = False
-        self._obs_state = "disconnected"
+        self._capture_state = "disconnected"
         self._last_saved_counter = int(self.controller.status().get("saved_counter") or 0)
         self._clips: list[library.Clip] = []
         self._clips_by_path: dict[str, library.Clip] = {}
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("title")
         header.addWidget(title)
         header.addSpacing(10)
-        self._status_label = QLabel("○ OBS not connected", self)
+        self._status_label = QLabel("○ Capture stopped", self)
         self._status_label.setObjectName("status")
         header.addWidget(self._status_label)
         header.addStretch(1)
@@ -225,7 +225,7 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(central)
         self.statusBar().showMessage(
-            "Configure OBS in Settings, then Start Capture to enable the replay buffer."
+            "Choose a capture engine in Settings, then click Start Capture."
         )
         self._update_clip_buttons()
         self._update_category_buttons()
@@ -361,11 +361,11 @@ class MainWindow(QMainWindow):
         if item is not None:
             item.setIcon(icon)
 
-    # ---------------------------------------------------------- OBS status
+    # ------------------------------------------------------- capture status
     def _apply_status(self, status: dict) -> None:
         state = str(status.get("state") or "disconnected")
         message = str(status.get("message") or "")
-        self._obs_state = state
+        self._capture_state = state
         colors = {
             "running": "#55d68a",
             "connected": "#e0b050",
@@ -373,10 +373,10 @@ class MainWindow(QMainWindow):
             "disconnected": "#8b98a8",
         }
         labels = {
-            "running": "● Capturing — OBS Replay Buffer active",
-            "connected": "● OBS connected — Replay Buffer stopped",
-            "error": "● OBS error",
-            "disconnected": "○ OBS not connected",
+            "running": "● Capturing — Replay Buffer active",
+            "connected": "● Capture ready — Replay Buffer stopped",
+            "error": "● Capture error",
+            "disconnected": "○ Capture stopped",
         }
         color = colors.get(state, colors["disconnected"])
         self._status_label.setStyleSheet(f"color: {color}; font-weight: 600;")
@@ -469,7 +469,7 @@ class MainWindow(QMainWindow):
         else:
             QApplication.restoreOverrideCursor()
 
-    def _show_obs_error(self, title: str, exc: Exception) -> None:
+    def _show_capture_error(self, title: str, exc: Exception) -> None:
         message = str(exc)
         self._apply_status(self.controller.status())
         self.statusBar().showMessage(message, 6000)
@@ -486,13 +486,13 @@ class MainWindow(QMainWindow):
             try:
                 saved_path = self.controller.save(self.cfg)
             except ObsError as exc:
-                self._show_obs_error("Save clip failed", exc)
+                self._show_capture_error("Save clip failed", exc)
                 return
             self._apply_status(self.controller.status())
             self._consume_saved_events()
             if not saved_path and not self.controller.status().get("last_saved_path"):
                 self.statusBar().showMessage(
-                    "Save requested in OBS; the clip will appear shortly.", 5000
+                    "Save requested; the clip will appear shortly.", 5000
                 )
         finally:
             self._set_busy(False)
@@ -503,18 +503,18 @@ class MainWindow(QMainWindow):
         self._set_busy(True)
         try:
             try:
-                if self._obs_state == "running":
+                if self._capture_state == "running":
                     status = self.controller.stop(self.cfg)
-                    self.statusBar().showMessage("Capture stopped (OBS Replay Buffer stopped).", 4000)
+                    self.statusBar().showMessage("Capture stopped.", 4000)
                 else:
                     status = self.controller.start(self.cfg)
                     self.statusBar().showMessage(
-                        "Capture started — OBS Replay Buffer active.", 4000
+                        "Capture started — replay buffer active.", 4000
                     )
                 self._apply_status(status)
             except ObsError as exc:
-                self._show_obs_error(
-                    "Stop capture failed" if self._obs_state == "running" else "Start capture failed",
+                self._show_capture_error(
+                    "Stop capture failed" if self._capture_state == "running" else "Start capture failed",
                     exc,
                 )
         finally:
@@ -659,6 +659,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open clips folder failed", str(exc))
 
     def _on_settings(self) -> None:
+        old_engine = str(self.cfg.get("capture_engine") or "builtin")
         dialog = SettingsDialog(self.cfg, self)
         if dialog.exec() != SettingsDialog.DialogCode.Accepted:
             return
@@ -668,17 +669,36 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Could not save settings", str(exc))
             return
         self.cfg = saved
+        new_engine = str(self.cfg.get("capture_engine") or "builtin")
         new_clips_dir = config.resolved_clips_dir(self.cfg)
         if new_clips_dir != self.clips_dir:
             self.clips_dir = new_clips_dir
             self._ensure_clips_dir()
             self._last_clip_signature = None
-        self.controller.configure(self.cfg)
+        was_capturing = self._capture_state == "running"
+        if new_engine != old_engine:
+            try:
+                self.controller.disconnect()
+            except Exception:
+                pass
+            self.controller = create_controller(self.cfg)
+            self._last_saved_counter = int(
+                self.controller.status().get("saved_counter") or 0
+            )
+            self._capture_state = "disconnected"
+            self._apply_status(self.controller.status())
+        else:
+            self.controller.configure(self.cfg)
         self._setup_hotkey()
         self._populate_categories()
         self._refresh_clips(force=True)
         self.statusBar().showMessage("Settings saved.", 4000)
         self._poll_status()
+        if was_capturing and self._capture_state != "running":
+            self.statusBar().showMessage(
+                str(self.controller.status().get("message") or "Capture stopped."),
+                6000,
+            )
 
     # ------------------------------------------------------------ hotkey
     def _setup_hotkey(self) -> None:

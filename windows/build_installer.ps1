@@ -7,8 +7,9 @@
     Packages the current Windows app files into an embedded payload (base64),
     injects it into windows\install.ps1, and compiles the result with ps2exe
     into ClippizInstaller.exe. The generated installer can be copied alone to
-    another Windows PC and run there; it still downloads Python/OBS/FFmpeg from
-    their official sources and PyPI packages during installation (no winget).
+    another Windows PC and run there; it still downloads Python/FFmpeg from
+    their official sources and PyPI packages during installation (OBS is
+    optional legacy only and is installed only with -InstallObs; no winget).
 
     Also writes the standalone ClippizInstaller.ps1 and a double-click
     ClippizInstaller.cmd next to the EXE as fallbacks.

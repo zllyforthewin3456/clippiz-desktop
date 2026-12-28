@@ -17,8 +17,15 @@ from . import paths
 from .hotkey import DEFAULT_HOTKEY, normalize_hotkey
 
 SAVE_SOUND_CHOICES = ("chime", "pop", "success", "custom", "off")
+CAPTURE_ENGINES = ("builtin", "obs")
 
 DEFAULTS: dict[str, Any] = {
+    "capture_engine": "builtin",
+    "buffer_seconds": 60,
+    "capture_fps": 60,
+    "capture_bitrate_kbps": 12000,
+    "capture_audio_device": "",
+    "capture_mic_device": "",
     "obs_host": "127.0.0.1",
     "obs_port": 4455,
     "obs_password": "",
@@ -66,10 +73,37 @@ def _clean_path(value: Any) -> str:
     return os.path.expandvars(os.path.expanduser(raw))
 
 
+def _clean_device(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    raw = value.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+        raw = raw[1:-1].strip()
+    return raw[:260]
+
+
 def normalize_config(raw: Any) -> dict[str, Any]:
     cfg = deepcopy(DEFAULTS)
     if not isinstance(raw, dict):
         return cfg
+
+    engine = raw.get("capture_engine")
+    if isinstance(engine, str) and engine.strip().lower() in CAPTURE_ENGINES:
+        cfg["capture_engine"] = engine.strip().lower()
+    else:
+        cfg["capture_engine"] = DEFAULTS["capture_engine"]
+
+    cfg["buffer_seconds"] = _as_int(
+        raw.get("buffer_seconds"), cfg["buffer_seconds"], 5, 600
+    )
+    cfg["capture_fps"] = _as_int(
+        raw.get("capture_fps"), cfg["capture_fps"], 15, 120
+    )
+    cfg["capture_bitrate_kbps"] = _as_int(
+        raw.get("capture_bitrate_kbps"), cfg["capture_bitrate_kbps"], 1000, 100000
+    )
+    cfg["capture_audio_device"] = _clean_device(raw.get("capture_audio_device"))
+    cfg["capture_mic_device"] = _clean_device(raw.get("capture_mic_device"))
 
     host = raw.get("obs_host")
     if isinstance(host, str) and host.strip():

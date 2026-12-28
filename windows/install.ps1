@@ -1,25 +1,29 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    One-step installer for Clippiz for Windows (OBS-backed).
+    One-step installer for Clippiz for Windows (built-in FFmpeg capture).
 
 .DESCRIPTION
     Installs missing prerequisites directly from official sources: Python
-    3.12 from python.org, OBS Studio from the official GitHub release, and
-    FFmpeg from gyan.dev (SHA-256 verified). Requires internet access but does
-    not need winget. Python is installed per-user; OBS Studio may show a UAC
-    prompt. Then installs Clippiz under %LOCALAPPDATA%\Programs\Clippiz,
-    Python dependencies into a private virtual environment, and Desktop/Start
-    Menu shortcuts.
+    3.12 from python.org and FFmpeg from gyan.dev (SHA-256 verified). Clippiz
+    now captures the desktop itself with FFmpeg gdigrab, so OBS is optional
+    and only installed when -InstallObs is passed (from the official GitHub
+    release). Requires internet access but does not need winget. Python is
+    installed per-user; OBS Studio may show a UAC prompt if requested. Then
+    installs Clippiz under %LOCALAPPDATA%\Programs\Clippiz, Python
+    dependencies into a private virtual environment, and Desktop/Start Menu
+    shortcuts.
 
 .PARAMETER InstallDir
     Clippiz application folder (default: %LOCALAPPDATA%\Programs\Clippiz).
 
-.PARAMETER NoObs
-    Skip installing OBS Studio (use when OBS is already installed).
+.PARAMETER InstallObs
+    Also install OBS Studio for the optional legacy OBS capture backend.
+    By default OBS is not installed because built-in FFmpeg capture is used.
 
 .PARAMETER NoFfmpeg
-    Skip installing FFmpeg (thumbnails/custom sounds need it; built-in sounds work).
+    Skip installing FFmpeg (FFmpeg is required for built-in capture,
+    thumbnails, and custom sounds).
 
 .PARAMETER NoDesktopShortcut
     Do not create a Desktop shortcut.
@@ -37,12 +41,12 @@
     powershell -ExecutionPolicy Bypass -File windows\install.ps1
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoObs -NoLaunch
+    powershell -ExecutionPolicy Bypass -File windows\install.ps1 -InstallObs -NoLaunch
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = "",
-    [switch]$NoObs,
+    [switch]$InstallObs,
     [switch]$NoFfmpeg,
     [switch]$NoDesktopShortcut,
     [switch]$NoStartMenuShortcut,
@@ -497,8 +501,9 @@ try {
     }
     Write-Ok "Python: $PythonExe"
 
-    if ($NoObs) {
-        Write-Step "Skipping OBS Studio install (-NoObs)."
+    $ObsExe = $null
+    if (-not $InstallObs) {
+        Write-Step "Skipping optional OBS Studio install (built-in FFmpeg capture needs no OBS; pass -InstallObs to install legacy OBS)."
     } else {
         Write-Step "Checking OBS Studio..."
         $ObsExe = Find-Obs
@@ -513,9 +518,10 @@ try {
         Write-Ok "OBS Studio: $ObsExe"
     }
 
+    $FfmpegExe = $null
     if ($NoFfmpeg) {
         Write-Step "Skipping FFmpeg install (-NoFfmpeg)."
-        $FfmpegExe = $null
+        Write-Warn "FFmpeg is required for built-in capture. Install FFmpeg and add it to PATH before starting capture."
     } else {
         Write-Step "Checking FFmpeg..."
         $FfmpegExe = Find-Ffmpeg
@@ -530,7 +536,7 @@ try {
             Add-ToUserPath (Split-Path -Parent $FfmpegExe)
             Write-Ok "FFmpeg: $FfmpegExe"
         } else {
-            Write-Warn "FFmpeg was not found. Thumbnails and custom sounds need FFmpeg on PATH."
+            Write-Warn "FFmpeg was not found. FFmpeg is required for built-in capture, thumbnails, and custom sounds."
         }
     }
 
@@ -665,12 +671,18 @@ try {
     Write-Host "  App folder: $InstallDir"
     Write-Host "  Clips folder: $clipsDir"
     Write-Host ""
-    Write-Host "One-time OBS setup:" -ForegroundColor White
-    Write-Host "  1. Open OBS Studio -> Tools -> WebSocket Server Settings -> enable the WebSocket server (port 4455)."
-    Write-Host "  2. OBS Settings -> Output -> Output Mode: Advanced -> Replay Buffer: enable it and set"
-    Write-Host "     Replay Buffer Directory to: $clipsDir"
-    Write-Host "  3. Open Clippiz -> Settings -> enter the OBS password if you set one, then click Start Capture."
+    Write-Host "Getting started with built-in capture:" -ForegroundColor White
+    Write-Host "  1. Open Clippiz and click Start Capture. Clippiz records your desktop with FFmpeg; no OBS needed."
+    Write-Host "  2. Click Save Clip or press Ctrl+Shift+S to save the replay buffer as a clip."
+    Write-Host "  3. Adjust buffer length, FPS, bitrate, and audio/mic devices in Settings."
+    Write-Host "     Clips are saved to: $clipsDir"
     Write-Host ""
+    if ($ObsExe) {
+        Write-Host "Optional legacy OBS backend detected:" -ForegroundColor White
+        Write-Host "  To use OBS instead of built-in capture, enable OBS WebSocket + Replay Buffer and choose"
+        Write-Host "  OBS Studio (legacy) in Clippiz Settings."
+        Write-Host ""
+    }
 
     if (-not $NoLaunch) {
         Write-Step "Launching Clippiz..."

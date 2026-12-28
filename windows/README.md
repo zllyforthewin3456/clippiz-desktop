@@ -1,25 +1,55 @@
 # Clippiz for Windows (MVP)
 
-This is the Windows build of Clippiz. On Windows, Clippiz is an **OBS-backed
-game clipping app**: Clippiz provides the gallery, categories, built-in player,
-tray icon, global save hotkey, sounds, settings, and clip management, while
-**OBS Studio** handles screen/game capture, audio, encoding, and the replay
-buffer.
+This is the Windows build of Clippiz. On Windows, Clippiz is a game clipping
+app with a **built-in FFmpeg capture backend**: Clippiz provides the gallery,
+categories, built-in player, tray icon, global save hotkey, sounds, settings,
+and clip management, while its built-in capture uses **FFmpeg `gdigrab`** to
+record the desktop into a rolling segment replay buffer. **OBS Studio is no
+longer required** and is only an optional legacy backend.
 
-> Status: source MVP. It needs Windows + OBS live testing before a packaged
-> Windows release is published.
+> Status: source MVP. The built-in capture backend and installer still need
+> live Windows verification before a packaged Windows release is published.
 
 ## Requirements
 
 - Windows 10 or Windows 11 (x86_64)
 - Python 3.10+ (for running from source)
-- OBS Studio 28+ (recent OBS 30+ recommended) with obs-websocket enabled
-- `ffmpeg`/`ffprobe` on `PATH` (recommended for thumbnails; `ffplay` also
-  plays custom sounds; built-in WAV sounds work without ffmpeg)
+- **FFmpeg** (the installer downloads it; `ffprobe`/`ffplay` are recommended for
+  thumbnails and custom sounds; built-in WAV sounds work without ffmpeg)
+- OBS Studio 28+ is **optional legacy only** (not required for built-in capture)
 
-## OBS setup
+## Built-in capture settings
 
-1. Install OBS Studio.
+By default Clippiz uses the built-in FFmpeg capture backend. Configure it in
+Clippiz **Settings**:
+
+- `capture_engine`: `builtin` (default) or `obs` (legacy OBS backend)
+- `buffer_seconds`: replay buffer length in seconds (default `60`; stop clears
+  the buffer)
+- `capture_fps`: desktop capture frame rate (default `60`)
+- `capture_bitrate_kbps`: video bitrate in kbps (default `12000`)
+- `capture_audio_device`: optional DirectShow playback/loopback device name
+  for desktop audio (default `""`, no desktop audio)
+- `capture_mic_device`: optional DirectShow microphone device name (default
+  `""`, no microphone)
+
+Audio devices are DirectShow names. List them on Windows with:
+
+```powershell
+ffmpeg -list_devices true -f dshow -i dummy
+```
+
+Enter the device name (or `audio=<name>`) in Settings. The built-in backend
+captures the desktop video with optional audio and microphone, saves clips as
+timestamped MP4 files in the Clips folder, and clears the replay buffer when
+capture is stopped.
+
+## Legacy OBS backend (optional)
+
+OBS Studio is only needed if you explicitly choose OBS Studio (legacy) in
+Settings (`capture_engine` = `obs`).
+
+1. Install OBS Studio (or pass `-InstallObs` to `windows\install.ps1`).
 2. Enable the WebSocket server in OBS:
    **Tools → WebSocket Server Settings → Enable WebSocket server**.
    The default port is `4455`; set a password if you want one.
@@ -33,8 +63,8 @@ buffer.
      folder**.
 4. Configure your OBS scene, game/window/display capture, audio sources, and
    encoder settings as usual. These are controlled by OBS, not Clippiz.
-5. In Clippiz **Settings**, set the OBS host (`127.0.0.1`), port (`4455`), and
-   WebSocket password.
+5. In Clippiz **Settings**, select **OBS Studio (legacy)** and set the OBS host
+   (`127.0.0.1`), port (`4455`), and WebSocket password.
 
 Clippiz can start OBS automatically (with `--minimize-to-tray`) if it is not
 running and `auto_launch_obs` is enabled. It searches common install paths or
@@ -50,9 +80,10 @@ windows\install.cmd
 
 It runs `windows\install.ps1`, which:
 
-1. Downloads and installs missing **Python 3.12** (python.org), **OBS Studio**
-   (official GitHub release), and **FFmpeg** (gyan.dev, SHA-256 verified)
-   directly. Python is installed per-user; OBS Studio may show a UAC prompt.
+1. Downloads and installs missing **Python 3.12** (python.org) and **FFmpeg**
+   (gyan.dev, SHA-256 verified) directly. Python is installed per-user.
+   **OBS Studio is not installed by default**; pass `-InstallObs` to also
+   install OBS (official GitHub release, may show a UAC prompt).
 2. Copies Clippiz into `%LOCALAPPDATA%\Programs\Clippiz` (your clips/config
    stay in `Videos\Clippiz` and `%LOCALAPPDATA%\Clippiz`).
 3. Creates a private `.venv` and installs PySide6, websocket-client and pip.
@@ -63,15 +94,16 @@ Options when running from PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\install.ps1
-powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoObs -NoFfmpeg
+powershell -ExecutionPolicy Bypass -File windows\install.ps1 -InstallObs
+powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoFfmpeg
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -StartWithWindows
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoLaunch -NoDesktopShortcut
 ```
 
-It needs internet access for the official Python/OBS/FFmpeg downloads and
-PyPI packages, but does **not** require winget or App Installer. The installer
-does not modify OBS internals: after install, enable OBS's WebSocket server
-and Replay Buffer once (steps below).
+It needs internet access for the official Python/FFmpeg downloads (and OBS if
+`-InstallObs` is used) and PyPI packages, but does **not** require winget or
+App Installer. Built-in capture works immediately after install: open Clippiz
+and click **Start Capture**.
 
 ### Build a single installer EXE
 
@@ -89,10 +121,11 @@ dist\windows\ClippizInstaller.exe
 ```
 
 The generated EXE is standalone for the app files, but the target PC still
-needs internet access for the Python/OBS/FFmpeg downloads and PyPI packages
-(no winget required). `dist\windows\ClippizInstaller.ps1` and
-`ClippizInstaller.cmd` are left alongside as fallbacks if you prefer not to use
-the EXE. The installer is not code-signed yet, so SmartScreen may warn.
+needs internet access for the Python/FFmpeg downloads and PyPI packages (OBS is
+optional and installed only with `-InstallObs`; no winget required).
+`dist\windows\ClippizInstaller.ps1` and `ClippizInstaller.cmd` are left
+alongside as fallbacks if you prefer not to use the EXE. The installer is not
+code-signed yet, so SmartScreen may warn.
 
 ## Run from source
 
@@ -110,7 +143,9 @@ Start hidden in the system tray:
 .venv\Scripts\python windows\run_clippiz.py --minimized
 ```
 
-Command-line save (connects to OBS, sends Save Replay Buffer, exits):
+Command-line save (works with the legacy OBS backend; for built-in capture,
+use the app's Save Clip button, tray action, or global hotkey while capture is
+running):
 
 ```powershell
 .venv\Scripts\python windows\run_clippiz.py save
@@ -129,9 +164,11 @@ powershell -ExecutionPolicy Bypass -File windows\build_windows.ps1
 
 This uses PyInstaller to create `dist\windows\Clippiz.exe`. The executable is
 windowed (no console), uses `windows\clippiz.ico`, and bundles the Clippiz
-SVG/sounds and shared category logic. OBS Studio is still required on the
-target machine. For the one-step installer that also sets up Python/OBS/
-FFmpeg and shortcuts, use `windows\install.cmd` or `build_installer.ps1` above.
+SVG/sounds and shared category logic. OBS Studio is only required on the
+target machine if you use the legacy OBS backend; FFmpeg is required for
+built-in capture. For the one-step installer that also sets up Python/FFmpeg
+and shortcuts (with optional `-InstallObs`), use `windows\install.cmd` or
+`build_installer.ps1` above.
 
 ## Data and configuration
 
@@ -139,7 +176,7 @@ FFmpeg and shortcuts, use `windows\install.cmd` or `build_installer.ps1` above.
 - Thumbnail cache: `%LOCALAPPDATA%\Clippiz\cache\thumbs`
 - Clips: `%USERPROFILE%\Videos\Clippiz` by default (configurable)
 - Environment overrides: `CLIPPIZ_WIN_DATA_DIR`, `CLIPPIZ_WIN_CLIPS_DIR`,
-  `CLIPPIZ_OBS_PATH`
+  `CLIPPIZ_FFMPEG_PATH`, `CLIPPIZ_OBS_PATH`
 
 `auto_categorize` defaults to `true` in `config.json`; set it to `false` (or
 uncheck the Settings box) to keep all clips directly in the clips folder.
@@ -149,34 +186,41 @@ for this MVP. Do not share that file.
 ## Features in this MVP
 
 - Save Clip button, tray action, global hotkey, and `save` CLI command
-- Start/Stop OBS Replay Buffer from the gallery or tray
+  (legacy OBS backend)
+- Built-in FFmpeg capture backend: Start/Stop desktop capture with a rolling
+  segment replay buffer; clips saved as timestamped MP4 files
+- Optional legacy OBS Studio backend (OBS WebSocket + Replay Buffer)
 - Clip gallery with thumbnails, duration/size/date, category filtering,
   moving clips, and deleting clips/categories
 - **Automatic game/app categories (on by default):** when you save a clip
   from the app, tray, or global hotkey, Clippiz checks the foreground window
-  and moves the OBS-saved clip into a category created for that game/app
+  and moves the saved clip into a category created for that game/app
   (e.g. `VALORANT-Win64-Shipping.exe` + title `Valorant` → `Valorant/`,
   `javaw.exe` + `Minecraft* 1.21` → `Minecraft 1.21/`). Opening Clippiz,
   Explorer, or the taskbar keeps the last remembered game. Disable it with
   **Auto-categorize clips by foreground game/app** in Settings.
 - Built-in Qt Multimedia player (with external-player fallback button)
 - Clip-saved sounds (`chime`, `pop`, `success`, custom file, off)
-- OBS auto-launch and connection settings
+- OBS auto-launch and connection settings (legacy backend only)
 - Dark theme and SVG logo shared with the Linux app
 
 ## Current limitations
 
-- Requires OBS Studio; there is no native Windows capture engine yet.
-- Replay duration, capture sources, audio devices, encoder/quality, and output
-  path are configured in OBS, not in Clippiz.
-- Specific-app/game capture uses OBS scenes/sources (not niri's Dynamic Cast
-  Target).
+- Built-in capture records the desktop (with optional desktop/mic audio)
+  rather than a per-game or per-window source; specific-app capture is
+  available through the optional legacy OBS backend.
+- Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); stopping
+  capture clears the replay buffer.
+- Legacy OBS replay duration, capture sources, audio devices, encoder/quality,
+  and output path are configured in OBS, not in Clippiz.
 - Auto-categorization only moves files saved inside Clippiz's configured clips
-  folder from a UI/tray/hotkey save. Make OBS's Replay Buffer Directory match
-  the Clips folder setting (see OBS setup above) so saved clips are organized
-  automatically; `run_clippiz.py save` leaves the clip wherever OBS saved it.
-- Live OBS/Windows capture, hotkeys, tray, and built-in playback still need
-  verification on a real Windows machine.
+  folder from a UI/tray/hotkey save. Built-in clips are saved directly to the
+  Clips folder; if using legacy OBS, make OBS's Replay Buffer Directory match
+  the Clips folder setting so saved clips are organized automatically.
+  `run_clippiz.py save` only works with the legacy OBS backend and leaves the
+  clip wherever OBS saved it; built-in capture is saved from the running app.
+- Live built-in capture, legacy OBS capture, Windows hotkeys, tray, and
+  built-in playback still need verification on a real Windows machine.
 - No installer/MSI or code-signed exe yet; only the PyInstaller build script.
 
 ## Tests

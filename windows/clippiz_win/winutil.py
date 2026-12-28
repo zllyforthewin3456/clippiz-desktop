@@ -171,14 +171,11 @@ def run_hidden(
 
 
 def popen_hidden(cmd: list[str], **kwargs) -> subprocess.Popen:
-    return subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=hidden_creationflags(),
-        **kwargs,
-    )
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
+    kwargs.setdefault("stdout", subprocess.DEVNULL)
+    kwargs.setdefault("stderr", subprocess.DEVNULL)
+    kwargs.setdefault("creationflags", hidden_creationflags())
+    return subprocess.Popen(cmd, **kwargs)
 
 
 def open_path(path: Path) -> None:
@@ -226,6 +223,64 @@ def find_obs_executable(configured: str = "") -> Path | None:
     for candidate in roots:
         if candidate.is_file():
             return candidate
+    return None
+
+
+def find_ffmpeg_executable(configured: str = "") -> Path | None:
+    """Find ffmpeg from an explicit path, env var, PATH, or Clippiz install."""
+    raw = (configured or "").strip()
+    if not raw:
+        raw = os.environ.get("CLIPPIZ_FFMPEG_PATH", "").strip()
+    if raw:
+        candidate = Path(os.path.expandvars(os.path.expanduser(raw)))
+        if candidate.is_dir():
+            for name in ("ffmpeg.exe", "ffmpeg"):
+                nested = candidate / name
+                if nested.is_file():
+                    return nested
+            return None
+        if candidate.is_file():
+            return candidate
+        return None
+
+    for name in ("ffmpeg", "ffmpeg.exe"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+
+    candidates: list[Path] = []
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        base = Path(local)
+        candidates.append(
+            base / "Programs" / "Clippiz" / "tools" / "ffmpeg" / "bin" / "ffmpeg.exe"
+        )
+        candidates.append(base / "Microsoft" / "WinGet" / "Links" / "ffmpeg.exe")
+    for env_name, suffix in (
+        ("ProgramFiles", Path("ffmpeg") / "bin" / "ffmpeg.exe"),
+        ("ProgramFiles(x86)", Path("ffmpeg") / "bin" / "ffmpeg.exe"),
+    ):
+        base = os.environ.get(env_name, "").strip()
+        if base:
+            candidates.append(Path(base) / suffix)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def find_sibling_tool(ffmpeg_executable: Path | str | None, name: str) -> Path | None:
+    """Find another ffmpeg tool (ffprobe/ffplay) next to ffmpeg or on PATH."""
+    if ffmpeg_executable:
+        ffmpeg = Path(ffmpeg_executable)
+        suffix = ".exe" if ffmpeg.suffix.lower() == ".exe" else ""
+        sibling = ffmpeg.with_name(name + suffix)
+        if sibling.is_file():
+            return sibling
+    for candidate_name in (name, name + ".exe"):
+        found = shutil.which(candidate_name)
+        if found:
+            return Path(found)
     return None
 
 

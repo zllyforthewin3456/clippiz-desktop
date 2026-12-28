@@ -32,12 +32,15 @@ class WindowsInstallerTests(unittest.TestCase):
             "# __CLIPPIZ_EMBEDDED_PAYLOAD__",
             "FromBase64String",
             "StartWithWindows",
-            "NoObs",
+            "InstallObs",
             "NoFfmpeg",
             "NoLaunch",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, script)
+        self.assertNotIn("-NoObs", script)
+        # OBS is opt-in; built-in capture is the default.
+        self.assertIn("if (-not $InstallObs)", script)
         self.assertEqual(script.count("# __CLIPPIZ_EMBEDDED_PAYLOAD__"), 1)
         # The installer must not depend on winget.
         self.assertNotIn("Install-WingetPackage", script)
@@ -75,6 +78,9 @@ class WindowsInstallerTests(unittest.TestCase):
                 self.assertIn(needle, builder)
         # auto-category module is inside clippiz_win and copied recursively.
         self.assertTrue((WINDOWS_DIR / "clippiz_win" / "auto_category.py").is_file())
+        # Built-in capture backend modules are inside clippiz_win too.
+        self.assertTrue((WINDOWS_DIR / "clippiz_win" / "native_capture.py").is_file())
+        self.assertTrue((WINDOWS_DIR / "clippiz_win" / "backend.py").is_file())
 
     def test_icon_is_valid_multi_size_ico(self) -> None:
         ico = (WINDOWS_DIR / "clippiz.ico").read_bytes()

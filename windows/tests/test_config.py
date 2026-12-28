@@ -18,6 +18,12 @@ class ConfigTests(unittest.TestCase):
 
     def test_defaults_and_normalization(self) -> None:
         cfg = config.normalize_config({})
+        self.assertEqual(cfg["capture_engine"], "builtin")
+        self.assertEqual(cfg["buffer_seconds"], 60)
+        self.assertEqual(cfg["capture_fps"], 60)
+        self.assertEqual(cfg["capture_bitrate_kbps"], 12000)
+        self.assertEqual(cfg["capture_audio_device"], "")
+        self.assertEqual(cfg["capture_mic_device"], "")
         self.assertEqual(cfg["obs_host"], "127.0.0.1")
         self.assertEqual(cfg["obs_port"], 4455)
         self.assertEqual(cfg["hotkey"], "Ctrl+Shift+S")
@@ -30,6 +36,12 @@ class ConfigTests(unittest.TestCase):
         )
 
         raw = {
+            "capture_engine": " OBS ",
+            "buffer_seconds": "120",
+            "capture_fps": 30,
+            "capture_bitrate_kbps": 9000,
+            "capture_audio_device": '  "Speakers (Realtek)"  ',
+            "capture_mic_device": "Microphone",
             "obs_host": "  localhost  ",
             "obs_port": "99999",
             "obs_password": 123,
@@ -41,6 +53,12 @@ class ConfigTests(unittest.TestCase):
             "save_sound_file": "",
         }
         cfg = config.normalize_config(raw)
+        self.assertEqual(cfg["capture_engine"], "obs")
+        self.assertEqual(cfg["buffer_seconds"], 120)
+        self.assertEqual(cfg["capture_fps"], 30)
+        self.assertEqual(cfg["capture_bitrate_kbps"], 9000)
+        self.assertEqual(cfg["capture_audio_device"], "Speakers (Realtek)")
+        self.assertEqual(cfg["capture_mic_device"], "Microphone")
         self.assertEqual(cfg["obs_host"], "localhost")
         self.assertEqual(cfg["obs_port"], 4455)
         self.assertEqual(cfg["obs_password"], "")
@@ -50,6 +68,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["hotkey"], "Ctrl+Alt+Shift+F9")
         # custom without a file falls back to the default built-in sound
         self.assertEqual(cfg["save_sound"], "chime")
+
+        invalid = config.normalize_config(
+            {
+                "capture_engine": "bogus",
+                "buffer_seconds": 1,
+                "capture_fps": 999,
+                "capture_bitrate_kbps": 10,
+            }
+        )
+        self.assertEqual(invalid["capture_engine"], "builtin")
+        self.assertEqual(invalid["buffer_seconds"], 60)
+        self.assertEqual(invalid["capture_fps"], 60)
+        self.assertEqual(invalid["capture_bitrate_kbps"], 12000)
 
         bad_hotkey = config.normalize_config({"hotkey": "not a hotkey"})
         self.assertEqual(bad_hotkey["hotkey"], "Ctrl+Shift+S")

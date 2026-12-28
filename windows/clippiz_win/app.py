@@ -5,19 +5,19 @@ import argparse
 import sys
 
 from . import __version__, config
-from .controller import ObsController
+from .backend import create_controller
 from .obs import ObsError
 
 
 def _run_save_cli() -> int:
     cfg = config.load_config()
-    controller = ObsController()
+    controller = create_controller(cfg)
     try:
         saved_path = controller.save(cfg)
         if saved_path:
             print(f"Saved clip: {saved_path}")
         else:
-            print("Save requested in OBS.")
+            print("Save requested.")
         return 0
     except ObsError as exc:
         print(f"Clippiz: {exc}", file=sys.stderr)
@@ -29,7 +29,7 @@ def _run_save_cli() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="clippiz",
-        description="Clippiz — local game clipping software for Windows (OBS-backed).",
+        description="Clippiz — local game clipping software for Windows.",
     )
     parser.add_argument(
         "--version",
@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         choices=["save"],
-        help="Optional command: 'save' sends one Save Replay Buffer request",
+        help="Optional command: 'save' saves one clip from the active/replay buffer",
     )
     args = parser.parse_args(argv)
 
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
 
     window = MainWindow(start_timers=True)
     app.aboutToQuit.connect(window._teardown_hotkey)
-    app.aboutToQuit.connect(window.controller.disconnect)
+    app.aboutToQuit.connect(lambda: window.controller.disconnect())
     if not args.minimized or not window.tray_available:
         window.show()
     return int(app.exec())

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -36,12 +35,14 @@ def play_save_sound(sound: str, custom_file: str = "") -> bool:
     path = sound_path(sound, custom_file)
     if path is None:
         return False
-    ffplay = shutil.which("ffplay")
-    if ffplay:
+    ffplay_path = winutil.find_sibling_tool(
+        winutil.find_ffmpeg_executable(), "ffplay"
+    )
+    if ffplay_path is not None:
         try:
             winutil.popen_hidden(
                 [
-                    ffplay,
+                    str(ffplay_path),
                     "-nodisp",
                     "-autoexit",
                     "-loglevel",

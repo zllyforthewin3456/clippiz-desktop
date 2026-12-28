@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -140,9 +139,11 @@ def _duration_for(path: Path, stat: os.stat_result) -> Optional[float]:
 
 
 def probe_duration(path: Path) -> Optional[float]:
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
+    ffmpeg_exe = winutil.find_ffmpeg_executable()
+    ffprobe_path = winutil.find_sibling_tool(ffmpeg_exe, "ffprobe")
+    if ffprobe_path is None:
         return None
+    ffprobe = str(ffprobe_path)
     try:
         result = winutil.run_hidden(
             [
@@ -268,9 +269,10 @@ def thumbnail_path(
     target = Path(thumbs_dir) / f"{key}.jpg"
     if target.is_file() and target.stat().st_size > 0:
         return target
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
+    ffmpeg_path = winutil.find_ffmpeg_executable()
+    if ffmpeg_path is None:
         return None
+    ffmpeg = str(ffmpeg_path)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
