@@ -312,8 +312,8 @@ def after_boot():
         win._open_settings()
         sw = win._settings_win
         assert sw is not None, "settings window did not open"
-        if sw._view_stack.get_pages().get_n_items() != 8:
-            fail("settings should have 8 top tabs")
+        if sw._view_stack.get_pages().get_n_items() != 9:
+            fail("settings should have 9 top tabs")
         if sw._view_stack.get_visible_child_name() != "capture":
             fail("settings should open on the Capture tab")
         first_page = sw._view_stack.get_pages().get_item(0)
@@ -321,6 +321,14 @@ def after_boot():
             fail("settings tabs should use the dark blue dot symbol")
         if not sw._view_switcher.has_css_class("clippiz-settings-tabs"):
             fail("settings tab switcher style class missing")
+        sw._view_stack.set_visible_child_name("apps")
+        if sw._view_stack.get_visible_child_name() != "apps":
+            fail("could not switch to the Apps tab")
+        sw._open_profile_dialog()
+        if sw._profile_dialog is None:
+            fail("app profile dialog did not open")
+        else:
+            sw._profile_dialog.close()
         sw._view_stack.set_visible_child_name("storage")
         if sw._view_stack.get_visible_child_name() != "storage":
             fail("could not switch to the Storage tab")
@@ -343,6 +351,20 @@ def after_boot():
         sw._max_clips_row.set_value(500)
         sw._free_space_row.set_value(2)
         sw._autostart_row.set_active(True)
+        sw._auto_categorize_row.set_active(True)
+        sw._name_template_row.set_text("{app} {date}")
+        sw._profiles_enabled_row.set_active(True)
+        sw._profiles.append(
+            config.normalize_app_profile(
+                {
+                    "name": "Game",
+                    "match_app_id": "game*",
+                    "category": "Gameplay",
+                    "fps": 30,
+                }
+            )
+        )
+        sw._rebuild_profile_rows()
         custom_sound = paths.ROOT / "custom_sound.mp3"
         custom_sound.write_bytes(b"ID3 fake mp3 sample")
         if not sw._set_custom_sound_path(str(custom_sound)):
@@ -379,6 +401,12 @@ def check_done():
         assert cfg["retention_days"] == 30, cfg["retention_days"]
         assert cfg["max_clips"] == 500, cfg["max_clips"]
         assert cfg["min_free_space_gb"] == 2, cfg["min_free_space_gb"]
+        assert cfg["auto_categorize"] is True, cfg["auto_categorize"]
+        assert cfg["clip_name_template"] == "{app} {date}", cfg["clip_name_template"]
+        assert cfg["app_profiles_enabled"] is True
+        assert len(cfg["app_profiles"]) == 1, cfg["app_profiles"]
+        assert cfg["app_profiles"][0]["name"] == "Game", cfg["app_profiles"][0]
+        assert cfg["app_profiles"][0]["fps"] == 30, cfg["app_profiles"][0]
         binds = paths.NIRI_BINDS_FILE.read_text(encoding="utf-8")
         assert "Ctrl+Alt+F10 {" in binds, binds
         assert str(paths.ENTRYPOINT) in binds, binds

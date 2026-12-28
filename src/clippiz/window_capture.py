@@ -43,6 +43,8 @@ class WindowInfo:
     app_id: str
     title: str
     pid: int = 0
+    focused: bool = False
+    focus_timestamp: int = 0
 
 
 def _niri_bin() -> str:
@@ -85,9 +87,9 @@ def window_label(info: WindowInfo) -> str:
     return title or app or f"Window {info.id}"
 
 
-def list_windows() -> list[WindowInfo]:
+def list_windows(timeout: float = 5.0) -> list[WindowInfo]:
     """Return currently open niri application windows, sorted by app/title."""
-    data = _niri_json(["windows"])
+    data = _niri_json(["windows"], timeout=timeout)
     if not isinstance(data, list):
         raise WindowCaptureError("niri returned unexpected window data")
     windows: list[WindowInfo] = []
@@ -104,18 +106,48 @@ def list_windows() -> list[WindowInfo]:
             pid = int(item.get("pid") or 0)
         except (TypeError, ValueError):
             pid = 0
+        try:
+            focus_timestamp = int(item.get("focus_timestamp") or 0)
+        except (TypeError, ValueError):
+            focus_timestamp = 0
         windows.append(
             WindowInfo(
                 id=window_id,
                 app_id=str(item.get("app_id") or "").strip(),
                 title=str(item.get("title") or "").strip(),
                 pid=pid,
+                focused=bool(item.get("is_focused")),
+                focus_timestamp=max(0, focus_timestamp),
             )
         )
     windows.sort(
         key=lambda w: (w.app_id.casefold(), w.title.casefold(), w.id)
     )
     return windows
+
+
+def query_focused_window(
+    timeout: float = 1.0,
+) -> tuple[Optional[WindowInfo], bool]:
+    """Return (focused_window, ok).
+
+    ``ok`` is False when niri could not be queried (missing binary, timeout,
+    invalid JSON), distinguishing a failure from a successful empty result.
+    """
+    try:
+        windows = list_windows(timeout=timeout)
+    except WindowCaptureError:
+        return None, False
+    for window in windows:
+        if window.focused:
+            return window, True
+    return None, True
+
+
+def focused_window(timeout: float = 1.0) -> Optional[WindowInfo]:
+    """Return the currently focused niri window, or None if unavailable."""
+    window, _ok = query_focused_window(timeout=timeout)
+    return window
 
 
 def resolve_window(

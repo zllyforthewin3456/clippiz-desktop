@@ -9,12 +9,14 @@ import json
 import os
 import re
 import shutil
+import string
 import tempfile
 import time
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, Optional
 
-from . import paths
+from . import categories, paths
 
 APP_NAME = "Clippiz"
 HOTKEY_DEFAULT = "Mod+Shift+S"
@@ -135,6 +137,21 @@ PLAYER_STATE_CONFIG_KEYS = {
 
 SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
 
+# Per-app intelligence: clip naming placeholders and profile overrides.
+CLIP_NAME_TEMPLATE_FIELDS = ("app", "title", "date", "time", "profile")
+APP_PROFILE_MAX_COUNT = 40
+APP_PROFILE_OVERRIDE_KEYS = (
+    "fps",
+    "buffer_seconds",
+    "bitrate_kbps",
+    "encoder",
+    "codec",
+    "audio_output",
+    "audio_mic",
+    "audio_output_device",
+    "audio_input_device",
+)
+
 DEFAULTS: dict = {
     # niri keybinding that triggers a replay save (niri syntax).
     "hotkey": HOTKEY_DEFAULT,
@@ -188,6 +205,13 @@ DEFAULTS: dict = {
     "gallery_sort": "newest",
     "gallery_filter": "__all__",
     "autostart_tray": False,
+    # Per-app intelligence based on the focused niri window.
+    "auto_categorize": False,
+    # Empty keeps gpu-screen-recorder's own filename. Placeholders:
+    # {app}, {title}, {date}, {time}, {profile}.
+    "clip_name_template": "",
+    "app_profiles_enabled": True,
+    "app_profiles": [],
 }
 
 QUALITY_PRESETS = ["medium", "high", "very_high", "ultra"]
@@ -229,6 +253,8 @@ RESTART_KEYS = (
         "gallery_sort",
         "gallery_filter",
         "autostart_tray",
+        "auto_categorize",
+        "clip_name_template",
     }
     - PLAYER_HOTKEY_CONFIG_KEYS
     - PLAYER_STATE_CONFIG_KEYS
@@ -299,6 +325,179 @@ def _bool(value: object, default: bool) -> bool:
         if lowered in ("0", "false", "no", "off"):
             return False
     return default
+
+
+def _bool_or_none(value: object) -> Optional[bool]:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    return None
+
+
+def _int_or_none(value: object, low: int, high: int) -> Optional[int]:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(low, min(high, number))
+
+
+def _audio_device_or_none(value: object) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = _audio_device(value, "")
+    return cleaned or None
+
+
+def _is_unsafe_text_codepoint(codepoint: int) -> bool:
+    return (
+        codepoint < 32
+        or 127 <= codepoint <= 159
+        or codepoint in (0x061C, 0x200E, 0x200F)
+        or 0x202A <= codepoint <= 0x202E
+        or 0x2066 <= codepoint <= 0x2069
+    )
+
+
+def _clean_match_text(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    # Bound work on malformed/oversized config strings before filtering.
+    sample = value[: limit * 4]
+    if "\x00" in sample:
+        return ""
+    cleaned = "".join(
+        ch for ch in sample if not _is_unsafe_text_codepoint(ord(ch))
+    )
+    return cleaned.strip()[:limit].strip()
+
+
+def validate_clip_name_template(value: object) -> str:
+    """Validate a clip filename template, returning its trimmed text."""
+    if not isinstance(value, str):
+        raise ValueError("Clip filename template must be text")
+    if len(value) > 400:
+        raise ValueError(
+            "Clip filename template is too long (maximum 160 characters)"
+        )
+    text = value.strip()
+    if not text:
+        return ""
+    if len(text) > 160:
+        raise ValueError(
+            "Clip filename template is too long (maximum 160 characters)"
+        )
+    if "/" in text or "\\" in text or "\x00" in text or any(
+        ord(ch) < 32 for ch in text
+    ):
+        raise ValueError(
+            "Clip filename template cannot contain /, \\ or control characters"
+        )
+    try:
+        parsed = list(string.Formatter().parse(text))
+    except ValueError as exc:
+        raise ValueError(
+            "Clip filename template has unbalanced or invalid braces"
+        ) from exc
+    for literal, field, spec, conversion in parsed:
+        if literal and ("{" in literal or "}" in literal):
+            raise ValueError(
+                "Clip filename template braces must wrap a placeholder name"
+            )
+        if field is None:
+            continue
+        if not field:
+            raise ValueError("Clip filename template placeholder needs a name")
+        if field not in CLIP_NAME_TEMPLATE_FIELDS:
+            choices = ", ".join(
+                "{" + name + "}" for name in CLIP_NAME_TEMPLATE_FIELDS
+            )
+            raise ValueError(
+                f"Unknown clip filename placeholder {{{field}}}; use {choices}"
+            )
+        if spec or conversion:
+            raise ValueError(
+                "Clip filename template placeholders cannot use format specs"
+            )
+    return text
+
+
+def normalize_app_profile(raw: object) -> Optional[dict[str, Any]]:
+    """Validate one per-app profile; return a normalized dict or None."""
+    if not isinstance(raw, dict):
+        return None
+    match_app_id = _clean_match_text(raw.get("match_app_id"), 128)
+    match_title = _clean_match_text(raw.get("match_title"), 256)
+    if not match_app_id and not match_title:
+        return None
+    name = (
+        _clean_match_text(raw.get("name"), 64)
+        or match_app_id[:64].strip()
+        or match_title[:64].strip()
+    )
+    category = _clean_match_text(raw.get("category"), 64)
+    if category:
+        try:
+            category = categories.validate_category_name(category)
+        except ValueError:
+            category = ""
+
+    encoder = raw.get("encoder")
+    if encoder not in ("gpu", "cpu"):
+        encoder = None
+    codec = raw.get("codec")
+    if codec not in ("h264", "hevc", "av1"):
+        codec = None
+    if encoder is None and codec is not None:
+        # A codec alone is ambiguous about hardware vs software; only keep it
+        # when an encoder override accompanies it.
+        codec = None
+    if encoder == "cpu":
+        codec = "h264"
+
+    return {
+        "name": name,
+        "match_app_id": match_app_id,
+        "match_title": match_title,
+        "category": category,
+        "fps": _int_or_none(raw.get("fps"), 15, 240),
+        "buffer_seconds": _int_or_none(raw.get("buffer_seconds"), 2, 86400),
+        "bitrate_kbps": _int_or_none(raw.get("bitrate_kbps"), 500, 200000),
+        "encoder": encoder,
+        "codec": codec,
+        "audio_output": _bool_or_none(raw.get("audio_output")),
+        "audio_mic": _bool_or_none(raw.get("audio_mic")),
+        "audio_output_device": _audio_device_or_none(
+            raw.get("audio_output_device")
+        ),
+        "audio_input_device": _audio_device_or_none(
+            raw.get("audio_input_device")
+        ),
+    }
+
+
+def normalize_app_profiles(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    profiles: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        if index >= APP_PROFILE_MAX_COUNT * 4:
+            break
+        profile = normalize_app_profile(item)
+        if profile is not None:
+            profiles.append(profile)
+        if len(profiles) >= APP_PROFILE_MAX_COUNT:
+            break
+    return profiles
 
 
 def normalize_config(raw: object) -> dict:
@@ -430,6 +629,18 @@ def normalize_config(raw: object) -> dict:
         filt = "__all__"
     cfg["gallery_filter"] = filt.strip() if filt not in ("__all__", "__favorites__", "") else filt
     cfg["autostart_tray"] = _bool(cfg.get("autostart_tray"), False)
+
+    cfg["auto_categorize"] = _bool(cfg.get("auto_categorize"), False)
+    try:
+        cfg["clip_name_template"] = validate_clip_name_template(
+            cfg.get("clip_name_template")
+        )
+    except ValueError:
+        cfg["clip_name_template"] = ""
+    cfg["app_profiles_enabled"] = _bool(
+        cfg.get("app_profiles_enabled"), True
+    )
+    cfg["app_profiles"] = normalize_app_profiles(cfg.get("app_profiles"))
 
     return cfg
 

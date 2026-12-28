@@ -72,12 +72,29 @@ installation; the app itself makes no network calls.
   falls back to an external player. New cards slide in with a short stagger,
   previews fade in when ready, and hover/focus states give lightweight
   feedback.
-- **Clip categories**: create categories from the gallery, filter with All
-  clips / Uncategorized / category chips, and use **Move** on any clip card to
-  move it between categories or back to Uncategorized. Selecting a category
-  reveals **Rename** and **Delete** actions; deleting moves any clips inside to
-  Uncategorized instead of deleting them. Category folders live under `clips/`;
-  name collisions get a ` (2)` suffix and never overwrite a clip.
+- **Clip categories**: create categories from the gallery (with optional color
+  and icon), filter with All clips / Uncategorized / category chips, and use
+  **Move** on any clip card or **drag a clip thumbnail onto a category chip**
+  (or Uncategorized) to move it. Dragging a selected card moves all selected
+  clips. Color/icon styles are stored in `config/category_meta.json`, shown on
+  chips and clip badges, editable via the **Style** button, and preserved
+  through rename (removed with the category on delete). Selecting a category
+  reveals **Style**, **Rename**, and **Delete** actions; deleting moves any
+  clips inside to Uncategorized instead of deleting them. Category folders
+  live under `clips/`; name collisions get a ` (2)` suffix and never overwrite
+  a clip.
+- **Per-app intelligence**: reads the focused niri window (`is_focused`) when
+  saving. Optional **Auto-categorize clips by app** puts each clip in a
+  category named after the focused app/game (or a profile's category), and a
+  filename template with `{app}`, `{title}`, `{date}`, `{time}` and
+  `{profile}` placeholders renames new clips safely (collision suffix ` (2)`,
+  no overwrite, unsafe characters stripped). Per-app **profiles** match by app
+  ID wildcard (e.g. `minecraft*`) and/or window-title text, and automatically
+  override FPS, replay buffer length, bitrate, encoder/codec, desktop audio,
+  microphone, and audio devices while that app is focused. Profile switches
+  restart capture (Portal may ask for the screen again); Clippiz's own
+  settings/gallery windows are ignored so opening them does not switch
+  profiles.
 - **Clip-saved sound**: a short sound plays after every successful save (gallery
   button, CLI, or hotkey). Choose **Chime**, **Pop**, **Success**, **Custom
   MP3 / audio file**, or **Off** in **Settings → Sounds**, with **Choose…**,
@@ -87,8 +104,8 @@ installation; the app itself makes no network calls.
 - **Dark UI theme**: near-black surfaces, a rounded app logo in the top-left
   of the gallery/player/Settings headers, and dark-blue highlights for
   selected chips, primary buttons, focus rings, cards, and player controls.
-- **Tabbed settings window**: tabs across the top for Capture, Encoding, Audio,
-  Sounds, Hotkey, Player, Storage and About instead of one long scrolling list.
+- **Tabbed settings window**: tabs across the top for Capture, Apps, Encoding,
+  Audio, Sounds, Hotkey, Player, Storage and About instead of one long scrolling list.
   Capture source (Portal picker recommended, or direct monitor), replay buffer
   length, FPS, cursor, encoder
   (GPU H.264 / HEVC / AV1, CPU H.264), quality vs CBR bitrate, desktop audio
@@ -364,6 +381,17 @@ only; changing only the hotkey does not restart capture.
   with a one-time admin authentication so direct monitor capture does not
   prompt on every start); replay buffer seconds (2–3600 in UI), FPS (15–240),
   record cursor.
+- **Apps**: enable **Auto-categorize clips by app**, set a **Clip filename
+  template** (placeholders `{app}`, `{title}`, `{date}`, `{time}`, `{profile}`;
+  leave empty to keep gsr's filename), enable/disable **per-app profiles**,
+  and add/edit/delete profiles. Each profile matches by **App ID** (supports
+  `*` wildcards, case-insensitive) and/or **Window title contains** text;
+  the first matching profile wins. Optional overrides cover category, FPS,
+  replay buffer length, bitrate, encoder/codec, desktop audio, microphone, and
+  output/input audio device; 0 or “Use global” inherits the main tabs. A
+  matching profile is applied automatically when that app is focused (capture
+  restarts and `status` shows the active profile plus effective capture
+  values). Changing only naming/categorization does not restart capture.
 - **Encoding**: GPU — H.264 / HEVC / AV1, CPU — H.264 (x264). If
   `gsr --info` does not report a codec it is marked unavailable. Rate control:
   **Auto (constant quality)** with quality preset, or **CBR** with bitrate in
@@ -463,8 +491,9 @@ src/clippiz/              application package
   player_state.py         private per-clip resume positions (config/player_positions.json)
   settings.py             GTK4/libadwaita settings window
   tray.py                 StatusNotifierItem system tray icon (green dot while recording)
-  window_capture.py       niri window listing + Dynamic Cast Target binding
-  categories.py           clip category folders and safe clip moves
+  window_capture.py       niri window listing + focused window + Dynamic Cast Target binding
+  app_intelligence.py     per-app profile matching, clip naming templates, auto-categories
+  categories.py           clip category folders, safe moves, color/icon metadata
   sounds.py               built-in clip-saved sounds and async playback
   maintenance.py          clip retention + low-disk-space warnings
   favorites.py            persistent favorite-clip markers (config/favorites.json)
@@ -475,6 +504,7 @@ src/clippiz/              application package
 vendor/usr/bin/           vendored gpu-screen-recorder 6.2.4 + helpers + man pages
 third_party/gpu-screen-recorder/  corresponding source + Arch build files + SOURCE.md
 config/config.json        settings (created on first run)
+config/category_meta.json category color/icon styles (created when styled)
 config/portal_token       portal restore token created by gsr after a picker session
 clips/                    saved clips (MP4)
 integrations/niri-binds.kdl  generated niri hotkey binds file
@@ -507,7 +537,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 81 tests run in ~80 seconds; all artifacts stay under `tests/tmp/` and are
+- 94 tests run in ~85 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
@@ -539,14 +569,20 @@ cd /path/to/clippiz-source-checkout
   player hotkeys, volume, playback speed, frame stepping, loop, resume,
   remembered geometry/fullscreen, media info, and process cleanup under Xvfb; `test_window_capture.py` tests window listing/dynamic
   cast binding, daemon success + selected-window-closed stop, non-dynamic
-  picker rejection, missing-window no-spawn, and Settings source selector /
-  refresh / unavailable window / persistence under Xvfb; `test_tray.py` checks
+  picker rejection, missing-window no-spawn, Settings source selector /
+  refresh / unavailable window / persistence under Xvfb, and per-app profile
+  switching + auto-category/naming end-to-end; `test_app_intelligence.py`
+  covers template/config/profile validation, focused-window parsing, safe
+  naming/category organization, collision handling and symlink/path-traversal
+  refusal; `test_tray.py` checks
   plain/recording tray icons and exercises StatusNotifierItem registration,
   title/icon updates, click activation, and daemon tray state transitions
-  under isolated `dbus-run-session` buses; `test_library.py` checks category validation,
-  create/move/collision behavior, sound files/config and sound-player spawning;
-  `test_library_ui.py` exercises category chips, category badges, filtering,
-  moving clips, and the move/new-category dialogs under Xvfb.
+  under isolated `dbus-run-session` buses; `test_library.py` checks category
+  validation, create/move/collision behavior, color/icon metadata
+  persistence/rename/delete, sound files/config and sound-player spawning;
+  `test_library_ui.py` exercises category chips, styled chips/badges,
+  filtering, moving clips, drag payload/drop handling,
+  style/new-category/move dialogs, and metadata preservation under Xvfb.
 - `tests/fake_engine.py` is the shared fake gpu-screen-recorder (handles
   `--info`/`--version`/`--list-monitors` probes, emits the portal-ready log
   line, serves the IPC `save-replay` request and writes a fake clip).

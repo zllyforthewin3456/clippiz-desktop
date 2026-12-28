@@ -140,6 +140,60 @@ class CategoryTests(unittest.TestCase):
         self.assertTrue((self.clips / "Weird").is_dir())
 
 
+    def test_category_style_metadata(self) -> None:
+        meta_path = self.root / "config" / "category_meta.json"
+        self.assertEqual(categories.load_category_meta(meta_path), {})
+        self.assertEqual(
+            categories.category_style({}, "Funny"),
+            (categories.DEFAULT_CATEGORY_COLOR, categories.DEFAULT_CATEGORY_ICON),
+        )
+        self.assertTrue(categories.set_category_meta("Funny", "green", "game", meta_path))
+        self.assertTrue(meta_path.is_file())
+        self.assertEqual(meta_path.stat().st_mode & 0o777, 0o600)
+        meta = categories.load_category_meta(meta_path)
+        self.assertEqual(meta["Funny"], {"color": "green", "icon": "game"})
+        self.assertEqual(categories.category_style(meta, "Funny"), ("green", "game"))
+        self.assertEqual(
+            categories.category_icon_name("game"), "applications-games-symbolic"
+        )
+        self.assertEqual(categories.category_icon_name("missing"), "folder-symbolic")
+
+        with self.assertRaises(ValueError):
+            categories.set_category_meta("Funny", "url(javascript:1)", "game", meta_path)
+        with self.assertRaises(ValueError):
+            categories.set_category_meta("Funny", "green", "not-an-icon", meta_path)
+        with self.assertRaises(ValueError):
+            categories.set_category_meta("../escape", "green", "game", meta_path)
+
+        # Rename moves the style; delete removes it.
+        self.assertTrue(categories.rename_category_meta("Funny", "Hilarious", meta_path))
+        meta = categories.load_category_meta(meta_path)
+        self.assertNotIn("Funny", meta)
+        self.assertEqual(meta["Hilarious"], {"color": "green", "icon": "game"})
+        self.assertTrue(categories.delete_category_meta("Hilarious", meta_path))
+        self.assertEqual(categories.load_category_meta(meta_path), {})
+
+        # Invalid JSON/entries are ignored safely.
+        meta_path.write_text("{ broken", encoding="utf-8")
+        self.assertEqual(categories.load_category_meta(meta_path), {})
+        meta_path.write_text(
+            '{"../bad": {"color": "green"}, "Good": {"color": "green"},'
+            ' "Bad": {"color": "url(x)", "icon": "nope"}, "Empty": {}}',
+            encoding="utf-8",
+        )
+        meta = categories.load_category_meta(meta_path)
+        self.assertIn("Good", meta)
+        self.assertNotIn("../bad", meta)
+        self.assertNotIn("Bad", meta)
+        self.assertNotIn("Empty", meta)
+
+        # Clearing style removes the category entry.
+        meta_path.unlink()
+        categories.set_category_meta("Funny", "red", "star", meta_path)
+        categories.set_category_meta("Funny", "", "", meta_path)
+        self.assertEqual(categories.load_category_meta(meta_path), {})
+
+
 class SoundTests(unittest.TestCase):
     def setUp(self) -> None:
         TESTS_TMP.mkdir(parents=True, exist_ok=True)

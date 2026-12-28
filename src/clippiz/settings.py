@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, autostart, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
+from . import __version__, app_intelligence, autostart, categories, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -48,6 +48,9 @@ class SettingsWindow(Adw.Window):
         self._closed = False
         self._custom_sound_file = ""
         self._kms_granting = False
+        self._profiles: list[dict] = []
+        self._profile_widgets: list[Gtk.Widget] = []
+        self._profile_dialog: Optional[Adw.Window] = None
 
         self._encoder_ids: list[str] = []
         self._encoder_available: dict[str, bool] = {}
@@ -501,6 +504,78 @@ class SettingsWindow(Adw.Window):
             player_group.add(row)
             self._player_hotkey_rows[action] = row
 
+        # -- Per-app intelligence -----------------------------------------
+        apps_group = Adw.PreferencesGroup()
+        apps_group.set_title("Per-app intelligence")
+        apps_group.set_description(
+            "Uses the focused niri window when a clip is saved. If niri is "
+            "unavailable, clips keep their normal location and filename."
+        )
+        self._auto_categorize_row = Adw.SwitchRow()
+        self._auto_categorize_row.set_title("Auto-categorize clips by app")
+        self._auto_categorize_row.set_subtitle(
+            "Save clips into a category named after the focused app/game, or "
+            "the matching profile's Category override."
+        )
+        apps_group.add(self._auto_categorize_row)
+
+        self._name_template_row = Adw.EntryRow()
+        self._name_template_row.set_title("Clip filename template")
+        self._name_template_row.set_show_apply_button(False)
+        apps_group.add(self._name_template_row)
+
+        template_hint_label = Gtk.Label(
+            label=(
+                "Placeholders: {app}, {title}, {date}, {time}, {profile}. "
+                "Leave empty to keep the recorder's filename. Unsafe characters "
+                "are removed automatically."
+            )
+        )
+        template_hint_label.set_xalign(0.0)
+        template_hint_label.set_wrap(True)
+        template_hint_label.set_margin_top(4)
+        template_hint_label.set_margin_bottom(4)
+        template_hint_label.set_margin_start(12)
+        template_hint_label.set_margin_end(12)
+        template_hint_label.add_css_class("dim")
+        template_hint_row = Adw.PreferencesRow()
+        template_hint_row.set_activatable(False)
+        template_hint_row.set_selectable(False)
+        template_hint_row.set_child(template_hint_label)
+        apps_group.add(template_hint_row)
+
+        profiles_group = Adw.PreferencesGroup()
+        profiles_group.set_title("App profiles")
+        profiles_group.set_description(
+            "Match by app ID (case-insensitive, * wildcards allowed) and/or "
+            "window title text. The first matching profile wins. Matching "
+            "profiles switch capture settings automatically; changing profile "
+            "restarts capture and may ask for the portal screen again."
+        )
+        self._profiles_group = profiles_group
+        self._profiles_enabled_row = Adw.SwitchRow()
+        self._profiles_enabled_row.set_title("Enable per-app profiles")
+        self._profiles_enabled_row.set_subtitle(
+            "Automatically apply the matching profile's FPS, buffer, bitrate, "
+            "encoder, and audio overrides."
+        )
+        profiles_group.add(self._profiles_enabled_row)
+
+        add_profile_row = Adw.ActionRow()
+        add_profile_row.set_title("Add app profile")
+        add_profile_row.set_subtitle(
+            "Create settings for a specific game or application."
+        )
+        self._add_profile_btn = Gtk.Button(label="Add…")
+        self._add_profile_btn.set_valign(Gtk.Align.CENTER)
+        self._add_profile_btn.add_css_class("flat")
+        self._add_profile_btn.set_tooltip_text("Add a per-app profile")
+        self._add_profile_btn.connect(
+            "clicked", lambda *_: self._open_profile_dialog()
+        )
+        add_profile_row.add_suffix(self._add_profile_btn)
+        profiles_group.add(add_profile_row)
+
         # -- Clips / output ----------------------------------------------
         output_group = Adw.PreferencesGroup()
         output_group.set_title("Clips")
@@ -591,6 +666,7 @@ class SettingsWindow(Adw.Window):
         self._view_stack.set_hexpand(True)
         sections = (
             ("capture", "Capture", (capture_group,)),
+            ("apps", "Apps", (apps_group, profiles_group)),
             ("encoding", "Encoding", (encoding_group,)),
             ("audio", "Audio", (audio_group,)),
             ("sounds", "Sounds", (sound_group,)),
@@ -746,6 +822,21 @@ class SettingsWindow(Adw.Window):
             self._free_space_row, int(cfg.get("min_free_space_gb") or 0)
         )
         self._autostart_row.set_active(bool(cfg.get("autostart_tray", False)))
+        self._auto_categorize_row.set_active(
+            bool(cfg.get("auto_categorize", False))
+        )
+        self._name_template_row.set_text(
+            str(cfg.get("clip_name_template") or "")
+        )
+        self._profiles_enabled_row.set_active(
+            bool(cfg.get("app_profiles_enabled", True))
+        )
+        self._profiles = [
+            dict(profile)
+            for profile in (cfg.get("app_profiles") or [])
+            if isinstance(profile, dict)
+        ]
+        self._rebuild_profile_rows()
         self._loading_settings = False
 
     @staticmethod
@@ -754,6 +845,365 @@ class SettingsWindow(Adw.Window):
             if choice_id == value:
                 return index
         return 0
+
+    # ---------------------------------------------------- per-app profiles
+    def _rebuild_profile_rows(self) -> None:
+        if not hasattr(self, "_profiles_group"):
+            return
+        for widget in self._profile_widgets:
+            try:
+                self._profiles_group.remove(widget)
+            except Exception:  # noqa: BLE001 - widget already gone
+                pass
+        self._profile_widgets = []
+        if not self._profiles:
+            empty_row = Adw.ActionRow()
+            empty_row.set_title("No app profiles yet")
+            empty_row.set_subtitle(
+                "Click Add… to create settings for a game or application."
+            )
+            empty_row.set_activatable(False)
+            self._profiles_group.add(empty_row)
+            self._profile_widgets.append(empty_row)
+            return
+        for index, profile in enumerate(self._profiles):
+            row = Adw.ActionRow()
+            row.set_title(str(profile.get("name") or "App profile"))
+            row.set_subtitle(app_intelligence.profile_summary(profile))
+            buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            buttons.set_valign(Gtk.Align.CENTER)
+            edit_btn = Gtk.Button(label="Edit")
+            edit_btn.add_css_class("flat")
+            edit_btn.set_tooltip_text("Edit this app profile")
+            edit_btn.connect(
+                "clicked", lambda _b, i=index: self._open_profile_dialog(i)
+            )
+            delete_btn = Gtk.Button(label="Delete")
+            delete_btn.add_css_class("flat")
+            delete_btn.set_tooltip_text("Remove this app profile")
+            delete_btn.connect(
+                "clicked", lambda _b, i=index: self._delete_profile(i)
+            )
+            buttons.append(edit_btn)
+            buttons.append(delete_btn)
+            row.add_suffix(buttons)
+            self._profiles_group.add(row)
+            self._profile_widgets.append(row)
+
+    def _delete_profile(self, index: int) -> None:
+        if not (0 <= index < len(self._profiles)):
+            return
+        removed = self._profiles.pop(index)
+        self._rebuild_profile_rows()
+        self._toast(
+            f"Removed app profile “{removed.get('name') or 'profile'}” — "
+            "click Apply to save",
+            3500,
+        )
+
+    def _open_profile_dialog(self, index: Optional[int] = None) -> None:
+        editing = (
+            index is not None and 0 <= index < len(self._profiles)
+        )
+        profile = dict(self._profiles[index]) if editing else {}
+
+        dialog = Adw.Window()
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_title(
+            "Edit app profile" if editing else "Add app profile"
+        )
+        dialog.set_default_size(660, 700)
+        dialog.set_size_request(520, 480)
+        self._profile_dialog = dialog
+
+        header = Adw.HeaderBar()
+        header.set_title_widget(
+            Gtk.Label(
+                label="Edit app profile" if editing else "Add app profile"
+            )
+        )
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        save_btn = Gtk.Button(label="Save profile")
+        save_btn.add_css_class("suggested-action")
+        header.pack_end(save_btn)
+
+        banner = Adw.Banner()
+        banner.set_revealed(False)
+
+        page = Adw.PreferencesPage()
+        page.set_vexpand(True)
+        page.set_hexpand(True)
+
+        match_group = Adw.PreferencesGroup()
+        match_group.set_title("Match")
+        match_group.set_description(
+            "Case-insensitive. App ID supports * wildcards; title matches "
+            "part of the window title. At least one is required."
+        )
+        name_entry = Adw.EntryRow()
+        name_entry.set_title("Profile name (optional)")
+        name_entry.set_text(str(profile.get("name") or ""))
+        name_entry.set_show_apply_button(False)
+        match_group.add(name_entry)
+
+        app_entry = Adw.EntryRow()
+        app_entry.set_title("App ID match (e.g. steam* or minecraft)")
+        app_entry.set_text(str(profile.get("match_app_id") or ""))
+        app_entry.set_show_apply_button(False)
+        match_group.add(app_entry)
+
+        title_entry = Adw.EntryRow()
+        title_entry.set_title("Window title contains")
+        title_entry.set_text(str(profile.get("match_title") or ""))
+        title_entry.set_show_apply_button(False)
+        match_group.add(title_entry)
+
+        category_entry = Adw.EntryRow()
+        category_entry.set_title("Category override (optional)")
+        category_entry.set_text(str(profile.get("category") or ""))
+        category_entry.set_show_apply_button(False)
+        match_group.add(category_entry)
+        page.add(match_group)
+
+        override_group = Adw.PreferencesGroup()
+        override_group.set_title("Overrides")
+        override_group.set_description(
+            "Zero or Use global inherits the main setting from the other tabs."
+        )
+        fps_spin = self._make_spin_row(
+            "FPS override",
+            "0 = use global FPS.",
+            int(profile.get("fps") or 0),
+            0,
+            240,
+            1,
+            15,
+        )
+        override_group.add(fps_spin)
+        buffer_spin = self._make_spin_row(
+            "Replay buffer override",
+            "Seconds; 0 = use global buffer length.",
+            int(profile.get("buffer_seconds") or 0),
+            0,
+            86400,
+            5,
+            30,
+        )
+        override_group.add(buffer_spin)
+        bitrate_spin = self._make_spin_row(
+            "Bitrate override",
+            "Kilobits per second; 0 = use global bitrate.",
+            int(profile.get("bitrate_kbps") or 0),
+            0,
+            200000,
+            500,
+            1000,
+        )
+        override_group.add(bitrate_spin)
+
+        encoder_ids: list[Optional[str]] = [None] + [
+            choice["id"] for choice in config.ENCODER_CHOICES
+        ]
+        encoder_labels = ["Use global encoder"] + [
+            choice["label"] for choice in config.ENCODER_CHOICES
+        ]
+        encoder_row = Adw.ComboRow()
+        encoder_row.set_title("Encoder override")
+        encoder_row.set_subtitle("Also selects the H.264/HEVC/AV1 codec.")
+        encoder_row.set_model(Gtk.StringList.new(encoder_labels))
+        selected_encoder = 0
+        if profile.get("encoder"):
+            try:
+                current_id = config.encoder_choice_id(profile)
+            except Exception:  # noqa: BLE001
+                current_id = None
+            if current_id in encoder_ids:
+                selected_encoder = encoder_ids.index(current_id)
+        encoder_row.set_selected(selected_encoder)
+        override_group.add(encoder_row)
+
+        audio_output_row = Adw.ComboRow()
+        audio_output_row.set_title("Desktop audio override")
+        audio_output_row.set_model(
+            Gtk.StringList.new(["Use global setting", "On", "Off"])
+        )
+        audio_output_value = profile.get("audio_output")
+        audio_output_row.set_selected(
+            0 if audio_output_value is None else (1 if audio_output_value else 2)
+        )
+        override_group.add(audio_output_row)
+
+        audio_mic_row = Adw.ComboRow()
+        audio_mic_row.set_title("Microphone override")
+        audio_mic_row.set_model(
+            Gtk.StringList.new(["Use global setting", "On", "Off"])
+        )
+        audio_mic_value = profile.get("audio_mic")
+        audio_mic_row.set_selected(
+            0 if audio_mic_value is None else (1 if audio_mic_value else 2)
+        )
+        override_group.add(audio_mic_row)
+
+        output_device_choices: list[tuple[Optional[str], str]] = [
+            (None, "Use global setting")
+        ] + list(self._audio_output_devices)
+        current_output_device = profile.get("audio_output_device")
+        if current_output_device and not any(
+            cid == current_output_device
+            for cid, _label in output_device_choices
+        ):
+            output_device_choices.append(
+                (current_output_device, f"{current_output_device} (saved / custom)")
+            )
+        output_device_row = Adw.ComboRow()
+        output_device_row.set_title("Desktop audio device override")
+        output_device_row.set_model(
+            Gtk.StringList.new(
+                [label for _cid, label in output_device_choices]
+            )
+        )
+        output_device_row.set_selected(
+            next(
+                (
+                    idx
+                    for idx, (cid, _label) in enumerate(output_device_choices)
+                    if cid == current_output_device
+                ),
+                0,
+            )
+        )
+        override_group.add(output_device_row)
+
+        input_device_choices: list[tuple[Optional[str], str]] = [
+            (None, "Use global setting")
+        ] + list(self._audio_input_devices)
+        current_input_device = profile.get("audio_input_device")
+        if current_input_device and not any(
+            cid == current_input_device
+            for cid, _label in input_device_choices
+        ):
+            input_device_choices.append(
+                (current_input_device, f"{current_input_device} (saved / custom)")
+            )
+        input_device_row = Adw.ComboRow()
+        input_device_row.set_title("Microphone device override")
+        input_device_row.set_model(
+            Gtk.StringList.new([label for _cid, label in input_device_choices])
+        )
+        input_device_row.set_selected(
+            next(
+                (
+                    idx
+                    for idx, (cid, _label) in enumerate(input_device_choices)
+                    if cid == current_input_device
+                ),
+                0,
+            )
+        )
+        override_group.add(input_device_row)
+        page.add(override_group)
+
+        def fail(message: str) -> None:
+            banner.set_title(message)
+            banner.set_revealed(True)
+
+        def tri_value(selected: int) -> Optional[bool]:
+            if selected == 1:
+                return True
+            if selected == 2:
+                return False
+            return None
+
+        def save_profile(*_args: Any) -> None:
+            banner.set_revealed(False)
+            category_text = category_entry.get_text().strip()
+            if category_text:
+                try:
+                    category_text = categories.validate_category_name(
+                        category_text
+                    )
+                except ValueError as exc:
+                    fail(str(exc))
+                    return
+            if not app_entry.get_text().strip() and not title_entry.get_text().strip():
+                fail("Enter an app ID match or window title text.")
+                return
+            enc_idx = int(encoder_row.get_selected())
+            encoder_id = (
+                encoder_ids[enc_idx] if 0 <= enc_idx < len(encoder_ids) else None
+            )
+            encoder_choice = next(
+                (
+                    choice
+                    for choice in config.ENCODER_CHOICES
+                    if choice["id"] == encoder_id
+                ),
+                None,
+            )
+            out_idx = int(output_device_row.get_selected())
+            in_idx = int(input_device_row.get_selected())
+            raw = {
+                "name": name_entry.get_text(),
+                "match_app_id": app_entry.get_text(),
+                "match_title": title_entry.get_text(),
+                "category": category_text,
+                "fps": int(round(fps_spin.get_value())) or None,
+                "buffer_seconds": int(round(buffer_spin.get_value())) or None,
+                "bitrate_kbps": int(round(bitrate_spin.get_value())) or None,
+                "encoder": encoder_choice["encoder"] if encoder_choice else None,
+                "codec": encoder_choice["codec"] if encoder_choice else None,
+                "audio_output": tri_value(int(audio_output_row.get_selected())),
+                "audio_mic": tri_value(int(audio_mic_row.get_selected())),
+                "audio_output_device": (
+                    output_device_choices[out_idx][0]
+                    if 0 <= out_idx < len(output_device_choices)
+                    else None
+                ),
+                "audio_input_device": (
+                    input_device_choices[in_idx][0]
+                    if 0 <= in_idx < len(input_device_choices)
+                    else None
+                ),
+            }
+            normalized = config.normalize_app_profile(raw)
+            if normalized is None:
+                fail("Enter a valid app ID or window title match.")
+                return
+            if editing and index is not None and 0 <= index < len(self._profiles):
+                self._profiles[index] = normalized
+            else:
+                if len(self._profiles) >= config.APP_PROFILE_MAX_COUNT:
+                    fail(
+                        f"Maximum {config.APP_PROFILE_MAX_COUNT} app profiles reached."
+                    )
+                    return
+                self._profiles.append(normalized)
+            self._rebuild_profile_rows()
+            dialog.close()
+            self._toast(
+                f"App profile “{normalized['name']}” ready — click Apply to save",
+                3500,
+            )
+
+        save_btn.connect("clicked", save_profile)
+
+        def on_close(*_args: Any) -> bool:
+            if self._profile_dialog is dialog:
+                self._profile_dialog = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        content.append(banner)
+        content.append(page)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(content)
+        dialog.set_content(toolbar)
+        dialog.present()
 
     # --------------------------------------------------- recording source UI
     def _window_mode(self) -> bool:
@@ -1039,6 +1489,18 @@ class SettingsWindow(Adw.Window):
         cfg["max_clips"] = int(round(self._max_clips_row.get_value()))
         cfg["min_free_space_gb"] = int(round(self._free_space_row.get_value()))
         cfg["autostart_tray"] = bool(self._autostart_row.get_active())
+
+        cfg["auto_categorize"] = bool(self._auto_categorize_row.get_active())
+        try:
+            cfg["clip_name_template"] = config.validate_clip_name_template(
+                self._name_template_row.get_text()
+            )
+        except ValueError as exc:
+            raise ValueError(f"Clip filename template: {exc}") from exc
+        cfg["app_profiles_enabled"] = bool(
+            self._profiles_enabled_row.get_active()
+        )
+        cfg["app_profiles"] = [dict(profile) for profile in self._profiles]
 
         # Raises ValueError with a useful message if invalid.
         cfg["hotkey"] = config.validate_hotkey(self._hotkey_row.get_text())

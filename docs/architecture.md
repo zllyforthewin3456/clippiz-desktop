@@ -25,7 +25,7 @@ buffer.  Everything lives inside the project folder.
 | File | Responsibility |
 |---|---|
 | `src/clippiz/paths.py` | Resolves all paths from `ROOT`. `ROOT` defaults to the project folder but honors `CLIPPIZ_ROOT`; `ENTRYPOINT` stays the real `clippiz` launcher (overridable with `CLIPPIZ_ENTRYPOINT` for system packages) so niri binds and daemon spawning work under test isolation. `CLIPPIZ_VENDOR_PACKAGE=1` reads vendored gsr from the read-only package root for AUR/system installs. `child_env()` redirects `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` into `config/xdg` and `cache/xdg` for gsr. Config, logs and runtime directories are restricted to mode `0700`; config/token/daemon/gsr log files are tightened to `0600`. `prepare_portal_tokens()` removes empty/oversized/symlinked portal token leftovers; `portal_token_ready(mode)` reports whether a valid token is saved. |
-| `src/clippiz/config.py` | `DEFAULTS`, `normalize_config`, `validate_hotkey`, `load_config` (creates defaults, backs up corrupt JSON as `config.broken-*.json`), `save_config` (atomic temp file + rename), `ENCODER_CHOICES`, quality labels, `RESTART_KEYS`. |
+| `src/clippiz/config.py` | `DEFAULTS`, `normalize_config`, `validate_hotkey`, `validate_clip_name_template` (`{app}`, `{title}`, `{date}`, `{time}`, `{profile}`; rejects unknown/unbalanced placeholders and `/`/`\\`/control chars), `normalize_app_profile`/`normalize_app_profiles` (validated matcher patterns and typed overrides; max 40), `load_config` (creates defaults, backs up corrupt JSON as `config.broken-*.json`), `save_config` (atomic temp file + rename), `ENCODER_CHOICES`, quality labels, `RESTART_KEYS`. |
 | `src/clippiz/gsr.py` | `build_command(cfg)` (pure function -> argv), probes (`--info`, `--list-monitors`, `--version`), `kms_server_has_capability()` (parses `getcap` for effective `cap_sys_admin`), `grant_kms_server_capability()` (`pkexec setcap cap_sys_admin+ep <gsr-kms-server>` for one-time direct-monitor permission), `save_replay()` speaking gsr's IPC protocol, log append reader and error-line extractor. |
 | `src/clippiz/niri.py` | Renders/writes `integrations/niri-binds.kdl` (inside project) and reports whether the user's niri config (read-only, via `XDG_CONFIG_HOME` or `~/.config`) includes it. Never writes to the niri config. |
 | `src/clippiz/daemon.py` | `CaptureDaemon`: single-instance lock, Unix socket server, gsr process supervision, state machine, save/reload/restart/shutdown commands, notifications. |
@@ -33,16 +33,17 @@ buffer.  Everything lives inside the project folder.
 | `src/clippiz/cli.py` | `argparse` CLI: `gui` (default), `daemon`, `start-daemon`, `stop-daemon`, `save`, `status`, `reload`, `restart`, `include-line`, `hotkey-status`, `clips`, `encoders`, `doctor`. |
 | `src/clippiz/gallery.py` | `GalleryWindow`: header/status bar/hotkey banner, category chips + New category dialog, clip FlowBox cards (category badge, Move dialog), ffmpeg thumbnails, opens `player.PlayerWindow` for playback (external ffplay/mpv/xdg-open fallback), delete confirmation, save button, settings launcher, status polling. |
 | `src/clippiz/theme.py` | Shared dark theme installed at application CSS priority: forces libadwaita dark color scheme and overrides named colors (`window_bg_color` near-black `#070a0f`, card/dialog/popover shades, dark-blue accent `#1f4b80`) plus header/logo/button/row/focus styles; `make_app_logo(size)` renders `src/clippiz/assets/clippiz.svg` scaled to a rounded clipped frame for the top-left header corner. |
-| `src/clippiz/window_capture.py` | niri Specific App/Game helpers: `list_windows()` parses `niri msg --json windows`; `resolve_window()` matches saved id then unique app_id/title; `find_window()` checks availability; `list_casts()`/`dynamic_casts()` inspect `niri msg --json casts`; `bind_dynamic_cast_window(window_id)` requires a dynamic cast (rejects monitor/static window picker selections), runs `niri msg action set-dynamic-cast-window --id <id>`, and verifies the cast target; raises `WindowCaptureError` with UI explanation when niri is unavailable. |
+| `src/clippiz/window_capture.py` | niri Specific App/Game helpers: `list_windows(timeout)` parses `niri msg --json windows` including `is_focused`; `focused_window(timeout)` returns the focused window (or `None` if unavailable); `resolve_window()` matches saved id then unique app_id/title; `find_window()` checks availability; `list_casts()`/`dynamic_casts()` inspect `niri msg --json casts`; `bind_dynamic_cast_window(window_id)` requires a dynamic cast (rejects monitor/static window picker selections), runs `niri msg action set-dynamic-cast-window --id <id>`, and verifies the cast target; raises `WindowCaptureError` with UI explanation when niri is unavailable. |
+| `src/clippiz/app_intelligence.py` | Pure per-app logic: `find_profile()` matches the first profile by case-insensitive app-id `fnmatch` wildcard and/or title substring; `effective_config()` overlays profile overrides (FPS, buffer, bitrate, encoder/codec, audio toggles/devices) onto the normalized base config; `render_clip_name()` renders validated templates with sanitized single-component values and preserves the clip suffix; `organize_saved_clip()` moves a freshly saved clip into an app/profile category and/or renames it with collision-safe ` (2)` suffixes, refusing symlinks, paths outside `clips/`, and overwrites. `is_self_window()` ignores Clippiz's own windows (`app.clippiz.Clippiz` / `clippiz`). |
 | `src/clippiz/favorites.py` | Persists starred clips as clips-relative keys in `config/favorites.json` (atomic, mode `0600`); prunes missing/invalid keys and remaps keys on clip moves/renames. |
 | `src/clippiz/autostart.py` | Optional XDG autostart entry (`$XDG_CONFIG_HOME/autostart/clippiz.desktop`) running `<ENTRYPOINT> gui --minimized`; enabled/disabled by Settings → About. |
 | `src/clippiz/maintenance.py` | Storage retention and disk-space warnings: scans regular clip files in `clips/` and one-level category folders, enforces `retention_days` / `max_clips` limits, and reports low-disk warnings for the gallery/daemon; never removes category folders, symlinks, or non-video files. |
-| `src/clippiz/categories.py` | One-level categories as folders inside `clips/`: validate names (no separators/dots/control chars, max 48), list/create/rename categories (`rename_category` refuses existing names), `delete_category` (moves all files to Uncategorized with collision-safe names, refuses non-file entries, then rmdir), and `move_clip()` with no-overwrite ` (2)` collision naming. Clip `category` is the parent folder name or `""` for uncategorized root clips. |
+| `src/clippiz/categories.py` | One-level categories as folders inside `clips/`: validate names (no separators/dots/control chars, max 48), list/create/rename categories (`rename_category` refuses existing names), `delete_category` (moves all files to Uncategorized with collision-safe names, refuses non-file entries, then rmdir), and `move_clip()` with no-overwrite ` (2)` collision naming. Clip `category` is the parent folder name or `""` for uncategorized root clips. Also stores optional curated color/icon metadata in `config/category_meta.json` (mode 0600, atomic, validated against fixed palettes, max 200 entries) with `load/save/set/delete/rename_category_meta` and `category_style()`. |
 | `src/clippiz/sounds.py` | Built-in clip-saved WAV samples under `src/clippiz/assets/sounds/`, custom audio-file validation (`validate_custom_sound_file`, absolute path + supported audio extension), and `play_save_sound(name, custom_path)`: built-ins choose `pw-play`/`paplay`/`ffplay`/`canberra-gtk-play`; custom files prefer `ffplay -nodisp` for MP3 support. Spawns asynchronously with a reaper thread, never raises; `CLIPPIZ_NO_SOUND=1` disables it. |
 | `src/clippiz/tray.py` | `TrayService`: StatusNotifierItem over the session D-Bus (run by the daemon). Renders plain/recording-with-green-dot ARGB32 icon pixmaps via Cairo, registers with `org.kde.StatusNotifierWatcher` (re-registering if the watcher appears later), exposes SNI properties/signals, and calls the daemon's gallery-open callback on `Activate`. Also exports `/MenuBar` (`com.canonical.dbusmenu`) with **Open Clippiz** and **Quit Clippiz** items for right-click; `Event("clicked")` dispatches to activate/quit callbacks. Disabled by `CLIPPIZ_NO_TRAY=1`. |
 | `src/clippiz/player.py` | `PlayerWindow`: built-in GTK4 clip player. `probe_media()` uses `ffprobe` for duration/audio/geometry/fps/codecs; `ffmpeg -readrate <speed>` decodes raw RGBA frames (max 960x540) wrapped in `Gdk.MemoryTexture`; audio-only `ffplay -nodisp -volume <n> -af atempo=…` runs in step. Controls cover play/pause, ±10 s skip, frame stepping, playback speed (0.25×–2×), loop, draggable progress bar, time, volume slider, mute, fullscreen, media info and optional/configurable keyboard shortcuts (`player_hotkeys_enabled`, `player_hotkey_*`). Player volume/mute, window size/fullscreen are persisted via `player_volume`, `player_muted`, `player_width`, `player_height`, `player_fullscreen`; per-clip resume positions live in `player_state.py`. |
 | `src/clippiz/player_state.py` | Private per-clip resume position store (`config/player_positions.json`, mode 0600, atomic writes, max 500 entries); near-start/near-end positions are ignored; cleared at natural end. |
-| `src/clippiz/settings.py` | `SettingsWindow`: Adw preferences groups for capture (including a **Direct monitor permission** row that shows `gsr-kms-server` capability status and a **Grant…** button running `pkexec setcap` in a worker thread), encoding, audio, sounds (clip-saved sound combo including Custom MP3, custom-file Choose…/Clear rows using `Gtk.FileDialog`, Play preview), hotkey, player shortcuts, clips, reset; validates and applies changes via `config.save_config` + `niri.write_binds` + daemon `reload` (or offline fallback). |
+| `src/clippiz/settings.py` | `SettingsWindow`: tabbed Adw preferences groups for capture (including a **Direct monitor permission** row that shows `gsr-kms-server` capability status and a **Grant…** button running `pkexec setcap` in a worker thread), per-app intelligence (auto-categorize switch, filename template, profile list with Add/Edit/Delete modal editor), encoding, audio, sounds (clip-saved sound combo including Custom MP3, custom-file Choose…/Clear rows using `Gtk.FileDialog`, Play preview), hotkey, player shortcuts, clips/storage, about/reset; validates and applies changes via `config.save_config` + `niri.write_binds` + daemon `reload` (or offline fallback). |
 
 ## Processes
 
@@ -109,6 +110,20 @@ fails cleanly while stopped.
   - startup error markers (`desktop portal capture failed`, `gsr_capture_start
     failed`, `kms server died`, `failed to setup pipewire`, …) move state to
     `error` and stop gsr;
+  - when `auto_categorize`, a filename template, or enabled app profiles are
+    configured, the watcher tracks the focused niri window (or the stable target
+    in Specific App/Game mode) and caches the last non-Clippiz context so
+    opening Settings/gallery does not change profiles. Transient niri lookup
+    failures leave the current profile/capture untouched, and profile restarts
+    are deferred while a save is in progress and revalidated against the exact
+    capture process/generation. A changed matching profile must stay stable for
+    ~1 s before the watcher restarts capture with the profile's effective
+    config; `start_capture()` resolves the profile synchronously for the
+    initial launch, and `status` reports `active_profile` plus effective
+    `fps`/`buffer_seconds`/`encoder`/`codec`;
+  - on save the daemon snapshots the current app context before calling gsr,
+    then `organize_saved_clip()` renames/categorizes the returned file (errors
+    are logged and the original clip path is kept);
   - unexpected exit after ≥3 s uptime restarts automatically up to 3 times in
     120 s, otherwise state becomes `error` with the extracted error line.
     Recovery uses a capture generation so a delayed watcher restart cannot
@@ -128,8 +143,8 @@ One JSON object per line; reply is `{"ok": true, "data": {...}}` or
 
 | Command | `data` | Result `data` |
 |---|---|---|
-| `status` | – | state, message, last_error, last_clip, gsr_pid, uptime, save_in_progress, hotkey, capture_source, capture_mode, capture_window_id, capture_window_app_id, capture_window_title, buffer_seconds, fps, encoder, codec, failures_recent, shutting_down |
-| `save` | optional `{"seconds": N, "restart_replay": bool}` | `{"path", "filename", "size", "saved_at"}`; rejected while `shutting_down` |
+| `status` | – | state, message, last_error, last_clip, gsr_pid, uptime, save_in_progress, hotkey, capture_source, capture_mode, capture_window_id, capture_window_app_id, capture_window_title, buffer_seconds, fps, encoder, codec, active_profile, portal_token_saved, failures_recent, shutting_down (buffer/fps/encoder/codec reflect the active profile) |
+| `save` | optional `{"seconds": N, "restart_replay": bool}` | `{"path", "filename", "size", "saved_at", "app_id", "profile"}`; rejected while `shutting_down` |
 | `reload` | – | `{"changed": [...], "hotkey_changed": bool, "restarted": bool}` |
 | `restart` | – | `{"restarting": true}` (also resumes from `stopped`) |
 | `stop-capture` | – | `{"stopped": true}`; rejects while a save is in progress |
@@ -214,6 +229,10 @@ Defaults written on first load:
 | `audio_input_device` | `"default_input"` | input source name, or `default_input` |
 | `gallery_search` / `gallery_sort` / `gallery_filter` | `""` / `"newest"` / `"__all__"` | persisted gallery search text, sort mode and active category/favorites filter (never restart capture) |
 | `autostart_tray` | `false` | XDG autostart entry for hidden tray startup (never restarts capture) |
+| `auto_categorize` | `false` | put saved clips into a category from the focused app (or matching profile `category`); never restarts capture |
+| `clip_name_template` | `""` | optional safe filename template with `{app}`, `{title}`, `{date}`, `{time}`, `{profile}`; empty keeps gsr's filename; never restarts capture |
+| `app_profiles_enabled` | `true` | enable automatic per-app profile switching (restarts capture on change) |
+| `app_profiles` | `[]` | ordered list of profiles (`name`, `match_app_id` wildcard, `match_title` substring, optional `category`, and overrides `fps`, `buffer_seconds`, `bitrate_kbps`, `encoder`, `codec`, `audio_output`, `audio_mic`, `audio_output_device`, `audio_input_device`); first match wins; normalized/validated and capped at 40; changes restart capture |
 
 Invalid values are normalized silently; invalid hotkeys fall back to the
 default.  Writes use a temp file in `config/` + `fsync` + atomic rename.
@@ -252,10 +271,15 @@ Only the main thread touches GTK widgets.
   calls `categories.move_clip`; moved files get fresh metadata/thumbnail cache
   entries (collision-safe names; old cache entries removed). Selecting a
   category shows **Rename**/**Delete** buttons: rename calls
-  `categories.rename_category` (updates active filter and prunes old metadata
-  cache keys), delete opens a `Gtk.AlertDialog` confirmation and calls
-  `categories.delete_category` (clips move to Uncategorized, then the folder is
-  removed; active filter resets to All).
+  `categories.rename_category` (updates active filter, category style metadata
+  and prunes old metadata cache keys), delete opens a `Gtk.AlertDialog`
+  confirmation and calls `categories.delete_category` (clips move to
+  Uncategorized, then the folder and its style are removed; active filter
+  resets to All). Category chips render their icon/color and accept clip drops;
+  clip thumbnails are `Gtk.DragSource`s (selected cards drag all selected
+  clips) whose validated internal JSON payload is handled by the chip's
+  `Gtk.DropTarget`. New category and Style dialogs edit the validated palette
+  color/icon metadata; badges use the same color classes.
 - **Save**: button click spawns a worker calling `client.request("save",
   timeout=240)` (starting the daemon if offline first unless
   `CLIPPIZ_NO_AUTOSTART=1`), disables the button, shows a spinner/label,
@@ -407,18 +431,25 @@ deleted after each test):
   rejection, and missing-window refusal without spawning gsr; an Xvfb Settings
   test switching Full Screen ↔ Specific App/Game, listing/refreshing windows,
   clearing a vanished selection with a clear warning, rejecting Apply, and
-  persisting/restoring the chosen window.
+  persisting/restoring the chosen window; daemon per-app profile switching and
+  auto-categorized/named saves with a fake niri/fake gsr pair.
+- `test_app_intelligence.py`: unit checks for clip-name template/profile config
+  validation, profile matching and override merging, focused-window parsing,
+  safe clip naming/category organization, collision suffixes, and refusal to
+  move symlinks or paths outside the clips folder.
 - `test_library.py`: category name validation, category creation/listing,
   moves between categories/root, collision suffixing, same-folder no-op,
   rename/delete (clips moved safely to Uncategorized, collision, missing and
-  non-file rejection cases); sound config normalization/`RESTART_KEYS`, WAV
+  non-file rejection cases), color/icon metadata validation/persistence and
+  rename/delete propagation; sound config normalization/`RESTART_KEYS`, WAV
   sample validity, custom MP3/audio file validation, player selection,
   stub-player spawning, and `gsr-kms-server` capability detection plus the
   stubbed pkexec/setcap grant flow.
   `test_library_ui.py` opens the gallery under Xvfb and checks category
-  chips/counts, creating a category, moving a clip with category badge,
-  filters/empty states, move/new-category/rename dialogs, rename/delete button
-  visibility, and rename then delete category behavior.
+  chips/counts and icons/colors, creating and styling categories, drag/drop
+  payload and chip drop targets, moving a clip with category badge,
+  filters/empty states, style/move/new-category/rename dialogs, button
+  visibility, and rename then delete category behavior including metadata.
 - `test_tray.py`: checks plain vs recording icon pixmaps (transparent corner,
   white play glyph, green recording badge in network-byte-order ARGB32); an
   isolated `dbus-run-session` test with a fake StatusNotifierWatcher verifies

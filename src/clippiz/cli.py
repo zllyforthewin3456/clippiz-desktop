@@ -316,6 +316,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         connected = False
     note = "" if connected else " (add the niri include line once)"
     print(f"Hotkey:      {status.get('hotkey', '?')}{note}")
+    if status.get("active_profile"):
+        print(f"App profile: {status['active_profile']}")
     last = status.get("last_clip")
     if isinstance(last, dict) and last.get("path"):
         print(f"Last clip:   {last['path']}")

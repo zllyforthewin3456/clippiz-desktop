@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
 import logging
 import math
 import os
@@ -508,6 +509,11 @@ _CSS = b"""
     border-color: #356ca8;
     color: #f2f7ff;
 }
+.category-chip-drop {
+    background-color: #17375c;
+    border-color: #5a9be6;
+    box-shadow: 0 0 0 1px alpha(#5a9be6, 0.8);
+}
 .dialog-error {
     color: #e01b24;
 }
@@ -536,6 +542,14 @@ _CSS = b"""
     opacity: 0.6;
 }
 """
+
+_CSS += "".join(
+    f"""
+.cat-fg-{key} {{ color: {hex_color}; }}
+.cat-bg-{key} {{ background-color: {hex_color}; color: white; }}
+"""
+    for key, _label, hex_color in categories.CATEGORY_COLORS
+).encode("utf-8")
 
 
 def _install_css() -> None:
@@ -622,8 +636,17 @@ class _ClipCard:
         thumb_btn.add_css_class("clip-thumb-button")
         thumb_btn.set_hexpand(True)
         thumb_btn.set_child(self.thumb_overlay)
-        thumb_btn.set_tooltip_text(f"Play {clip.name}")
+        thumb_btn.set_tooltip_text(
+            f"Play {clip.name} — drag to a category chip to move it"
+        )
         thumb_btn.connect("clicked", lambda *_: window._play_clip(clip))
+        drag_source = Gtk.DragSource()
+        drag_source.set_actions(Gdk.DragAction.MOVE)
+        drag_source.connect(
+            "prepare",
+            lambda _source, _x, _y, c=clip: window._clip_drag_prepare(c),
+        )
+        thumb_btn.add_controller(drag_source)
         card.append(thumb_btn)
 
         play_box = Gtk.Box()
@@ -639,6 +662,10 @@ class _ClipCard:
         if clip.category:
             category_badge = Gtk.Label(label=clip.category)
             category_badge.add_css_class("clip-category-badge")
+            color_key, _icon_key = categories.category_style(
+                window._category_meta, clip.category
+            )
+            category_badge.add_css_class(f"cat-bg-{color_key}")
             category_badge.set_halign(Gtk.Align.START)
             category_badge.set_valign(Gtk.Align.START)
             category_badge.set_margin_start(8)
@@ -859,6 +886,9 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._cfg.get("gallery_filter") or ALL_CATEGORY
         )
         self._favorites: set[str] = favorites.load_favorites()
+        self._category_meta: dict[str, dict[str, str]] = (
+            categories.load_category_meta()
+        )
         self._state_save_id = 0
         self._context_popover = None
         self._selected_paths: set[str] = set()
@@ -1067,6 +1097,17 @@ class GalleryWindow(Adw.ApplicationWindow):
             "clicked", lambda *_: self._prompt_new_category()
         )
         category_wrap.append(self._new_category_btn)
+
+        self._style_category_btn = Gtk.Button(label="Style")
+        self._style_category_btn.add_css_class("flat")
+        self._style_category_btn.set_tooltip_text(
+            "Choose a color and icon for the selected category"
+        )
+        self._style_category_btn.set_visible(False)
+        self._style_category_btn.connect(
+            "clicked", lambda *_: self._prompt_style_category()
+        )
+        category_wrap.append(self._style_category_btn)
 
         self._rename_category_btn = Gtk.Button(label="Rename")
         self._rename_category_btn.add_css_class("flat")
@@ -1417,6 +1458,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             pass
         all_clips = scan_clips()
         category_names = categories.list_categories()
+        self._category_meta = categories.load_category_meta()
         existing_fav_keys = {favorites.clip_key(c.path) for c in all_clips}
         pruned_favs = self._favorites & existing_fav_keys
         if pruned_favs != self._favorites:
@@ -1443,6 +1485,15 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._sort_mode,
             tuple(sorted(self._favorites)),
             tuple(category_names),
+            tuple(
+                (
+                    name,
+                    tuple(
+                        sorted((self._category_meta.get(name) or {}).items())
+                    ),
+                )
+                for name in category_names
+            ),
             tuple((str(c.path), c.mtime_ns, c.size, c.category) for c in all_clips),
         )
         if not force and sig == self._clip_sig:
@@ -1484,22 +1535,52 @@ class GalleryWindow(Adw.ApplicationWindow):
             if clip.category in category_counts:
                 category_counts[clip.category] += 1
 
-        chips: list[tuple[str, str, int]] = [
-            (ALL_CATEGORY, "All clips", total),
-            ("", "Uncategorized", uncategorized),
-            (FAVORITES_CATEGORY, "★ Favorites", favorite_count),
+        chips: list[tuple[str, str, int, str, Optional[str]]] = [
+            (ALL_CATEGORY, "All clips", total, "view-grid-symbolic", None),
+            ("", "Uncategorized", uncategorized, "folder-symbolic", "gray"),
+            (FAVORITES_CATEGORY, "★ Favorites", favorite_count, "starred-symbolic", "orange"),
         ]
         for name in self._categories:
-            chips.append((name, name, category_counts.get(name, 0)))
+            color_key, icon_key = categories.category_style(
+                self._category_meta, name
+            )
+            chips.append(
+                (
+                    name,
+                    name,
+                    category_counts.get(name, 0),
+                    categories.category_icon_name(icon_key),
+                    color_key,
+                )
+            )
 
-        for value, label, count in chips:
-            button = Gtk.Button(label=f"{label}  {count}")
+        for value, label, count, icon_name, color_key in chips:
+            button = Gtk.Button()
             button.add_css_class("category-chip")
             if value == self._active_category:
                 button.add_css_class("category-chip-active")
-            button.set_tooltip_text(
-                f"Show {'all clips' if value == ALL_CATEGORY else label} ({count})"
-            )
+            chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            icon = Gtk.Image.new_from_icon_name(icon_name)
+            icon.set_pixel_size(14)
+            if color_key:
+                icon.add_css_class(f"cat-fg-{color_key}")
+            chip_label = Gtk.Label(label=f"{label}  {count}")
+            chip_box.append(icon)
+            chip_box.append(chip_label)
+            button.set_child(chip_box)
+            button._chip_category = value
+            button._chip_label = chip_label
+            button._chip_text = label
+            if value not in (ALL_CATEGORY, FAVORITES_CATEGORY):
+                self._attach_category_drop_target(button, value)
+                button.set_tooltip_text(
+                    f"Show {label or 'Uncategorized'} ({count}) — "
+                    "drop clips here to move them"
+                )
+            else:
+                button.set_tooltip_text(
+                    f"Show {'all clips' if value == ALL_CATEGORY else label} ({count})"
+                )
             button.connect(
                 "clicked",
                 lambda _button, selected=value: self._select_category(selected),
@@ -1507,6 +1588,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._category_chips.append(button)
 
         editable = self._active_category in self._categories
+        self._style_category_btn.set_visible(editable)
         self._rename_category_btn.set_visible(editable)
         self._delete_category_btn.set_visible(editable)
 
@@ -1756,11 +1838,30 @@ class GalleryWindow(Adw.ApplicationWindow):
         entry.set_title("Category name")
         entry.set_show_apply_button(False)
         entry_list.append(entry)
+        color_combo = Adw.ComboRow()
+        color_combo.set_title("Color")
+        color_combo.set_model(
+            Gtk.StringList.new(
+                [label for _key, label, _hex in categories.CATEGORY_COLORS]
+            )
+        )
+        color_combo.set_selected(0)
+        entry_list.append(color_combo)
+        icon_combo = Adw.ComboRow()
+        icon_combo.set_title("Icon")
+        icon_combo.set_model(
+            Gtk.StringList.new(
+                [label for _key, label, _icon in categories.CATEGORY_ICONS]
+            )
+        )
+        icon_combo.set_selected(0)
+        entry_list.append(icon_combo)
         box.append(entry_list)
         hint = Gtk.Label(
             label=(
                 "Categories are folders inside clips/. After creating one, use "
-                "Move on a clip to put it into a category."
+                "Move, drag clips onto its chip, or use Style to change its "
+                "color and icon."
             )
         )
         hint.set_xalign(0.0)
@@ -1782,6 +1883,21 @@ class GalleryWindow(Adw.ApplicationWindow):
                 error_label.set_visible(True)
                 entry.grab_focus()
                 return
+            color_idx = int(color_combo.get_selected())
+            icon_idx = int(icon_combo.get_selected())
+            color_key = (
+                categories.CATEGORY_COLORS[color_idx][0]
+                if 0 <= color_idx < len(categories.CATEGORY_COLORS)
+                else categories.DEFAULT_CATEGORY_COLOR
+            )
+            icon_key = (
+                categories.CATEGORY_ICONS[icon_idx][0]
+                if 0 <= icon_idx < len(categories.CATEGORY_ICONS)
+                else categories.DEFAULT_CATEGORY_ICON
+            )
+            style_ok, style_err = self._save_category_style(
+                name, color_key, icon_key
+            )
             if self._dialog_win is dialog:
                 self._dialog_win = None
             dialog.close()
@@ -1790,7 +1906,13 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._move_clip_to(then_move_clip, name)
             else:
                 self._active_category = name
-                self._toast(f"Category created — {name}", 3000)
+                if not style_ok:
+                    self._toast(
+                        f"Category created, but style was not saved: {style_err}",
+                        5000,
+                    )
+                else:
+                    self._toast(f"Category created — {name}", 3000)
                 self._refresh_clips(force=True)
 
         create_btn.connect("clicked", do_create)
@@ -1806,6 +1928,126 @@ class GalleryWindow(Adw.ApplicationWindow):
         for key in list(self._meta_cache):
             if key[0].startswith(prefix):
                 self._meta_cache.pop(key, None)
+
+    def _save_category_style(
+        self, name: str, color: str, icon: str
+    ) -> tuple[bool, str]:
+        try:
+            ok = categories.set_category_meta(name, color, icon)
+        except ValueError as exc:
+            return False, str(exc)
+        if not ok:
+            return False, "Could not save category style"
+        if color or icon:
+            entry: dict[str, str] = {}
+            if color:
+                entry["color"] = color
+            if icon:
+                entry["icon"] = icon
+            self._category_meta[name] = entry
+        else:
+            self._category_meta.pop(name, None)
+        return True, ""
+
+    def _prompt_style_category(self) -> None:
+        name = self._active_category
+        if name not in self._categories:
+            self._toast("Select a category first to style it", 3000)
+            return
+        current_color, current_icon = categories.category_style(
+            self._category_meta, name
+        )
+        dialog = Adw.Window()
+        dialog.set_title("Category style")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(440, -1)
+        dialog.set_resizable(False)
+
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        save_btn = Gtk.Button(label="Save")
+        save_btn.add_css_class("suggested-action")
+        header.pack_end(save_btn)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(18)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        row_list = Gtk.ListBox()
+        row_list.add_css_class("boxed-list")
+        row_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        color_combo = Adw.ComboRow()
+        color_combo.set_title("Color")
+        color_combo.set_model(
+            Gtk.StringList.new(
+                [label for _key, label, _hex in categories.CATEGORY_COLORS]
+            )
+        )
+        color_keys = [key for key, _label, _hex in categories.CATEGORY_COLORS]
+        color_combo.set_selected(
+            color_keys.index(current_color) if current_color in color_keys else 0
+        )
+        row_list.append(color_combo)
+        icon_combo = Adw.ComboRow()
+        icon_combo.set_title("Icon")
+        icon_combo.set_model(
+            Gtk.StringList.new(
+                [label for _key, label, _icon in categories.CATEGORY_ICONS]
+            )
+        )
+        icon_keys = [key for key, _label, _icon in categories.CATEGORY_ICONS]
+        icon_combo.set_selected(
+            icon_keys.index(current_icon) if current_icon in icon_keys else 0
+        )
+        row_list.append(icon_combo)
+        box.append(row_list)
+        hint = Gtk.Label(
+            label=(
+                "The color and icon appear on the category chip and on clip "
+                "badges for clips in this category."
+            )
+        )
+        hint.set_xalign(0.0)
+        hint.set_wrap(True)
+        hint.add_css_class("dim")
+        box.append(hint)
+        error_label = Gtk.Label()
+        error_label.add_css_class("dialog-error")
+        error_label.set_xalign(0.0)
+        error_label.set_wrap(True)
+        error_label.set_visible(False)
+        box.append(error_label)
+
+        def do_save(*_args: Any) -> None:
+            color_idx = int(color_combo.get_selected())
+            icon_idx = int(icon_combo.get_selected())
+            color_key = (
+                color_keys[color_idx] if 0 <= color_idx < len(color_keys) else "blue"
+            )
+            icon_key = (
+                icon_keys[icon_idx] if 0 <= icon_idx < len(icon_keys) else "folder"
+            )
+            ok, err = self._save_category_style(name, color_key, icon_key)
+            if not ok:
+                error_label.set_label(err)
+                error_label.set_visible(True)
+                return
+            if self._dialog_win is dialog:
+                self._dialog_win = None
+            dialog.close()
+            self._toast(f"Updated style for {name}", 3000)
+            self._refresh_clips(force=True)
+
+        save_btn.connect("clicked", do_save)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(box)
+        dialog.set_content(toolbar)
+        self._set_dialog(dialog)
 
     def _prompt_rename_category(self) -> None:
         old_name = self._active_category
@@ -1877,6 +2119,8 @@ class GalleryWindow(Adw.ApplicationWindow):
             renamed = categories.rename_category(old_name, new_name)
         except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
             return False, str(exc)
+        if not categories.rename_category_meta(old_name, renamed):
+            _log_gui(f"Could not rename category style for {old_name}")
         old_prefix = old_name + "/"
         remapped = set()
         favs_changed = False
@@ -1941,6 +2185,8 @@ class GalleryWindow(Adw.ApplicationWindow):
             moved = categories.delete_category(name)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return False, str(exc)
+        if not categories.delete_category_meta(name):
+            _log_gui(f"Could not remove category style for {name}")
         if old_fav_keys:
             moved_names = [str(p) for p in moved]
             for old_key in old_fav_keys:
@@ -2153,6 +2399,108 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._refresh_clips(force=True)
 
     # --------------------------------------------------------- clip actions
+    # ---------------------------------------------------- drag & drop moves
+    def _clips_for_drag(self, clip: Clip) -> list[Clip]:
+        if self._is_clip_selected(clip):
+            selected = [c for c in self._all_clips if self._is_clip_selected(c)]
+            if selected:
+                return selected
+        return [clip]
+
+    def _clip_drag_payload(self, clip: Clip) -> str:
+        clips = self._clips_for_drag(clip)
+        return json.dumps({"paths": [str(c.path) for c in clips]})
+
+    def _clip_drag_prepare(self, clip: Clip) -> Gdk.ContentProvider:
+        payload = self._clip_drag_payload(clip)
+        return Gdk.ContentProvider.new_for_value(GObject.Value(str, payload))
+
+    def _attach_category_drop_target(
+        self, button: Gtk.Button, category: str
+    ) -> None:
+        target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+
+        def on_enter(_target: Gtk.DropTarget, _x: float, _y: float) -> Gdk.DragAction:
+            button.add_css_class("category-chip-drop")
+            return Gdk.DragAction.MOVE
+
+        def on_leave(_target: Gtk.DropTarget) -> None:
+            button.remove_css_class("category-chip-drop")
+
+        def on_drop(
+            _target: Gtk.DropTarget, value: str, _x: float, _y: float
+        ) -> bool:
+            button.remove_css_class("category-chip-drop")
+            return self._handle_clip_drop(category, value)
+
+        target.connect("enter", on_enter)
+        target.connect("leave", on_leave)
+        target.connect("drop", on_drop)
+        button.add_controller(target)
+
+    def _handle_clip_drop(self, category: str, payload: object) -> bool:
+        if not isinstance(payload, str) or "\x00" in payload or len(payload) > 200000:
+            return False
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        paths = data.get("paths")
+        if not isinstance(paths, list):
+            return False
+        clip_map = {str(c.path): c for c in self._all_clips}
+        clips: list[Clip] = []
+        seen: set[str] = set()
+        for raw in paths[:500]:
+            if not isinstance(raw, str):
+                continue
+            clip = clip_map.get(raw)
+            if clip is not None and raw not in seen:
+                seen.add(raw)
+                clips.append(clip)
+        if not clips:
+            self._toast("Those clips are no longer available", 3500)
+            return False
+        if category != "" and category not in self._categories:
+            self._toast("That category no longer exists", 3500)
+            self._refresh_clips(force=True)
+            return False
+        moved = 0
+        failed = 0
+        moved_paths: set[str] = set()
+        for clip in clips:
+            old_fav_key = favorites.clip_key(clip.path)
+            try:
+                new_path = categories.move_clip(clip.path, category or None)
+                if new_path != clip.path:
+                    self._remap_favorite_key(
+                        old_fav_key, favorites.clip_key(new_path)
+                    )
+                    self._remove_cached_files(clip)
+                    moved += 1
+                    moved_paths.add(str(clip.path))
+            except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+                failed += 1
+                _log_gui(f"Could not move dropped clip {clip.name}: {exc}")
+        self._selected_paths -= moved_paths
+        self._update_selection_ui()
+        dest_label = category or "Uncategorized"
+        if moved:
+            self._toast(
+                f"Moved {moved} clip{'s' if moved != 1 else ''} to {dest_label}",
+                3000,
+            )
+        if failed:
+            self._toast(
+                f"Could not move {failed} clip{'s' if failed != 1 else ''}", 5000
+            )
+        if not moved and not failed:
+            self._toast(f"Clips are already in {dest_label}", 3000)
+        self._refresh_clips(force=True)
+        return True
+
     def _show_clip_context_menu(self, clip: Clip, anchor: Gtk.Widget) -> None:
         if self._context_popover is not None:
             try:

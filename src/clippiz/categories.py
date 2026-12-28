@@ -7,13 +7,197 @@ never overwrites an existing clip (a numeric suffix is added if needed).
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from . import paths
 
 MAX_CATEGORY_NAME = 48
+MAX_STYLE_ENTRIES = 200
+
+# Curated palette/icon names keep category metadata safe for CSS and icons.
+CATEGORY_COLORS = (
+    ("blue", "Blue", "#2f69ad"),
+    ("green", "Green", "#2e9e5b"),
+    ("red", "Red", "#c94848"),
+    ("orange", "Orange", "#d9822b"),
+    ("purple", "Purple", "#8a5cd1"),
+    ("pink", "Pink", "#c75b9b"),
+    ("teal", "Teal", "#2b9c9c"),
+    ("gray", "Gray", "#6b7a8f"),
+)
+CATEGORY_COLOR_HEX = {key: value for key, _label, value in CATEGORY_COLORS}
+CATEGORY_COLOR_LABELS = {key: label for key, label, _value in CATEGORY_COLORS}
+CATEGORY_ICONS = (
+    ("folder", "Folder", "folder-symbolic"),
+    ("star", "Star", "starred-symbolic"),
+    ("video", "Video", "video-x-generic-symbolic"),
+    ("game", "Game", "applications-games-symbolic"),
+    ("favorite", "Favorite", "emblem-favorite-symbolic"),
+    ("record", "Recording", "media-record-symbolic"),
+    ("flag", "Flag", "flag-symbolic"),
+    ("important", "Important", "emblem-important-symbolic"),
+    ("bookmark", "Bookmark", "user-bookmarks-symbolic"),
+    ("music", "Music", "audio-x-generic-symbolic"),
+)
+CATEGORY_ICON_NAMES = {key: icon for key, _label, icon in CATEGORY_ICONS}
+CATEGORY_ICON_LABELS = {key: label for key, label, _icon in CATEGORY_ICONS}
+DEFAULT_CATEGORY_COLOR = "blue"
+DEFAULT_CATEGORY_ICON = "folder"
+
+
+def meta_file() -> Path:
+    """Path of the per-install category color/icon metadata file."""
+    return paths.CONFIG_DIR / "category_meta.json"
+
+
+def _valid_color(value: object) -> str:
+    return value if isinstance(value, str) and value in CATEGORY_COLOR_HEX else ""
+
+
+def _valid_icon(value: object) -> str:
+    return value if isinstance(value, str) and value in CATEGORY_ICON_NAMES else ""
+
+
+def category_style(
+    meta: dict[str, dict[str, str]], name: str
+) -> tuple[str, str]:
+    """Return (color_key, icon_key) for *name* with safe defaults."""
+    entry = meta.get(name) if isinstance(meta, dict) else None
+    if not isinstance(entry, dict):
+        return DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON
+    return (
+        _valid_color(entry.get("color")) or DEFAULT_CATEGORY_COLOR,
+        _valid_icon(entry.get("icon")) or DEFAULT_CATEGORY_ICON,
+    )
+
+
+def category_icon_name(icon_key: str) -> str:
+    return CATEGORY_ICON_NAMES.get(icon_key, "folder-symbolic")
+
+
+def _clean_meta(raw: object) -> dict[str, dict[str, str]]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, dict[str, str]] = {}
+    for name, entry in raw.items():
+        if len(cleaned) >= MAX_STYLE_ENTRIES:
+            break
+        try:
+            clean_name = validate_category_name(name)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        item: dict[str, str] = {}
+        color = _valid_color(entry.get("color"))
+        icon = _valid_icon(entry.get("icon"))
+        if color:
+            item["color"] = color
+        if icon:
+            item["icon"] = icon
+        if item:
+            cleaned[clean_name] = item
+    return cleaned
+
+
+def load_category_meta(
+    meta_path: Optional[Path] = None,
+) -> dict[str, dict[str, str]]:
+    """Load category colors/icons; invalid entries are ignored."""
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    return _clean_meta(raw)
+
+
+def save_category_meta(
+    meta: dict[str, dict[str, str]],
+    meta_path: Optional[Path] = None,
+) -> bool:
+    """Persist category styles atomically (mode 0600); True on success."""
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    cleaned = _clean_meta(meta)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".category-meta-", suffix=".json", dir=str(path.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(cleaned, fh, indent=2, sort_keys=True)
+                fh.write("\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, path)
+        finally:
+            try:
+                os.unlink(tmp_name)
+            except FileNotFoundError:
+                pass
+        return True
+    except OSError:
+        return False
+
+
+def set_category_meta(
+    name: str,
+    color: str = "",
+    icon: str = "",
+    meta_path: Optional[Path] = None,
+) -> bool:
+    """Set (or clear when both empty) one category's color/icon."""
+    cleaned_name = validate_category_name(name)
+    clean_color = _valid_color(color)
+    clean_icon = _valid_icon(icon)
+    if color and not clean_color:
+        raise ValueError(f"Unknown category color: {color!r}")
+    if icon and not clean_icon:
+        raise ValueError(f"Unknown category icon: {icon!r}")
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    meta = load_category_meta(path)
+    if not clean_color and not clean_icon:
+        meta.pop(cleaned_name, None)
+    else:
+        entry: dict[str, str] = {}
+        if clean_color:
+            entry["color"] = clean_color
+        if clean_icon:
+            entry["icon"] = clean_icon
+        meta[cleaned_name] = entry
+    return save_category_meta(meta, path)
+
+
+def delete_category_meta(
+    name: str, meta_path: Optional[Path] = None
+) -> bool:
+    cleaned_name = validate_category_name(name)
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    meta = load_category_meta(path)
+    if cleaned_name in meta:
+        meta.pop(cleaned_name, None)
+        return save_category_meta(meta, path)
+    return True
+
+
+def rename_category_meta(
+    old_name: str, new_name: str, meta_path: Optional[Path] = None
+) -> bool:
+    old_clean = validate_category_name(old_name)
+    new_clean = validate_category_name(new_name)
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    meta = load_category_meta(path)
+    if old_clean not in meta:
+        return True
+    meta[new_clean] = meta.pop(old_clean)
+    return save_category_meta(meta, path)
 
 
 def clips_root(clips_dir: Optional[Path] = None) -> Path:
