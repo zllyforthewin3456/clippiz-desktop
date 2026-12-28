@@ -225,16 +225,31 @@ window.app-window .clippiz-settings-tabs {
     padding: 4px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
 }
-window.app-window .clippiz-settings-tabs button {
+window.app-window .clippiz-settings-tabs .settings-tab {
     border-radius: 10px;
     padding: 5px 10px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: #aebfd4;
+    font-weight: 550;
+    box-shadow: none;
 }
-window.app-window .clippiz-settings-tabs button:checked {
-    background-color: #17375c;
-    box-shadow: 0 3px 10px rgba(10, 30, 55, 0.45);
-}
-window.app-window .clippiz-settings-tabs button:hover {
+window.app-window .clippiz-settings-tabs .settings-tab:hover {
     background-color: rgba(47, 103, 164, 0.18);
+    border-color: rgba(75, 141, 212, 0.22);
+    color: #e4eefb;
+}
+window.app-window .clippiz-settings-tabs .settings-tab:checked {
+    background-image: linear-gradient(to bottom, #23558f, #1a4273);
+    border-color: #4b8dd4;
+    color: #ffffff;
+    box-shadow: 0 3px 10px rgba(10, 30, 55, 0.48);
+}
+window.app-window .clippiz-settings-tabs .settings-tab image {
+    color: #6ea8e0;
+}
+window.app-window .clippiz-settings-tabs .settings-tab:checked image {
+    color: #ffffff;
 }
 window.app-window switch:checked {
     background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
