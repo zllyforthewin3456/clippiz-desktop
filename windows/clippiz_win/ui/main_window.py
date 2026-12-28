@@ -438,12 +438,13 @@ class MainWindow(QMainWindow):
         self._apply_status(status)
         self._consume_saved_events()
 
-    def _consume_saved_events(self) -> None:
+    def _consume_saved_events(self) -> str:
         status = self.controller.status()
         counter = int(status.get("saved_counter") or 0)
         if counter > self._last_saved_counter:
             self._last_saved_counter = counter
-            self._handle_saved_event(str(status.get("last_saved_path") or ""))
+            return self._handle_saved_event(str(status.get("last_saved_path") or ""))
+        return ""
 
     def _organize_saved_clip(self, saved_path: str) -> str:
         if not saved_path or not bool(self.cfg.get("auto_categorize", True)):
@@ -463,7 +464,7 @@ class MainWindow(QMainWindow):
         except Exception:
             return saved_path
 
-    def _handle_saved_event(self, saved_path: str) -> None:
+    def _handle_saved_event(self, saved_path: str) -> str:
         sounds.play_save_sound(
             str(self.cfg.get("save_sound") or "chime"),
             str(self.cfg.get("save_sound_file") or ""),
@@ -489,6 +490,7 @@ class MainWindow(QMainWindow):
                 QSystemTrayIcon.MessageIcon.Information,
                 4000,
             )
+        return saved_path
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -508,8 +510,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ actions
     def _on_save_clip(self) -> None:
+        self._save_clip(show_errors=True)
+
+    def _save_clip(self, *, show_errors: bool = True) -> tuple[str, str]:
         if self._busy:
-            return
+            message = "Clippiz is busy; try again in a moment."
+            if show_errors:
+                self.statusBar().showMessage(message, 5000)
+            return "", message
         self._foreground.poll()
         self._set_busy(True)
         try:
@@ -517,16 +525,38 @@ class MainWindow(QMainWindow):
             try:
                 saved_path = self.controller.save(self.cfg)
             except ObsError as exc:
-                self._show_capture_error("Save clip failed", exc)
-                return
+                if show_errors:
+                    self._show_capture_error("Save clip failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(str(exc), 6000)
+                return "", str(exc)
             self._apply_status(self.controller.status())
-            self._consume_saved_events()
-            if not saved_path and not self.controller.status().get("last_saved_path"):
-                self.statusBar().showMessage(
-                    "Save requested; the clip will appear shortly.", 5000
-                )
+            organized = self._consume_saved_events()
+            final_path = str(organized or saved_path or "")
+            if not final_path and not self.controller.status().get("last_saved_path"):
+                message = "Save requested; the clip will appear shortly."
+                self.statusBar().showMessage(message, 5000)
+            return final_path, ""
         finally:
             self._set_busy(False)
+
+    def handle_instance_request(self, message: dict) -> dict:
+        """Handle a request forwarded from a CLI call or second app launch."""
+        if not isinstance(message, dict):
+            return {"ok": False, "error": "Invalid request"}
+        command = str(message.get("cmd") or "")
+        if command == "ping":
+            return {"ok": True}
+        if command == "show":
+            self._show_window()
+            return {"ok": True}
+        if command == "save":
+            saved_path, error = self._save_clip(show_errors=False)
+            if error:
+                return {"ok": False, "error": error}
+            return {"ok": True, "path": saved_path}
+        return {"ok": False, "error": f"Unknown request: {command}"}
 
     def _on_toggle_capture(self) -> None:
         if self._busy:

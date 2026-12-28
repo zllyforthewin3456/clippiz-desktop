@@ -156,14 +156,21 @@ Start hidden in the system tray:
 .venv\Scripts\python windows\run_clippiz.py --minimized
 ```
 
-Command-line save (works with the legacy OBS backend; for built-in capture,
-use the app's Save Clip button, tray action, or global hotkey while capture is
-running):
+Command-line save:
 
 ```powershell
 .venv\Scripts\python windows\run_clippiz.py save
 .venv\Scripts\python windows\run_clippiz.py --version
 ```
+
+If Clippiz is already running (including built-in capture), `save` asks the
+running app to save the replay buffer, so the saved path, automatic foreground
+game category, sound, and tray/status feedback are identical to clicking
+**Save Clip** or pressing the hotkey. If no app is running, the command falls
+back to a direct legacy OBS save (built-in capture requires the app and capture
+to be running). Launching Clippiz a second time focuses the existing window
+instead of starting another tray icon/hotkey instance; `--minimized` launches
+that are already running exit quietly.
 
 The default hotkey is **Ctrl+Shift+S**; change it in Settings. Closing the
 main window keeps Clippiz in the system tray; right-click the tray icon to
@@ -188,6 +195,8 @@ above.
 ## Data and configuration
 
 - Config: `%LOCALAPPDATA%\Clippiz\config.json`
+- Single-instance IPC key/socket: `%LOCALAPPDATA%\Clippiz\instance.key` and a
+  per-user local named pipe (private to the Windows user session)
 - Thumbnail cache: `%LOCALAPPDATA%\Clippiz\cache\thumbs`
 - Clips: `%USERPROFILE%\Videos\Clippiz` by default (configurable)
 - Environment overrides: `CLIPPIZ_WIN_DATA_DIR`, `CLIPPIZ_WIN_CLIPS_DIR`,
@@ -203,7 +212,10 @@ for this MVP. Do not share that file.
 ## Features in this MVP
 
 - Save Clip button, tray action, global hotkey, and `save` CLI command
-  (legacy OBS backend)
+  (the CLI forwards to the running app for both built-in and legacy OBS
+  capture, and falls back to direct OBS save when no app is running)
+- Single-instance app: launching Clippiz again focuses the running window, and
+  authenticated local IPC forwards CLI saves/launch requests between processes
 - Built-in FFmpeg capture backend: Start/Stop desktop capture with a rolling
   segment replay buffer; clips saved as timestamped MP4 files
 - Optional legacy OBS Studio backend (OBS WebSocket + Replay Buffer)
@@ -238,11 +250,13 @@ for this MVP. Do not share that file.
   folder from a UI/tray/hotkey save. Built-in clips are saved directly to the
   Clips folder; if using legacy OBS, make OBS's Replay Buffer Directory match
   the Clips folder setting so saved clips are organized automatically.
-  `run_clippiz.py save` only works with the legacy OBS backend and leaves the
-  clip wherever OBS saved it; built-in capture is saved from the running app.
+  `run_clippiz.py save` with no running app falls back to the legacy OBS
+  backend and leaves the clip wherever OBS saved it; with the app running it
+  forwards to the app for built-in capture too.
 - Live built-in capture, legacy OBS capture, Windows hotkeys, tray, and
   built-in playback still need verification on a real Windows machine.
-- No installer/MSI or code-signed exe yet; only the PyInstaller build script.
+- No MSI installer or code-signed exe yet; the standalone `Clippiz.exe` and
+  `ClippizInstaller.exe` are unsigned and may trigger SmartScreen.
 
 ## Tests
 

@@ -21,6 +21,8 @@ class _FakeController:
         self.state = "disconnected"
         self.message = "OBS not connected"
         self.connected = False
+        self.saved_path = ""
+        self.save_error: Exception | None = None
 
     def configure(self, cfg) -> None:
         self.cfg = dict(cfg)
@@ -42,6 +44,12 @@ class _FakeController:
         return self.status()
 
     def save(self, cfg):
+        if self.save_error is not None:
+            raise self.save_error
+        if self.saved_path:
+            self.saved_counter += 1
+            self.last_saved_path = self.saved_path
+            return self.saved_path
         return ""
 
     def status(self):
@@ -133,6 +141,70 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(kwargs["hwnd"], int(window.winId()))
             self.assertIn("Copied clip to clipboard", window.statusBar().currentMessage())
             self.assertTrue(window._copy_btn.isEnabled())
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_instance_request_save_forwards_to_running_capture(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, winutil
+        from clippiz_win.obs import ObsError
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            clip = clips / "Replay.mp4"
+            clip.write_bytes(b"not a real video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            controller = _FakeController()
+            controller.saved_path = str(clip)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            game = winutil.ForegroundWindow(
+                4242, "VALORANT-Win64-Shipping.exe", "Valorant"
+            )
+            window._foreground.observe(game)
+            self.assertEqual(window.handle_instance_request({"cmd": "ping"}), {"ok": True})
+            unknown = window.handle_instance_request({"cmd": "nope"})
+            self.assertFalse(unknown["ok"])
+            self.assertIn("Unknown request", unknown["error"])
+
+            with (
+                mock.patch.object(window._foreground, "poll", return_value=game),
+                mock.patch.object(
+                    main_window_module.sounds,
+                    "play_save_sound",
+                    return_value=False,
+                ),
+            ):
+                response = window.handle_instance_request({"cmd": "save"})
+            self.assertTrue(response["ok"], response)
+            moved = clips / "Valorant" / "Replay.mp4"
+            self.assertEqual(response["path"], str(moved))
+            self.assertTrue(moved.is_file())
+            self.assertFalse(clip.exists())
+
+            controller.save_error = ObsError("Capture is not running. Click Start Capture first.")
+            with (
+                mock.patch.object(window._foreground, "poll", return_value=game),
+                mock.patch.object(
+                    main_window_module.QMessageBox,
+                    "warning",
+                ) as warning_mock,
+            ):
+                failed = window.handle_instance_request({"cmd": "save"})
+            self.assertFalse(failed["ok"])
+            self.assertIn("Capture is not running", failed["error"])
+            warning_mock.assert_not_called()
             window._really_quit = True
             window.close()
             window.deleteLater()
