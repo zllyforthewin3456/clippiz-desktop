@@ -50,8 +50,9 @@ windows\install.cmd
 
 It runs `windows\install.ps1`, which:
 
-1. Installs missing **Python 3.12**, **OBS Studio**, and **FFmpeg** through
-   winget (approve any Windows UAC prompts it shows).
+1. Downloads and installs missing **Python 3.12** (python.org), **OBS Studio**
+   (official GitHub release), and **FFmpeg** (gyan.dev, SHA-256 verified)
+   directly. Python is installed per-user; OBS Studio may show a UAC prompt.
 2. Copies Clippiz into `%LOCALAPPDATA%\Programs\Clippiz` (your clips/config
    stay in `Videos\Clippiz` and `%LOCALAPPDATA%\Clippiz`).
 3. Creates a private `.venv` and installs PySide6, websocket-client and pip.
@@ -67,9 +68,10 @@ powershell -ExecutionPolicy Bypass -File windows\install.ps1 -StartWithWindows
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoLaunch -NoDesktopShortcut
 ```
 
-It needs internet access for winget/pip and the built-in Windows **winget**
-(App Installer). The installer does not modify OBS internals: after install,
-enable OBS's WebSocket server and Replay Buffer once (steps below).
+It needs internet access for the official Python/OBS/FFmpeg downloads and
+PyPI packages, but does **not** require winget or App Installer. The installer
+does not modify OBS internals: after install, enable OBS's WebSocket server
+and Replay Buffer once (steps below).
 
 ### Build a single installer EXE
 
@@ -87,7 +89,8 @@ dist\windows\ClippizInstaller.exe
 ```
 
 The generated EXE is standalone for the app files, but the target PC still
-needs internet access for winget/pip. `dist\windows\ClippizInstaller.ps1` and
+needs internet access for the Python/OBS/FFmpeg downloads and PyPI packages
+(no winget required). `dist\windows\ClippizInstaller.ps1` and
 `ClippizInstaller.cmd` are left alongside as fallbacks if you prefer not to use
 the EXE. The installer is not code-signed yet, so SmartScreen may warn.
 

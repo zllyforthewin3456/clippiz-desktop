@@ -4,11 +4,13 @@
     One-step installer for Clippiz for Windows (OBS-backed).
 
 .DESCRIPTION
-    Installs missing prerequisites (Python 3.12, OBS Studio, FFmpeg) through
-    winget, installs Clippiz under %LOCALAPPDATA%\Programs\Clippiz, installs
-    Python dependencies into a private virtual environment, and creates
-    Desktop and Start Menu shortcuts. No files are installed system-wide by
-    this script; winget may show a UAC prompt for OBS/Python.
+    Installs missing prerequisites directly from official sources: Python
+    3.12 from python.org, OBS Studio from the official GitHub release, and
+    FFmpeg from gyan.dev (SHA-256 verified). Requires internet access but does
+    not need winget. Python is installed per-user; OBS Studio may show a UAC
+    prompt. Then installs Clippiz under %LOCALAPPDATA%\Programs\Clippiz,
+    Python dependencies into a private virtual environment, and Desktop/Start
+    Menu shortcuts.
 
 .PARAMETER InstallDir
     Clippiz application folder (default: %LOCALAPPDATA%\Programs\Clippiz).
@@ -54,6 +56,7 @@ $ErrorActionPreference = "Stop"
 $script:EmbeddedPayloadBase64 = ""
 # __CLIPPIZ_EMBEDDED_PAYLOAD__
 $script:PayloadTempDir = $null
+$script:DownloadTempDir = $null
 
 function Write-Step {
     param([string]$Message)
@@ -70,20 +73,23 @@ function Write-Warn {
     Write-Host "  Warning: $Message" -ForegroundColor Yellow
 }
 
-function Remove-PayloadTemp {
-    if ($script:PayloadTempDir) {
-        try {
-            Remove-Item -LiteralPath $script:PayloadTempDir -Recurse -Force -ErrorAction SilentlyContinue
-        } catch {
+function Remove-InstallTemp {
+    foreach ($name in @("PayloadTempDir", "DownloadTempDir")) {
+        $value = Get-Variable -Name $name -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($value) {
+            try {
+                Remove-Item -LiteralPath $value -Recurse -Force -ErrorAction SilentlyContinue
+            } catch {
+            }
+            Set-Variable -Name $name -Value $null -Scope Script
         }
-        $script:PayloadTempDir = $null
     }
 }
 
 function Fail {
     param([string]$Message)
     Write-Host "ERROR: $Message" -ForegroundColor Red
-    Remove-PayloadTemp
+    Remove-InstallTemp
     exit 1
 }
 
@@ -92,7 +98,7 @@ function Refresh-ProcessPath {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     $parts = @()
     foreach ($value in @($machinePath, $userPath)) {
-        if ($value) { $parts += $value }
+        if ($value) { $parts += [Environment]::ExpandEnvironmentVariables($value) }
     }
     $env:Path = ($parts -join ";")
 }
@@ -224,37 +230,186 @@ function Find-Ffmpeg {
     return $null
 }
 
-function Get-WingetPath {
-    $cmd = Get-Command winget.exe -ErrorAction SilentlyContinue
-    if (-not $cmd) { $cmd = Get-Command winget -ErrorAction SilentlyContinue }
-    if ($cmd) { return $cmd.Source }
-    return $null
+function Get-DownloadTempDir {
+    if (-not $script:DownloadTempDir) {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ("clippiz-download-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $script:DownloadTempDir = $dir
+    }
+    return $script:DownloadTempDir
 }
 
-function Install-WingetPackage {
-    param([string]$Id, [string]$Name)
-    $winget = Get-WingetPath
-    if (-not $winget) {
-        Fail "winget is required to install $Name automatically. Update 'App Installer' from the Microsoft Store or install $Name manually, then run this installer again."
+function Enable-Tls12 {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    } catch {
     }
-    Write-Step "Installing $Name via winget ($Id)..."
-    $silentArgs = @(
-        "install", "--id", $Id, "--exact", "--source", "winget",
-        "--accept-package-agreements", "--accept-source-agreements",
-        "--silent", "--disable-interactivity"
-    )
-    & $winget @silentArgs
-    $code = $LASTEXITCODE
-    if ($code -ne 0) {
-        Write-Warn "winget returned exit code $code for $Name; retrying without --silent..."
-        $normalArgs = @(
-            "install", "--id", $Id, "--exact", "--source", "winget",
-            "--accept-package-agreements", "--accept-source-agreements",
-            "--disable-interactivity"
-        )
-        & $winget @normalArgs
+}
+
+function Download-File {
+    param([string]$Url, [string]$Destination, [string]$Label)
+    Write-Step "Downloading $Label..."
+    Enable-Tls12
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing `
+            -Headers @{ "User-Agent" = "Clippiz-Installer" } -TimeoutSec 1800
+    } catch {
+        Fail "Could not download $Label from $Url : $($_.Exception.Message)"
+    }
+    if (-not (Test-Path -LiteralPath $Destination -PathType Leaf)) {
+        Fail "Downloaded $Label file is missing."
+    }
+    try {
+        $length = (Get-Item -LiteralPath $Destination).Length
+    } catch {
+        $length = 0
+    }
+    if ($length -le 0) {
+        Fail "Downloaded $Label file is empty."
+    }
+}
+
+function Assert-ValidSignature {
+    param([string]$Path, [string]$Name)
+    try {
+        $signature = Get-AuthenticodeSignature -FilePath $Path
+    } catch {
+        Fail "Could not verify the $Name installer signature: $($_.Exception.Message)"
+    }
+    if ($signature.Status -ne "Valid") {
+        Fail "Downloaded $Name installer failed Windows signature verification ($($signature.Status)). Refusing to run it."
+    }
+    Write-Ok "$Name installer signature verified"
+}
+
+function Test-IsAdmin {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        return $false
+    }
+}
+
+function Install-PythonDirect {
+    $url = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
+    $installer = Join-Path (Get-DownloadTempDir) "python-3.12.10-amd64.exe"
+    Download-File -Url $url -Destination $installer -Label "Python 3.12.10 installer"
+    Assert-ValidSignature -Path $installer -Name "Python"
+    Write-Step "Running Python installer for current user..."
+    $arguments = "/quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_launcher=1"
+    try {
+        $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+    } catch {
+        Fail "Could not run the Python installer: $($_.Exception.Message)"
+    }
+    if ($process -and $process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+        Fail "Python installer failed with exit code $($process.ExitCode)."
     }
     Refresh-ProcessPath
+}
+
+function Get-ObsDownloadInfo {
+    $api = "https://api.github.com/repos/obsproject/obs-studio/releases/latest"
+    Enable-Tls12
+    try {
+        $release = Invoke-RestMethod -Uri $api -TimeoutSec 30 -Headers @{
+            "User-Agent" = "Clippiz-Installer"
+            "Accept" = "application/vnd.github+json"
+        }
+        $assets = @($release.assets)
+        $asset = $assets | Where-Object {
+            $_.name -match '^OBS-Studio-.*-Windows-x64-Installer\.exe$'
+        } | Select-Object -First 1
+        if ($asset -and $asset.browser_download_url -and $release.tag_name) {
+            return @{
+                Url = [string]$asset.browser_download_url
+                Version = [string]$release.tag_name
+            }
+        }
+    } catch {
+    }
+    # Fallback if GitHub API is rate-limited/unavailable.
+    return @{
+        Url = "https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64-Installer.exe"
+        Version = "33.0.3"
+    }
+}
+
+function Install-ObsDirect {
+    $info = Get-ObsDownloadInfo
+    $installer = Join-Path (Get-DownloadTempDir) ("OBS-Studio-" + $info.Version + "-Windows-x64-Installer.exe")
+    Download-File -Url $info.Url -Destination $installer -Label ("OBS Studio " + $info.Version + " installer")
+    Assert-ValidSignature -Path $installer -Name "OBS Studio"
+    Write-Step "Running OBS Studio installer silently..."
+    try {
+        if (Test-IsAdmin) {
+            $process = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru
+        } else {
+            Write-Host "  Windows will ask for administrator permission (UAC) to install OBS Studio..."
+            $process = Start-Process -FilePath $installer -ArgumentList "/S" -Verb RunAs -Wait -PassThru
+        }
+    } catch {
+        Fail "Could not run the OBS Studio installer: $($_.Exception.Message)"
+    }
+    if ($process) {
+        try {
+            if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+                Fail "OBS Studio installer failed with exit code $($process.ExitCode)."
+            }
+        } catch {
+        }
+    }
+}
+
+function Install-FfmpegDirect {
+    param([string]$InstallDir)
+    $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+    $temp = Get-DownloadTempDir
+    $zipPath = Join-Path $temp "ffmpeg-release-essentials.zip"
+    Download-File -Url $url -Destination $zipPath -Label "FFmpeg essentials build"
+    Enable-Tls12
+    try {
+        $checksumText = (Invoke-WebRequest -Uri ($url + ".sha256") -UseBasicParsing -TimeoutSec 30).Content
+        $expected = ([string]$checksumText).Trim().Split()[0].ToLowerInvariant()
+        $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+            Fail "FFmpeg checksum mismatch (expected $expected, got $actual)."
+        }
+        Write-Ok "FFmpeg SHA-256 verified"
+    } catch {
+        if ($_.Exception.Message -like "FFmpeg checksum mismatch*") { throw }
+        Write-Warn "Could not verify the FFmpeg SHA-256 checksum; continuing with the HTTPS download."
+    }
+    $toolsRoot = Join-Path $InstallDir "tools\ffmpeg"
+    $extractDir = Join-Path $temp "ffmpeg-extract"
+    try {
+        if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force
+        }
+        Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+    } catch {
+        Fail "Could not extract FFmpeg: $($_.Exception.Message)"
+    }
+    $found = Get-ChildItem -LiteralPath $extractDir -Filter "ffmpeg.exe" -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $found) {
+        Fail "Could not find ffmpeg.exe in the downloaded archive."
+    }
+    $binSource = Split-Path -Parent $found.FullName
+    $binDest = Join-Path $toolsRoot "bin"
+    try {
+        if (Test-Path -LiteralPath $toolsRoot) {
+            Remove-Item -LiteralPath $toolsRoot -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $toolsRoot -Force | Out-Null
+        Copy-Item -LiteralPath $binSource -Destination $binDest -Recurse -Force
+    } catch {
+        Fail "Could not install FFmpeg files: $($_.Exception.Message)"
+    }
+    Add-ToUserPath $binDest
+    return (Join-Path $binDest "ffmpeg.exe")
 }
 
 function Resolve-SourceRoot {
@@ -334,7 +489,7 @@ try {
     Write-Step "Checking Python..."
     $PythonExe = Find-Python
     if (-not $PythonExe) {
-        Install-WingetPackage -Id "Python.Python.3.12" -Name "Python 3.12"
+        Install-PythonDirect
         $PythonExe = Find-Python
         if (-not $PythonExe) {
             Fail "Python 3.10+ was not found after installation. Install it from https://www.python.org/downloads/ and run this installer again."
@@ -348,7 +503,8 @@ try {
         Write-Step "Checking OBS Studio..."
         $ObsExe = Find-Obs
         if (-not $ObsExe) {
-            Install-WingetPackage -Id "OBSProject.OBSStudio" -Name "OBS Studio"
+            Install-ObsDirect
+            Refresh-ProcessPath
             $ObsExe = Find-Obs
             if (-not $ObsExe) {
                 Fail "OBS Studio was not found after installation. Install it from https://obsproject.com/ and run this installer again."
@@ -364,8 +520,11 @@ try {
         Write-Step "Checking FFmpeg..."
         $FfmpegExe = Find-Ffmpeg
         if (-not $FfmpegExe) {
-            Install-WingetPackage -Id "Gyan.FFmpeg" -Name "FFmpeg"
-            $FfmpegExe = Find-Ffmpeg
+            $FfmpegExe = Install-FfmpegDirect -InstallDir $InstallDir
+            Refresh-ProcessPath
+            if (-not (Test-Path -LiteralPath $FfmpegExe -PathType Leaf)) {
+                $FfmpegExe = Find-Ffmpeg
+            }
         }
         if ($FfmpegExe) {
             Add-ToUserPath (Split-Path -Parent $FfmpegExe)
@@ -518,5 +677,5 @@ try {
         Start-Process -FilePath $VenvPythonw -ArgumentList $runArgs -WorkingDirectory $workingDir
     }
 } finally {
-    Remove-PayloadTemp
+    Remove-InstallTemp
 }

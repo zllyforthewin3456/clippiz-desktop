@@ -14,9 +14,12 @@ class WindowsInstallerTests(unittest.TestCase):
         # Keep Windows PowerShell 5.1 safe without BOM/encoding surprises.
         script.encode("ascii")
         for needle in (
-            "Python.Python.3.12",
-            "OBSProject.OBSStudio",
-            "Gyan.FFmpeg",
+            "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
+            "https://api.github.com/repos/obsproject/obs-studio/releases/latest",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+            "Get-AuthenticodeSignature",
+            "Get-FileHash",
+            "InstallAllUsers=0",
             "-m venv",
             "pip install -r",
             "PySide6",
@@ -32,11 +35,14 @@ class WindowsInstallerTests(unittest.TestCase):
             "NoObs",
             "NoFfmpeg",
             "NoLaunch",
-            "winget",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, script)
         self.assertEqual(script.count("# __CLIPPIZ_EMBEDDED_PAYLOAD__"), 1)
+        # The installer must not depend on winget.
+        self.assertNotIn("Install-WingetPackage", script)
+        self.assertNotIn("Get-WingetPath", script)
+        self.assertNotIn("--id", script)
 
     def test_double_click_cmd_launches_installer(self) -> None:
         cmd = (WINDOWS_DIR / "install.cmd").read_text(encoding="utf-8")
