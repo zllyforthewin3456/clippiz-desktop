@@ -132,7 +132,132 @@ window.app-window switch:checked {
     border-color: #2b5f9b;
 }
 window.app-window .clippiz-settings-tabs image {
-    color: #2f69ad;
+    color: #4b8dd4;
+}
+
+/* ---- refined shared surfaces and controls ---- */
+window.app-window,
+window.app-window .background {
+    background-color: #070a0f;
+    background-image: linear-gradient(155deg, #0c1524 0%, #080d16 44%, #060910 100%);
+}
+window.app-window headerbar.app-header {
+    min-height: 54px;
+    padding: 4px 8px;
+    background-image: linear-gradient(to bottom, #0c131f, #080d15);
+    border-bottom: 1px solid #172539;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02);
+}
+window.app-window headerbar.app-header windowcontrols button {
+    border-radius: 8px;
+    min-width: 26px;
+    min-height: 26px;
+    margin: 3px;
+}
+window.app-window button {
+    border-radius: 10px;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+window.app-window button.flat {
+    background-color: transparent;
+    border: 1px solid transparent;
+}
+window.app-window button.flat:hover {
+    background-color: rgba(47, 103, 164, 0.22);
+    border-color: rgba(75, 141, 212, 0.26);
+}
+window.app-window button.pill {
+    border-radius: 999px;
+    padding: 7px 15px;
+    font-weight: 650;
+}
+window.app-window button.suggested-action {
+    background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
+    border: 1px solid #3d78bd;
+    box-shadow: 0 3px 12px rgba(12, 35, 66, 0.45);
+    font-weight: 650;
+}
+window.app-window button.suggested-action:hover {
+    background-image: linear-gradient(to bottom, #3875ba, #275a96);
+    border-color: #5a9be6;
+}
+window.app-window button.suggested-action:active {
+    background-image: linear-gradient(to bottom, #24558f, #183e6c);
+}
+window.app-window entry,
+window.app-window spinbutton,
+window.app-window dropdown > button,
+window.app-window combobox > box > button {
+    background-color: #0a111a;
+    border: 1px solid #22354d;
+    border-radius: 10px;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+window.app-window entry:focus-within,
+window.app-window spinbutton:focus-within {
+    border-color: #4b8dd4;
+    box-shadow: 0 0 0 2px rgba(75, 141, 212, 0.22);
+}
+window.app-window popover > contents {
+    background-color: #101923;
+    border: 1px solid #263b55;
+    border-radius: 14px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
+    padding: 6px;
+}
+window.app-window popover list,
+window.app-window popover row {
+    border-radius: 9px;
+}
+window.app-window preferencesgroup list,
+window.app-window preferencesgroup list.boxed-list {
+    border-radius: 14px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+}
+window.app-window preferencesgroup row {
+    padding-top: 10px;
+    padding-bottom: 10px;
+}
+window.app-window .clippiz-settings-tabs {
+    background-color: rgba(11, 18, 28, 0.78);
+    border: 1px solid #1c2d43;
+    border-radius: 14px;
+    padding: 4px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+}
+window.app-window .clippiz-settings-tabs button {
+    border-radius: 10px;
+    padding: 5px 10px;
+}
+window.app-window .clippiz-settings-tabs button:checked {
+    background-color: #17375c;
+    box-shadow: 0 3px 10px rgba(10, 30, 55, 0.45);
+}
+window.app-window .clippiz-settings-tabs button:hover {
+    background-color: rgba(47, 103, 164, 0.18);
+}
+window.app-window switch:checked {
+    background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
+    border-color: #3d78bd;
+}
+window.app-window checkbutton check:checked {
+    background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
+    border-color: #3d78bd;
+}
+window.app-window scrollbar slider {
+    background-color: rgba(111, 145, 186, 0.45);
+    border-radius: 999px;
+}
+window.app-window scrollbar slider:hover {
+    background-color: rgba(90, 155, 230, 0.78);
+}
+tooltip {
+    background-color: #101923;
+    color: #e7eef8;
+    border: 1px solid #2a415d;
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    padding: 6px 8px;
 }
 """
 

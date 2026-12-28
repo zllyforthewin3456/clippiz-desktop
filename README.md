@@ -124,9 +124,13 @@ installation; the app itself makes no network calls.
   **Clear**, and **Play** buttons. Custom audio files keep their original
   location and are played with `ffplay` (supports MP3, WAV, OGG, FLAC, M4A,
   AAC, OPUS).
-- **Dark UI theme**: near-black surfaces, a rounded app logo in the top-left
-  of the gallery/player/Settings headers, and dark-blue highlights for
-  selected chips, primary buttons, focus rings, cards, and player controls.
+- **Refined dark UI theme**: deep navy-black ambient gradient surfaces,
+  layered glass-style cards and panels, a stronger typography hierarchy with a
+  small library eyebrow/heading/count pill, gradient dark-blue primary buttons
+  and status/chip highlights, compact rounded clip action toolbars, polished
+  hover/focus/selection states, restyled player stage/control bar and seek
+  slider, tabbed-settings styling, styled dialogs/tooltips/scrollbars, and the
+  rounded app logo in gallery/player/Settings headers.
 - **Tabbed settings window**: tabs across the top for Capture, Apps, Encoding,
   Audio, Sounds, Hotkey, Player, Storage and About instead of one long scrolling list.
   Capture source (Portal picker recommended, or direct monitor), replay buffer
