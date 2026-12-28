@@ -59,6 +59,8 @@ python -m PyInstaller `
     --paths $WindowsDir `
     --hidden-import "clippiz.categories" `
     --hidden-import "clippiz.paths" `
+    --hidden-import "clippiz.safe_fs" `
+    --hidden-import "clippiz.trim" `
     --add-data "$(Join-Path $Root 'src\clippiz\assets');assets" `
     @FfmpegBinArgs `
     @IconArgs `

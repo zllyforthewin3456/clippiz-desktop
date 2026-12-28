@@ -1514,14 +1514,14 @@ class MainWindow(QMainWindow):
         for entry in entries:
             library.invalidate_clip_cache(entry, self.thumbs_dir)
         try:
-            moved = library.delete_category(name, self.clips_dir)
+            moved_map = library.delete_category_with_map(name, self.clips_dir)
         except (ValueError, FileNotFoundError, OSError, FileExistsError) as exc:
             QMessageBox.warning(self, "Delete category failed", str(exc))
             return
         new_favorites = {
             key for key in self._favorites if not key.startswith(name + "/")
         }
-        for entry, new_path in zip(entries, moved):
+        for entry, new_path in moved_map.items():
             old_key = old_keys_by_entry.get(entry, "")
             if old_key in self._favorites:
                 new_key = favorites.clip_key(new_path, self.clips_dir)

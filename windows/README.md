@@ -101,7 +101,9 @@ It runs `windows\install.ps1`, which:
    stay in `Videos\Clippiz` and `%LOCALAPPDATA%\Clippiz`).
 3. Creates a private `.venv` and installs PySide6, websocket-client and pip.
 4. Creates Desktop, Start Menu, and tray-launch shortcuts using the Clippiz
-   icon, creates `Videos\Clippiz`, and launches Clippiz.
+   icon, creates `Videos\Clippiz`, and launches Clippiz. The optional
+   `-StartWithWindows` writes the same per-user HKCU Run entry that the
+   Settings checkbox uses (and removes any legacy Startup-folder shortcut).
 
 Options when running from PowerShell:
 
@@ -135,10 +137,11 @@ dist\windows\ClippizInstaller.exe
 
 The generated EXE is standalone for the app files, but the target PC still
 needs internet access for the Python/FFmpeg downloads and PyPI packages (OBS is
-optional and installed only with `-InstallObs`; no winget required).
-`dist\windows\ClippizInstaller.ps1` and `ClippizInstaller.cmd` are left
-alongside as fallbacks if you prefer not to use the EXE. The installer is not
-code-signed yet, so SmartScreen may warn.
+optional and installed only with `-InstallObs`; no winget required). Running
+`build_installer.ps1` locally also writes `ClippizInstaller.ps1` and
+`ClippizInstaller.cmd` beside the EXE as fallbacks if you prefer not to use the
+EXE; the published `dist\windows` folder contains just the two EXEs and their
+`.sha256` files. The installer is not code-signed yet, so SmartScreen may warn.
 
 ## Run from source
 
@@ -195,6 +198,9 @@ above.
 ## Data and configuration
 
 - Config: `%LOCALAPPDATA%\Clippiz\config.json`
+- Favorites: `%LOCALAPPDATA%\Clippiz\favorites.json` (clips-folder-relative
+  paths, atomic writes, pruned when files disappear, remapped on
+  move/rename, removed on delete)
 - Single-instance IPC key/socket: `%LOCALAPPDATA%\Clippiz\instance.key` and a
   per-user local named pipe (private to the Windows user session)
 - Thumbnail cache: `%LOCALAPPDATA%\Clippiz\cache\thumbs`
@@ -206,6 +212,12 @@ above.
 uncheck the Settings box) to keep all clips directly in the clips folder.
 `start_with_windows` defaults to `false`; enable it in Settings to launch
 minimized to the tray via the current user's Windows Run registry key.
+Gallery view state is persisted in `gallery_search` (up to 200 chars),
+`gallery_sort` (`newest`, `oldest`, `name_asc`, `name_desc`, `largest`,
+`smallest`), and `gallery_filter` (`__all__`, `""` uncategorized,
+`__favorites__`, or a category name). Storage controls are `retention_days`
+(default `0`, clamp 0–3650), `max_clips` (default `0`, clamp 0–100000), and
+`min_free_space_gb` (default `1`, clamp 0–100000; `0` disables warnings).
 The OBS WebSocket password is stored locally in `config.json` as plain text
 for this MVP. Do not share that file.
 
@@ -220,7 +232,19 @@ for this MVP. Do not share that file.
   segment replay buffer; clips saved as timestamped MP4 files
 - Optional legacy OBS Studio backend (OBS WebSocket + Replay Buffer)
 - Clip gallery with thumbnails, duration/size/date, category filtering,
-  moving clips, deleting clips/categories, and a right-click clip menu
+  search by clip/category name, six sort modes, persisted search/sort/filter
+  state, multi-select batch move/delete, and a right-click clip menu
+- Favorites: star/unstar clips, **★ Favorites** filter, persisted in
+  `favorites.json` and remapped on moves/renames and removed on delete
+- Clip actions/context menu: Play, Trim clip…, Copy clip to clipboard, Open in
+  folder, Copy path, Rename…, Add/Remove favorite, Move to category…, Delete
+- Frame-accurate clip trimming with bundled/configured FFmpeg into a new
+  `-trimmed.mp4` clip (collision-safe ` (2)` suffix, original untouched),
+  running asynchronously with wait feedback and duplicate-trim protection
+- Storage retention: automatic deletion of old clips (`retention_days`) and
+  oldest-over-limit clips (`max_clips`) after startup, Settings apply, clips
+  folder changes, and successful saves; low-disk warning label from
+  `min_free_space_gb`
 - Copy clip to clipboard as a file (`CF_HDROP`) so it can be pasted into
   Discord, Slack, Explorer, or other Windows apps; non-MP4 clips are converted
   to temporary MP4s in the private cache with bundled FFmpeg
@@ -244,6 +268,11 @@ for this MVP. Do not share that file.
   available through the optional legacy OBS backend.
 - Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); the
   standalone `Clippiz.exe` bundles it. Stopping capture clears the replay buffer.
+- Trimming re-encodes with H.264/AAC and therefore needs FFmpeg; the standalone
+  `Clippiz.exe` and installer include it.
+- Gallery/library actions use safe no-overwrite moves/renames and never follow
+  symlinks outside the clips folder; retention only deletes regular video files
+  in the clips folder or one-level category folders.
 - Legacy OBS replay duration, capture sources, audio devices, encoder/quality,
   and output path are configured in OBS, not in Clippiz.
 - Auto-categorization only moves files saved inside Clippiz's configured clips
@@ -266,6 +295,9 @@ python -m unittest discover -s windows\tests -v
 ```
 
 The UI smoke test requires PySide6 and uses Qt's offscreen platform in CI.
-The pure-Python auto-category tests (`windows/tests/test_auto_category.py`)
-cover Windows process/title naming, safe category creation/moving, collision
-handling, foreground tracking, and disabled/outside-folder refusals.
+The pure-Python tests cover Windows process/title naming, safe category
+creation/moving, collision handling, foreground tracking, gallery
+search/sort/favorites state, safe rename, async trim, retention/low-disk
+warnings, single-instance IPC hardening, and installer generation; UI smoke
+tests cover the gallery, favorites, multi-select batch actions, trim progress,
+storage warnings/settings, and non-blocking saves.

@@ -737,6 +737,122 @@ class UiSmokeTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_context_menu_actions_and_category_favorite_remap(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, favorites
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        class _FakeAction:
+            def __init__(self, label: str) -> None:
+                self.label = label
+                self.enabled = True
+                self.triggered = SimpleNamespace(connect=lambda *_a, **_k: None)
+
+            def setEnabled(self, enabled: bool) -> None:
+                self.enabled = bool(enabled)
+
+        class _FakeMenu:
+            def __init__(self, _parent=None) -> None:
+                self.labels: list[str] = []
+
+            def addAction(self, label: str) -> _FakeAction:
+                self.labels.append(label)
+                return _FakeAction(label)
+
+            def addSeparator(self) -> None:
+                pass
+
+            def exec(self, _pos) -> None:
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            (clips / "Funny").mkdir(parents=True)
+            root_clip = clips / "Replay.mp4"
+            cat_clip = clips / "Funny" / "Replay.mp4"
+            root_clip.write_bytes(b"root")
+            cat_clip.write_bytes(b"cat")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            fav_path = root / "favorites.json"
+            favorites.save_favorites({"Funny/Replay.mp4"}, fav_path)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+
+            # Context menu has all parity actions.
+            window._category_combo.setCurrentIndex(
+                window._category_combo.findData("Funny")
+            )
+            self.assertEqual(window._clip_list.count(), 1)
+            item = window._clip_list.item(0)
+            item.setSelected(True)
+            window._clip_list.setCurrentItem(item)
+            captured: list[_FakeMenu] = []
+
+            def make_menu(parent=None):
+                menu = _FakeMenu(parent)
+                captured.append(menu)
+                return menu
+
+            with (
+                mock.patch.object(main_window_module, "QMenu", make_menu),
+                mock.patch.object(
+                    window._clip_list, "itemAt", return_value=item
+                ),
+            ):
+                from PySide6.QtCore import QPoint
+
+                window._on_clip_context_menu(QPoint(0, 0))
+            labels = captured[0].labels
+            for wanted in (
+                "Play",
+                "Trim clip…",
+                "Copy clip to clipboard",
+                "Open in folder",
+                "Copy path",
+                "Rename…",
+                "Remove from favorites",
+                "Move to category…",
+                "Delete clip",
+            ):
+                self.assertIn(wanted, labels)
+
+            # Renaming the category remaps favorite keys.
+            with mock.patch.object(
+                main_window_module.QInputDialog,
+                "getText",
+                return_value=("Clutch", True),
+            ):
+                window._on_rename_category()
+            self.assertEqual(
+                favorites.load_favorites(fav_path), {"Clutch/Replay.mp4"}
+            )
+            self.assertEqual(window._gallery_filter, "Clutch")
+
+            # Deleting the category moves clips safely and remaps favorites
+            # to the collision-suffixed destination path.
+            with mock.patch.object(
+                main_window_module.QMessageBox,
+                "question",
+                return_value=main_window_module.QMessageBox.StandardButton.Yes,
+            ):
+                window._on_delete_category()
+            self.assertTrue((clips / "Replay (2).mp4").is_file())
+            self.assertEqual(root_clip.read_bytes(), b"root")
+            self.assertEqual(
+                favorites.load_favorites(fav_path), {"Replay (2).mp4"}
+            )
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
     def test_save_runs_off_ui_thread_and_concurrent_save_is_busy(self) -> None:
         from unittest import mock
 

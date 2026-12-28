@@ -100,6 +100,10 @@ def delete_category(name: str, clips_dir: Path) -> list[Path]:
     return _require_categories().delete_category(name, clips_dir)
 
 
+def delete_category_with_map(name: str, clips_dir: Path) -> dict[Path, Path]:
+    return _require_categories().delete_category_with_map(name, clips_dir)
+
+
 def move_clip(clip_path: Path, category: Optional[str], clips_dir: Path) -> Path:
     old_path = Path(clip_path)
     result = _require_categories().move_clip(clip_path, category, clips_dir)
