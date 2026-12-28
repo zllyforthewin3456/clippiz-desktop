@@ -78,6 +78,15 @@ what causes them, and practical workarounds.
   performs the one-time grant again. The default **Portal picker** capture
   source needs none of this.
 
+  The polkit dialog asks for **your Linux login password for the current user**
+  (for example `example-user`), **not** the root password. If authentication is
+  cancelled or fails, Clippiz shows the error on the Direct monitor permission
+  row and does not keep launching `gsr` (which otherwise triggered a new
+  password prompt on every restart). After three failed polkit attempts, PAM
+  `faillock` temporarily locks the account (default 10 minutes) and even the
+  correct password will fail; wait for the lockout to expire, reboot, or reset
+  it as root with `sudo faillock --user "$USER" --reset`.
+
 ## 3. Changing capture settings can re-open the portal picker
 
 - **Symptom**: clicking **Apply** in Settings after changing buffer length,

@@ -177,6 +177,14 @@ def audio_device_options(
     return options
 
 
+def requires_kms_server(cfg: dict) -> bool:
+    """True when the configured capture source uses direct KMS capture."""
+    if cfg.get("capture_mode", "fullscreen") == "window":
+        return False
+    source = str(cfg.get("capture_source") or "portal")
+    return source == "screen" or source.startswith("monitor:")
+
+
 def kms_server_has_capability(path: Path | None = None) -> bool:
     """Return True if the bundled gsr-kms-server has effective CAP_SYS_ADMIN."""
     target = Path(path) if path is not None else paths.GSR_KMS_SERVER
@@ -234,8 +242,22 @@ def grant_kms_server_capability(
         if detail:
             detail = detail.splitlines()[-1][:240]
         else:
-            detail = f"exit code {result.returncode} (authentication cancelled?)"
-        return False, f"Permission not granted: {detail}"
+            detail = f"exit code {result.returncode}"
+        manual = f'sudo setcap cap_sys_admin+ep "{target}"'
+        if (
+            result.returncode in (126, 127)
+            or "dismiss" in detail.lower()
+            or "authentic" in detail.lower()
+        ):
+            return (
+                False,
+                "Permission not granted: authentication was cancelled or failed. "
+                "Use your own Linux account password (not the root password); if "
+                "the account is temporarily locked after failed attempts, wait a "
+                f"few minutes or run `sudo faillock --user $USER --reset`. "
+                f"Manual fallback: {manual}",
+            )
+        return False, f"Permission not granted: {detail}. Manual fallback: {manual}"
     if not kms_server_has_capability(target):
         return False, "setcap finished but CAP_SYS_ADMIN was not detected on gsr-kms-server"
     return True, "Direct monitor permission granted"

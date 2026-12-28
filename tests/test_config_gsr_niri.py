@@ -416,6 +416,20 @@ class GsrCommandTests(IsolatedCase):
     def test_screen_source(self) -> None:
         cmd = self._cmd(capture_source="screen")
         self.assertIn("-w screen", " ".join(cmd))
+        self.assertTrue(gsr.requires_kms_server(config.normalize_config({"capture_source": "screen"})))
+        self.assertTrue(
+            gsr.requires_kms_server(
+                config.normalize_config({"capture_source": "monitor:HDMI-A-1"})
+            )
+        )
+        self.assertFalse(gsr.requires_kms_server(config.normalize_config({})))
+        self.assertFalse(
+            gsr.requires_kms_server(
+                config.normalize_config(
+                    {"capture_mode": "window", "capture_source": "monitor:HDMI-A-1"}
+                )
+            )
+        )
 
     def test_custom_audio_devices(self) -> None:
         cmd = self._cmd(

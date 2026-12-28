@@ -721,6 +721,21 @@ class CaptureDaemon:
                     profile.get("name") or profile.get("match_app_id") or "profile",
                 )
 
+            if mode != "window" and gsr.requires_kms_server(cfg):
+                if not gsr.kms_server_has_capability():
+                    message = (
+                        "Direct monitor capture needs CAP_SYS_ADMIN on "
+                        "gsr-kms-server. Open Settings → Capture → Direct monitor "
+                        "permission → Grant… and enter your own Linux account "
+                        "password (not the root password), or choose Portal picker "
+                        "as the capture source."
+                    )
+                    self._set_state(
+                        "error", "Direct monitor permission needed", message
+                    )
+                    log.error("Direct monitor permission needed: %s", message)
+                    return
+
             # Invalid/empty/oversized leftover tokens would make gsr log a
             # useless restored-token attempt; drop them before each start so a
             # successful picker can save a fresh token.

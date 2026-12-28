@@ -48,6 +48,7 @@ class SettingsWindow(Adw.Window):
         self._closed = False
         self._custom_sound_file = ""
         self._kms_granting = False
+        self._kms_last_error = ""
         self._profiles: list[dict] = []
         self._profile_widgets: list[Gtk.Widget] = []
         self._profile_dialog: Optional[Adw.Window] = None
@@ -1735,10 +1736,12 @@ class SettingsWindow(Adw.Window):
                     "Ready — direct monitor capture can start without "
                     "asking for authentication"
                 )
+            elif self._kms_last_error:
+                subtitle = self._kms_last_error[:260]
             else:
                 subtitle = (
-                    "Not granted — direct monitor capture asks for "
-                    "authentication; Portal picker needs none"
+                    "Not granted — click Grant… and enter your own Linux "
+                    "account password (not root); Portal picker needs none"
                 )
             show_grant = not granted
         self._kms_row.set_subtitle(subtitle)
@@ -1768,8 +1771,9 @@ class SettingsWindow(Adw.Window):
 
     def _kms_grant_done(self, ok: bool, message: str) -> None:
         self._kms_granting = False
+        self._kms_last_error = "" if ok else str(message or "")
         self._refresh_kms_row()
-        self._toast(message, 5000 if ok else 6500)
+        self._toast(message, 5000 if ok else 9000)
         if ok:
             self._error_banner.set_revealed(False)
 

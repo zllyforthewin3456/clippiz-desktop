@@ -375,6 +375,26 @@ class KmsPermissionTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("sudo setcap cap_sys_admin+ep", message)
 
+    def test_failed_authentication_explains_password_and_manual_fallback(self) -> None:
+        getcap = self.stub / "getcap"
+        getcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        getcap.chmod(0o755)
+        pkexec = self.stub / "pkexec"
+        pkexec.write_text(
+            "#!/bin/sh\necho 'Error executing command as another user: Request dismissed' >&2\nexit 126\n",
+            encoding="utf-8",
+        )
+        pkexec.chmod(0o755)
+        setcap = self.stub / "setcap"
+        setcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        setcap.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(self.stub)}):
+            ok, message = gsr.grant_kms_server_capability(self.target)
+        self.assertFalse(ok)
+        self.assertIn("own Linux account password", message)
+        self.assertIn("not the root password", message)
+        self.assertIn("sudo setcap cap_sys_admin+ep", message)
+
 
 if __name__ == "__main__":
     unittest.main()

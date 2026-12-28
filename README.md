@@ -433,8 +433,10 @@ editing/saving profile definitions reloads config and may restart capture.
   auto-refreshes every 2 seconds); **Direct monitor permission** row (shows
   whether `gsr-kms-server` has `CAP_SYS_ADMIN`; **Grant…** runs `pkexec setcap`
   with a one-time admin authentication so direct monitor capture does not
-  prompt on every start); replay buffer seconds (2–3600 in UI), FPS (15–240),
-  record cursor.
+  prompt on every start — enter your Linux account password, not the root
+  password, and see [`bugs/known-issues.md`](bugs/known-issues.md) if PAM
+  `faillock` has temporarily locked the account); replay buffer seconds
+  (2–3600 in UI), FPS (15–240), record cursor.
 - **Apps**: **Auto-categorize clips by app** is enabled by default (turn it
   off to keep all clips in `clips/`), set a **Clip filename
   template** (placeholders `{app}`, `{title}`, `{date}`, `{time}`, `{profile}`;

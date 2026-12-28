@@ -189,6 +189,32 @@ class DaemonCliTests(unittest.TestCase):
         status = self._status_json()
         self.assertEqual(status.get("state"), "running", status)
 
+    def test_direct_monitor_without_capability_does_not_spawn_gsr(self) -> None:
+        self._install_fake_gsr()
+        config_dir = self.root / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "config.json").write_text(
+            json.dumps(
+                {
+                    "capture_source": "monitor:HDMI-A-1",
+                    "auto_categorize": False,
+                    "app_profiles_enabled": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        status = self._wait_state(("error",), timeout=10.0)
+        self.assertEqual(status.get("state"), "error")
+        message = f"{status.get('message', '')} {status.get('last_error', '')}"
+        self.assertIn("CAP_SYS_ADMIN", message)
+        self.assertIn("Portal picker", message)
+        self.assertFalse(
+            (self.root / "gsr-args.log").exists(),
+            "direct monitor gsr should not spawn when permission is missing",
+        )
+
     def test_portal_token_saved_and_reused_across_restart(self) -> None:
         self._install_fake_gsr()
         self.env["FAKE_GSR_WRITE_PORTAL_TOKEN"] = "1"
