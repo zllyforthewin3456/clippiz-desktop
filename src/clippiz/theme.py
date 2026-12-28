@@ -57,7 +57,7 @@ _THEME_CSS = b"""
 @define-color error_color #e01b24;
 
 window.app-window,
-window.app-window .background {
+window.app-window.background {
     background-color: #070a0f;
     color: #e7eef8;
 }
@@ -131,13 +131,39 @@ window.app-window switch:checked {
     background-color: #1f4b80;
     border-color: #2b5f9b;
 }
+popover.background,
+popover.menu {
+    background-color: #0d131d;
+    background-image: none;
+    border: none;
+    border-radius: 12px;
+    box-shadow: none;
+}
+popover.background > contents,
+popover.menu > contents {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 12px;
+    box-shadow: none;
+    padding: 4px;
+}
+popover.background > arrow,
+popover.menu > arrow {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    min-width: 0;
+    min-height: 0;
+    opacity: 0;
+}
 window.app-window .clippiz-settings-tabs image {
     color: #4b8dd4;
 }
 
 /* ---- refined shared surfaces and controls ---- */
 window.app-window,
-window.app-window .background {
+window.app-window.background {
     background-color: #070a0f;
     background-image: linear-gradient(155deg, #0c1524 0%, #080d16 44%, #060910 100%);
 }
@@ -197,28 +223,6 @@ window.app-window entry:focus-within,
 window.app-window spinbutton:focus-within {
     border-color: #4b8dd4;
     box-shadow: 0 0 0 2px rgba(75, 141, 212, 0.22);
-}
-window.app-window popover,
-window.app-window popover.background,
-window.app-window popover.menu {
-    background-color: transparent;
-    border: none;
-    box-shadow: none;
-}
-window.app-window popover > contents {
-    background-color: #101923;
-    border: 1px solid #263b55;
-    border-radius: 14px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
-    padding: 6px;
-}
-window.app-window popover > arrow {
-    background-color: #101923;
-    border: none;
-}
-window.app-window popover list,
-window.app-window popover row {
-    border-radius: 8px;
 }
 window.app-window preferencesgroup list,
 window.app-window preferencesgroup list.boxed-list {
