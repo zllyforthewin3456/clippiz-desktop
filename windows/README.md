@@ -234,14 +234,29 @@ powershell -ExecutionPolicy Bypass -File windows\build_windows.ps1
 ```
 
 This uses PyInstaller to create a single-file `dist\windows\Clippiz.exe`. The
-executable is windowed (no console), uses `windows\clippiz.ico`, and bundles
-Python, PySide6/Qt Multimedia, websocket-client, the Clippiz SVG/sounds and
-shared category logic, plus `ffmpeg.exe`, `ffprobe.exe`, and `ffplay.exe` from
-PATH (or from the Clippiz install folder). The resulting exe is fully
-self-contained and does not need OBS, Python, FFmpeg, or internet access on
-the target PC. For the one-step installer that also sets up shortcuts (with
-optional `-InstallObs`), use `windows\install.cmd` or `build_installer.ps1`
-above.
+executable is windowed (no console window), uses `windows\clippiz.ico`, and
+bundles Python, PySide6/Qt Multimedia, websocket-client, the Clippiz
+SVG/sounds and shared category/media logic, plus `ffmpeg.exe`, `ffprobe.exe`,
+and `ffplay.exe` from PATH (or from the Clippiz install folder). The build
+script lists every runtime `clippiz`/`clippiz_win` module and `websocket`,
+`winreg`, and `winsound` as hidden imports so a fresh PC cannot hit a missing
+module on startup.
+
+CLI invocations of the windowed exe (`--version`, `--help`, `status`,
+`save`, `clips`, `doctor`, capture controls, etc.) attach to the parent
+console and reopen `CONOUT$`/`CONIN$` only when needed, or wrap redirected
+inherited stdout/stderr handles; normal GUI launches, double-clicks,
+`--minimized`, and `gui` do **not** attach or flash a console window. Because
+the exe is still GUI-subsystem, running it from `cmd.exe` may return the
+prompt before output finishes; redirect output (`Clippiz.exe clips --json >
+clips.json`) or use `ClippizCLI.cmd` from the installer if you need a
+synchronous console. GUI startup failures and unhandled slot exceptions are
+written to `%LOCALAPPDATA%\Clippiz\clippiz-error.log`.
+
+The resulting exe is fully self-contained and does not need OBS, Python,
+FFmpeg, or internet access on the target PC. For the one-step installer that
+also sets up shortcuts (with optional `-InstallObs`), use
+`windows\install.cmd` or `build_installer.ps1` above.
 
 ## Data and configuration
 
@@ -254,7 +269,9 @@ above.
 - Player resume positions: `%LOCALAPPDATA%\Clippiz\player_positions.json`
   (bounded atomic per-clip positions; cleared at natural end)
 - Single-instance IPC key/socket: `%LOCALAPPDATA%\Clippiz\instance.key` and a
-  per-user local named pipe (private to the Windows user session)
+  per-user local named pipe (private to the Windows user session); cold starts
+  are serialized with a per-data-dir Windows named mutex
+- Crash/error log (GUI builds): `%LOCALAPPDATA%\Clippiz\clippiz-error.log`
 - Thumbnail cache: `%LOCALAPPDATA%\Clippiz\cache\thumbs`
 - Clips: `%USERPROFILE%\Videos\Clippiz` by default (configurable)
 - Environment overrides: `CLIPPIZ_WIN_DATA_DIR`, `CLIPPIZ_WIN_CLIPS_DIR`,
@@ -414,8 +431,12 @@ for this MVP. Do not share that file.
   `run_clippiz.py save` with no running app falls back to the legacy OBS
   backend and leaves the clip wherever OBS saved it; with the app running it
   forwards to the app for built-in capture too.
-- Live built-in capture, legacy OBS capture, Windows hotkeys, tray, and
-  built-in playback still need verification on a real Windows machine.
+- Real bundled FFmpeg trim, merge, frame export, thumbnail, share conversion,
+  and TS-segment concat paths are exercised under Wine with the Windows
+  FFmpeg build (including Unicode/space paths). Live built-in gdigrab
+  capture, legacy OBS capture, Windows hotkeys, tray, clipboard paste into
+  third-party apps, and built-in media playback still need verification on a
+  real Windows machine.
 - No MSI installer or code-signed exe yet; the standalone `Clippiz.exe` and
   `ClippizInstaller.exe` are unsigned and may trigger SmartScreen.
 
@@ -428,11 +449,20 @@ python -m unittest discover -s windows\tests -v
 
 The UI smoke test requires PySide6 and uses Qt's offscreen platform in CI.
 The pure-Python tests cover Windows process/title naming, safe category
-creation/moving, collision handling, foreground tracking, gallery
-search/sort/favorites state, safe rename, async trim, retention/low-disk
-warnings, single-instance IPC hardening (including half-open client timeout
-and timeout alignment), fail-closed installer checksum/startup config sync,
-delete symlink guards, and installer generation; UI smoke tests cover the
-refined theme/widgets, gallery, favorites, multi-select batch actions, trim
-progress, storage warnings/settings, debounced search, non-blocking status
-timers during saves, and non-blocking saves.
+creation/moving, Windows-invalid/reserved category validation, collision
+handling, foreground tracking, gallery search/sort/favorites state, safe
+rename, async trim, retention/low-disk warnings, single-instance IPC
+hardening (including half-open client timeout, timeout alignment, and the
+Windows cold-start mutex), frozen-console/startup error-log helpers, lock-free
+controller status during long saves, fail-closed installer
+checksum/startup config sync, delete symlink guards, and installer
+generation. UI smoke tests cover the refined theme/widgets, gallery,
+favorites, multi-select batch actions, trim progress/quit deferral, storage
+warnings/settings, debounced search, non-blocking status timers during saves,
+hotkey native-event parsing, and non-blocking saves.
+
+Real-media tests run automatically whenever FFmpeg/ffprobe are discoverable
+(for example under Wine with `CLIPPIZ_FFMPEG_PATH` or `WINEPATH` pointing at
+the Windows FFmpeg `bin` folder) and exercise Unicode/space paths through
+duration probing, thumbnails, frame export, trim, merge, share conversion,
+and native TS-segment concat/save.

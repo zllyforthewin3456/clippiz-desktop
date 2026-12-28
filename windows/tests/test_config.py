@@ -238,6 +238,39 @@ class ConfigTests(unittest.TestCase):
         loaded = config.load_config(path)
         self.assertEqual(loaded["obs_host"], "127.0.0.1")
 
+    def test_unsafe_control_and_nul_values_are_sanitized(self) -> None:
+        cfg = config.normalize_config(
+            {
+                "clips_dir": "C:\\Clips\x00evil",
+                "obs_path": "C:\\OBS\x00evil.exe",
+                "save_sound": "custom",
+                "save_sound_file": "C:\\sound\x00.wav",
+                "capture_audio_device": "Speakers\x00Device",
+                "capture_mic_device": "Mic\x07Device",
+                "obs_host": "evil\x00host",
+                "capture_window_title": "Game\tWindow\nTitle",
+            }
+        )
+        self.assertEqual(cfg["clips_dir"], "")
+        self.assertEqual(cfg["obs_path"], "")
+        self.assertEqual(cfg["save_sound_file"], "")
+        self.assertEqual(cfg["save_sound"], "chime")
+        self.assertEqual(cfg["capture_audio_device"], "")
+        self.assertEqual(cfg["capture_mic_device"], "")
+        self.assertEqual(cfg["obs_host"], "127.0.0.1")
+        self.assertNotIn("\x00", cfg["capture_window_title"])
+        self.assertNotIn("\n", cfg["capture_window_title"])
+        self.assertIn("Game", cfg["capture_window_title"])
+        nul_title = config.normalize_config(
+            {"capture_window_title": "Game\x00Window"}
+        )
+        self.assertEqual(nul_title["capture_window_title"], "")
+        too_long_host = config.normalize_config(
+            {"obs_host": "a" * 300}
+        )
+        self.assertEqual(too_long_host["obs_host"], "127.0.0.1")
+
+
 
 if __name__ == "__main__":
     unittest.main()

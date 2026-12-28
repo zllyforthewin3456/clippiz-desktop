@@ -757,18 +757,18 @@ class NativeController:
             return str(final_path)
 
     def status(self) -> dict[str, Any]:
-        with self._lock:
-            running = (
-                self._process is not None and self._state == "running"
-            )
-            return {
-                "state": self._state,
-                "message": self._message,
-                "connected": running,
-                "last_error": self._last_error,
-                "last_saved_path": self._last_saved_path,
-                "saved_counter": self._saved_counter,
-            }
+        # Deliberately lock-free: save() can hold self._lock for a long FFmpeg
+        # concat. The status timer and IPC bridge must never freeze the UI
+        # waiting for that lock; attribute reads are atomic under the GIL.
+        running = self._process is not None and self._state == "running"
+        return {
+            "state": self._state,
+            "message": self._message,
+            "connected": running,
+            "last_error": self._last_error,
+            "last_saved_path": self._last_saved_path,
+            "saved_counter": self._saved_counter,
+        }
 
     def disconnect(self) -> None:
         with self._lock:

@@ -17,6 +17,15 @@ from . import paths, safe_fs
 
 MAX_CATEGORY_NAME = 48
 MAX_STYLE_ENTRIES = 200
+_RESERVED_WINDOWS_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+_WINDOWS_INVALID_CATEGORY_CHARS = set('<>:"|?*')
 
 # Curated palette/icon names keep category metadata safe for CSS and icons.
 CATEGORY_COLORS = (
@@ -216,10 +225,19 @@ def validate_category_name(name: object) -> str:
         )
     if cleaned in (".", "..") or cleaned.startswith("."):
         raise ValueError("Category name cannot start with a dot or be . or ..")
-    if "/" in cleaned or "\\" in cleaned or "\0" in cleaned:
-        raise ValueError("Category name cannot contain / or \\")
-    if any(ord(ch) < 32 for ch in cleaned):
+    if (
+        "/" in cleaned
+        or "\\" in cleaned
+        or "\0" in cleaned
+        or any(ch in _WINDOWS_INVALID_CATEGORY_CHARS for ch in cleaned)
+    ):
+        raise ValueError('Category name cannot contain / \\ < > : " | ? *')
+    if cleaned.endswith((" ", ".")):
+        raise ValueError("Category name cannot end with a space or dot")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
         raise ValueError("Category name cannot contain control characters")
+    if cleaned.split(".", 1)[0].strip().upper() in _RESERVED_WINDOWS_NAMES:
+        raise ValueError("Category name is reserved on Windows")
     return cleaned
 
 

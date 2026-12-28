@@ -74,6 +74,23 @@ def assets_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "src" / "clippiz" / "assets"
 
 
+def __getattr__(name: str):
+    """Compatibility attributes used by shared Clippiz modules."""
+    if name == "CONFIG_DIR":
+        return data_dir()
+    if name == "CLIPS_DIR":
+        return default_clips_dir()
+    if name == "CONFIG_FILE":
+        return config_file()
+    if name == "FFMPEG":
+        return "ffmpeg"
+    if name == "FFPROBE":
+        return "ffprobe"
+    if name == "FFPLAY":
+        return "ffplay"
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def ensure_app_dirs() -> None:
     data_dir().mkdir(parents=True, exist_ok=True)
     cache_dir().mkdir(parents=True, exist_ok=True)

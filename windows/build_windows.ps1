@@ -57,12 +57,45 @@ python -m PyInstaller `
     --specpath $SpecDir `
     --paths (Join-Path $Root "src") `
     --paths $WindowsDir `
+    --hidden-import "clippiz" `
     --hidden-import "clippiz.categories" `
     --hidden-import "clippiz.paths" `
     --hidden-import "clippiz.safe_fs" `
     --hidden-import "clippiz.trim" `
     --hidden-import "clippiz.frame" `
     --hidden-import "clippiz.merge" `
+    --hidden-import "clippiz_win.auto_category" `
+    --hidden-import "clippiz_win.backend" `
+    --hidden-import "clippiz_win.config" `
+    --hidden-import "clippiz_win.console" `
+    --hidden-import "clippiz_win.controller" `
+    --hidden-import "clippiz_win.diagnostics" `
+    --hidden-import "clippiz_win.favorites" `
+    --hidden-import "clippiz_win.hotkey" `
+    --hidden-import "clippiz_win.instance" `
+    --hidden-import "clippiz_win.library" `
+    --hidden-import "clippiz_win.maintenance" `
+    --hidden-import "clippiz_win.native_capture" `
+    --hidden-import "clippiz_win.obs" `
+    --hidden-import "clippiz_win.paths" `
+    --hidden-import "clippiz_win.player_state" `
+    --hidden-import "clippiz_win.player_utils" `
+    --hidden-import "clippiz_win.profiles" `
+    --hidden-import "clippiz_win.share" `
+    --hidden-import "clippiz_win.sounds" `
+    --hidden-import "clippiz_win.winutil" `
+    --hidden-import "clippiz_win.ui.category_style_dialog" `
+    --hidden-import "clippiz_win.ui.hotkey_filter" `
+    --hidden-import "clippiz_win.ui.main_window" `
+    --hidden-import "clippiz_win.ui.player" `
+    --hidden-import "clippiz_win.ui.profile_dialog" `
+    --hidden-import "clippiz_win.ui.settings_dialog" `
+    --hidden-import "clippiz_win.ui.theme" `
+    --hidden-import "clippiz_win.ui.trim_dialog" `
+    --hidden-import "websocket" `
+    --collect-submodules "websocket" `
+    --hidden-import "winreg" `
+    --hidden-import "winsound" `
     --add-data "$(Join-Path $Root 'src\clippiz\assets');assets" `
     @FfmpegBinArgs `
     @IconArgs `

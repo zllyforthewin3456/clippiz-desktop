@@ -226,5 +226,36 @@ class WinutilTests(unittest.TestCase):
                 self.assertTrue(other.exists())
 
 
+    @unittest.skipUnless(winutil.IS_WINDOWS, "Windows ctypes APIs only")
+    def test_real_windows_window_enumeration_helpers_do_not_crash(self) -> None:
+        windows = winutil.list_windows()
+        self.assertIsInstance(windows, list)
+        for window in windows:
+            self.assertIsInstance(window.hwnd, int)
+            self.assertGreater(window.hwnd, 0)
+            self.assertIsInstance(window.title, str)
+        foreground = winutil.foreground_window()
+        if foreground is not None:
+            self.assertIsInstance(foreground.pid, int)
+            self.assertIsInstance(foreground.title, str)
+        self.assertFalse(winutil.is_window_open(0))
+        self.assertEqual(winutil.window_title_for_hwnd(0), "")
+
+    def test_run_hidden_decodes_non_utf8_output_without_crashing(self) -> None:
+        import sys as _sys
+
+        result = winutil.run_hidden(
+            [
+                _sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write(b'ok \\xff \\xfe'); "
+                "sys.stderr.buffer.write(b'err \\xff')",
+            ],
+            timeout=15.0,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("ok", result.stdout)
+        self.assertIn("err", result.stderr)
+
 if __name__ == "__main__":
     unittest.main()

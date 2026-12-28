@@ -94,6 +94,66 @@ class LibraryTests(unittest.TestCase):
         library.delete_clip(clip, self.clips)
         self.assertFalse(clip.exists())
 
+    def test_windows_invalid_category_names_are_rejected(self) -> None:
+        for bad in (
+            "CON",
+            "NUL.txt",
+            "Bad:Name",
+            "Trail.",
+            "Ending .",
+            "a<b",
+            "a>b",
+            "a|b",
+            "a?b",
+            "a*b",
+            'a"b',
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    library.create_category(bad, self.clips)
+        self.assertEqual(library.list_categories(self.clips), [])
+        library.create_category("Valid", self.clips)
+        for bad in ("CON", "Bad:Name", "Trail."):
+            with self.subTest(rename=bad):
+                with self.assertRaises(ValueError):
+                    library.rename_category("Valid", bad, self.clips)
+        clip = self._clip("BadTarget.mp4")
+        with self.assertRaises(ValueError):
+            library.move_clip(clip, "Bad|Cat", self.clips)
+        self.assertTrue(clip.is_file())
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "secret.mp4").write_bytes(b"secret")
+        self.assertEqual(library.scan_clips(self.clips, "../outside"), [])
+        self.assertEqual(library.scan_clips(self.clips, ".."), [])
+
+    def test_shared_paths_compat_attributes_follow_windows_overrides(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            clips = root / "clips"
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "CLIPPIZ_WIN_DATA_DIR": str(data),
+                    "CLIPPIZ_WIN_CLIPS_DIR": str(clips),
+                },
+            ):
+                self.assertEqual(paths.CONFIG_DIR, paths.data_dir())
+                self.assertEqual(paths.CLIPS_DIR, paths.default_clips_dir())
+                self.assertEqual(paths.CONFIG_FILE, paths.config_file())
+                self.assertEqual(paths.FFMPEG, "ffmpeg")
+                self.assertEqual(paths.FFPROBE, "ffprobe")
+                self.assertEqual(paths.FFPLAY, "ffplay")
+                meta = {"Funny": {"color": "green", "icon": "star"}}
+                self.assertTrue(library.save_category_meta(meta))
+                self.assertTrue((data / "category_meta.json").is_file())
+                self.assertEqual(library.load_category_meta(), meta)
+
     def test_format_helpers(self) -> None:
         self.assertEqual(library.format_duration(None), "--:--")
         self.assertEqual(library.format_duration(65), "1:05")

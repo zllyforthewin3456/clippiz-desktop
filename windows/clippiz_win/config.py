@@ -400,11 +400,15 @@ def _clamp_int(value: Any, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(maximum, parsed))
 
 
+def _has_unsafe_control(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
 def _clean_path(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     raw = value.strip()
-    if not raw:
+    if not raw or _has_unsafe_control(raw):
         return ""
     return os.path.expandvars(os.path.expanduser(raw))
 
@@ -415,6 +419,8 @@ def _clean_device(value: Any) -> str:
     raw = value.strip()
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
         raw = raw[1:-1].strip()
+    if _has_unsafe_control(raw):
+        return ""
     return raw[:260]
 
 
@@ -455,11 +461,22 @@ def normalize_config(raw: Any) -> dict[str, Any]:
     window_title = raw.get("capture_window_title")
     if not isinstance(window_title, str) or "\x00" in window_title:
         window_title = ""
+    else:
+        window_title = "".join(
+            " " if (ord(ch) < 32 or ord(ch) == 127) else ch
+            for ch in window_title
+        )
     cfg["capture_window_title"] = window_title.strip()[:512]
 
     host = raw.get("obs_host")
-    if isinstance(host, str) and host.strip():
-        cfg["obs_host"] = host.strip()
+    if isinstance(host, str):
+        cleaned_host = host.strip()
+        if (
+            cleaned_host
+            and len(cleaned_host) <= 255
+            and not _has_unsafe_control(cleaned_host)
+        ):
+            cfg["obs_host"] = cleaned_host
     cfg["obs_port"] = _as_int(raw.get("obs_port"), cfg["obs_port"], 1, 65535)
 
     password = raw.get("obs_password")

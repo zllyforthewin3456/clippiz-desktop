@@ -112,6 +112,34 @@ class NativeCaptureTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_status_remains_lock_free_while_save_holds_lock(self) -> None:
+        import threading
+        import time
+
+        harness = _Harness(self.root)
+        controller = harness.controller
+        self.assertTrue(controller.start(harness.cfg())["state"] == "running")
+        entered = threading.Event()
+        release = threading.Event()
+
+        def hold_lock() -> None:
+            with controller._lock:
+                entered.set()
+                release.wait(2.0)
+
+        holder = threading.Thread(target=hold_lock, daemon=True)
+        holder.start()
+        self.assertTrue(entered.wait(1.0))
+        try:
+            started = time.monotonic()
+            status = controller.status()
+            self.assertEqual(status["state"], "running")
+            self.assertTrue(status["connected"])
+            self.assertLess(time.monotonic() - started, 0.3)
+        finally:
+            release.set()
+            holder.join(1.0)
+
     def test_capture_command_building_and_start_status(self) -> None:
         harness = _Harness(self.root)
         cfg = harness.cfg(

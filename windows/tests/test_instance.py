@@ -275,6 +275,51 @@ class InstanceTests(unittest.TestCase):
                         except Exception:
                             pass
 
+    @unittest.skipUnless(os.name == "nt", "Windows named mutex only")
+    def test_startup_mutex_serializes_cold_starts_per_data_dir(self) -> None:
+        first = instance.acquire_startup_mutex(data_dir=self.data)
+        self.assertIsNotNone(first)
+        try:
+            started = time.monotonic()
+            with self.assertRaises(instance.InstanceUnavailable):
+                instance.acquire_startup_mutex(data_dir=self.data, timeout=0.1)
+            self.assertGreaterEqual(time.monotonic() - started, 0.05)
+            # A different data dir has its own mutex.
+            other = Path(self.tmp.name) / "other"
+            other_handle = instance.acquire_startup_mutex(data_dir=other)
+            self.assertIsNotNone(other_handle)
+            instance.release_startup_mutex(other_handle)
+        finally:
+            instance.release_startup_mutex(first)
+        again = instance.acquire_startup_mutex(data_dir=self.data)
+        self.assertIsNotNone(again)
+        instance.release_startup_mutex(again)
+
+    @unittest.skipUnless(os.name == "nt", "Windows named mutex only")
+    def test_startup_mutex_waits_then_acquires_after_release(self) -> None:
+        import threading
+
+        holder = instance.acquire_startup_mutex(data_dir=self.data)
+        released = threading.Event()
+        acquired = []
+
+        def release_later() -> None:
+            time.sleep(0.15)
+            instance.release_startup_mutex(holder)
+            released.set()
+
+        thread = threading.Thread(target=release_later, daemon=True)
+        thread.start()
+        try:
+            handle = instance.acquire_startup_mutex(data_dir=self.data, timeout=2.0)
+            self.assertTrue(released.is_set())
+            acquired.append(handle)
+        finally:
+            thread.join(2.0)
+            for item in acquired:
+                instance.release_startup_mutex(item)
+
+
 
 class SaveCliTests(unittest.TestCase):
     def test_save_forwards_to_running_instance(self) -> None:

@@ -19,8 +19,9 @@ installation; the app itself makes no network calls.
 > with Save frame/resume/hotkeys, tabbed settings, per-app profiles/clip name
 > templates, single-instance IPC, multi-clip clipboard sharing, broader CLI
 > commands (`status`, capture control, `reload`, `clips`, `doctor`,
-> `save --seconds`), a refined dark-navy gallery/player/settings UI, and a
-> standalone bundled exe plus one-step installer.
+> `save --seconds`), a refined dark-navy gallery/player/settings UI,
+> hardened frozen-exe startup/IPC/worker paths, and a standalone bundled exe
+> plus one-step installer.
 
 ---
 

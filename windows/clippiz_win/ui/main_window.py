@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         self._saving = False
         self._save_job: _SaveJob | None = None
         self._quit_after_save = False
+        self._quit_after_trim = False
         self._active_profile: dict | None = None
         self._profile_candidate: dict | None = None
         self._profile_candidate_since = 0.0
@@ -825,6 +826,15 @@ class MainWindow(QMainWindow):
             self._on_clip_context_menu(rect.center())
 
     # ------------------------------------------------------------- helpers
+    @staticmethod
+    def _dispose_dialog(dialog) -> None:
+        dispose = getattr(dialog, "deleteLater", None)
+        if callable(dispose):
+            try:
+                dispose()
+            except Exception:
+                pass
+
     def _ensure_clips_dir(self) -> None:
         try:
             self.clips_dir.mkdir(parents=True, exist_ok=True)
@@ -1263,6 +1273,13 @@ class MainWindow(QMainWindow):
 
     def _on_thumbnail_ready(self, path: str, thumb_path: str) -> None:
         self._thumb_pending.discard(path)
+        # Drop completed QRunnable wrappers so long sessions do not retain one
+        # loader/signals object per clip forever.
+        self._thumb_loaders = [
+            loader
+            for loader in self._thumb_loaders
+            if str(loader.clip_path) != str(path)
+        ]
         if not thumb_path:
             return
         candidate = Path(thumb_path)
@@ -1678,7 +1695,7 @@ class MainWindow(QMainWindow):
         quit_after = self._quit_after_save
         self._quit_after_save = False
         if error:
-            if show_errors:
+            if show_errors and not quit_after:
                 self._show_capture_error("Save clip failed", ObsError(error))
             else:
                 self._apply_status(self.controller.status())
@@ -2412,8 +2429,10 @@ class MainWindow(QMainWindow):
             duration = library.probe_duration(clip.path)
         dialog = TrimDialog(clip.path, duration, self)
         if dialog.exec() != TrimDialog.DialogCode.Accepted:
+            self._dispose_dialog(dialog)
             return
         selected_range = dialog.result_range()
+        self._dispose_dialog(dialog)
         if selected_range is None:
             return
         start, end = selected_range
@@ -2477,16 +2496,24 @@ class MainWindow(QMainWindow):
         ]
         self._update_trim_ui()
         self._update_clip_buttons()
+        quit_after = self._quit_after_trim and not self._trimming_paths
+        if quit_after:
+            self._quit_after_trim = False
         if result is None:
             message = error or "Could not trim the clip."
             self.statusBar().showMessage(f"Trim failed: {message}", 8000)
-            QMessageBox.warning(self, "Trim clip failed", message)
+            if not quit_after:
+                QMessageBox.warning(self, "Trim clip failed", message)
+            if quit_after:
+                self._quit_app()
             return
         self._last_clip_signature = None
         self._refresh_clips(force=True)
         self.statusBar().showMessage(
             f"Trimmed clip saved: {Path(result).name}", 6000
         )
+        if quit_after:
+            self._quit_app()
 
     def _on_merge_selected_clips(self) -> None:
         if self._merging:
@@ -2542,7 +2569,8 @@ class MainWindow(QMainWindow):
         if result is None or error:
             message = error or "Could not merge clips."
             self.statusBar().showMessage(f"Merge failed: {message}", 8000)
-            QMessageBox.warning(self, "Merge clips failed", message)
+            if not quit_after:
+                QMessageBox.warning(self, "Merge clips failed", message)
             if quit_after:
                 self._quit_app()
             return
@@ -2853,8 +2881,10 @@ class MainWindow(QMainWindow):
             name, current_color, current_icon, self
         )
         if dialog.exec() != CategoryStyleDialog.DialogCode.Accepted:
+            self._dispose_dialog(dialog)
             return
         style = dialog.result_style()
+        self._dispose_dialog(dialog)
         if style is None:
             return
         self._save_category_style(name, style[0], style[1])
@@ -2887,17 +2917,26 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open clips folder failed", str(exc))
 
     def _on_settings(self) -> None:
+        if self._saving:
+            self.statusBar().showMessage(
+                "Wait for the clip save to finish before changing settings.",
+                5000,
+            )
+            return
         latest = config.load_config(self.cfg_path)
         old_engine = str(latest.get("capture_engine") or "builtin")
         self.cfg = latest
         dialog = SettingsDialog(self.cfg, self)
         if dialog.exec() != SettingsDialog.DialogCode.Accepted:
+            self._dispose_dialog(dialog)
             return
         try:
             saved = config.save_config(dialog.result_config(), self.cfg_path)
         except OSError as exc:
+            self._dispose_dialog(dialog)
             QMessageBox.warning(self, "Could not save settings", str(exc))
             return
+        self._dispose_dialog(dialog)
         self.cfg = saved
         self._gallery_search = str(self.cfg.get("gallery_search") or "")
         self._gallery_sort = str(self.cfg.get("gallery_sort") or "newest")
@@ -3075,8 +3114,33 @@ class MainWindow(QMainWindow):
             self._quit_after_save = True
             self.statusBar().showMessage("Clippiz will quit once the clip save finishes.")
             return
+        if self._trimming_paths:
+            self._quit_after_trim = True
+            self.statusBar().showMessage("Clippiz will quit once the clip trim finishes.")
+            return
         self._really_quit = True
+        for timer in (self._status_timer, self._clip_timer):
+            if timer is not None:
+                try:
+                    timer.stop()
+                except Exception:
+                    pass
+        if (
+            hasattr(self, "_search_debounce_timer")
+            and self._search_debounce_timer.isActive()
+        ):
+            self._search_debounce_timer.stop()
+            try:
+                self._persist_gallery_state()
+            except Exception:
+                pass
+        self._pool.clear()
         self._teardown_hotkey()
+        for player in list(self._players):
+            try:
+                player.close()
+            except Exception:
+                pass
         if self._tray is not None:
             self._tray.hide()
         self.controller.disconnect()

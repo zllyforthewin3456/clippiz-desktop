@@ -64,6 +64,75 @@ def bridge_wait_timeout(command: str) -> float:
     return CONTROL_REQUEST_TIMEOUT + 2.0
 
 
+def startup_mutex_name(data_dir: Path | str | None = None) -> str:
+    """Per-data-dir Windows named mutex used to serialize cold starts."""
+    return rf"Local\ClippizInstance-{_identity(_root(data_dir))}"
+
+
+def acquire_startup_mutex(
+    data_dir: Path | str | None = None,
+    *,
+    timeout: float = 0.0,
+    poll_interval: float = 0.05,
+) -> int | None:
+    """Acquire the Windows startup mutex, or raise InstanceUnavailable.
+
+    Returns an opaque handle (0/None on non-Windows). The caller must keep
+    the handle alive for the app lifetime and close it with
+    :func:`release_startup_mutex`.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    ERROR_ALREADY_EXISTS = 183
+    name = startup_mutex_name(data_dir)
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        ctypes.set_last_error(0)
+        handle = kernel32.CreateMutexW(None, False, name)
+        last_error = ctypes.get_last_error()
+        if handle and last_error != ERROR_ALREADY_EXISTS:
+            return int(handle)
+        if handle:
+            try:
+                kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+                kernel32.CloseHandle.restype = wintypes.BOOL
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+        elif last_error:
+            raise OSError(last_error, f"CreateMutexW failed ({last_error})")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise InstanceUnavailable("Clippiz is already running")
+        time.sleep(min(max(0.01, float(poll_interval)), remaining))
+
+
+def release_startup_mutex(handle: int | None) -> None:
+    """Close a startup mutex handle returned by :func:`acquire_startup_mutex`."""
+    if os.name != "nt" or not handle:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+
+
 class InstanceError(RuntimeError):
     """Base error for single-instance communication."""
 

@@ -84,6 +84,46 @@ class WindowsInstallerTests(unittest.TestCase):
             script.index("if ($StartWithWindows)"),
         )
 
+    def test_exe_build_lists_all_runtime_hidden_imports(self) -> None:
+        build = (WINDOWS_DIR / "build_windows.ps1").read_text(encoding="utf-8")
+        for needle in (
+            "clippiz.categories",
+            "clippiz.paths",
+            "clippiz.safe_fs",
+            "clippiz.trim",
+            "clippiz.frame",
+            "clippiz.merge",
+            "clippiz_win.console",
+            "clippiz_win.diagnostics",
+            "clippiz_win.maintenance",
+            "clippiz_win.native_capture",
+            "clippiz_win.controller",
+            "clippiz_win.backend",
+            "clippiz_win.instance",
+            "clippiz_win.library",
+            "clippiz_win.profiles",
+            "clippiz_win.share",
+            "clippiz_win.sounds",
+            "clippiz_win.obs",
+            "clippiz_win.hotkey",
+            "clippiz_win.ui.main_window",
+            "clippiz_win.ui.player",
+            "clippiz_win.ui.settings_dialog",
+            "clippiz_win.ui.theme",
+            "clippiz_win.ui.hotkey_filter",
+            "websocket",
+            "winreg",
+            "winsound",
+            "--collect-submodules",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, build)
+        # New runtime helper modules must exist and be copied by installer dir copy.
+        for name in ("console.py", "diagnostics.py"):
+            self.assertTrue((WINDOWS_DIR / "clippiz_win" / name).is_file())
+        installer = (WINDOWS_DIR / "install.ps1").read_text(encoding="utf-8")
+        self.assertIn('Copy-Item -LiteralPath (Join-Path $SourceWindows "clippiz_win")', installer)
+
     def test_double_click_cmd_launches_installer(self) -> None:
         cmd = (WINDOWS_DIR / "install.cmd").read_text(encoding="utf-8")
         self.assertIn("powershell.exe -NoProfile -ExecutionPolicy Bypass", cmd)

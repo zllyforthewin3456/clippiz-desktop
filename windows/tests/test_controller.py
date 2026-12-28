@@ -57,6 +57,32 @@ def _cfg(**overrides):
 
 
 class ControllerTests(unittest.TestCase):
+    def test_status_is_lock_free_while_connect_holds_lock(self) -> None:
+        import threading
+        import time
+
+        controller = ObsController(client_factory=lambda cfg, on_event: _FakeClient(cfg, on_event))
+        controller.configure(_cfg())
+        entered = threading.Event()
+        release = threading.Event()
+
+        def hold() -> None:
+            with controller._lock:
+                entered.set()
+                release.wait(2.0)
+
+        worker = threading.Thread(target=hold, daemon=True)
+        worker.start()
+        self.assertTrue(entered.wait(1.0))
+        try:
+            started = time.monotonic()
+            status = controller.status()
+            self.assertIn("state", status)
+            self.assertLess(time.monotonic() - started, 0.3)
+        finally:
+            release.set()
+            worker.join(1.0)
+
     def test_connect_status_start_stop_save(self) -> None:
         clients: list[_FakeClient] = []
 

@@ -117,12 +117,18 @@ def merge_clips(
     )
 
 
+def _category_meta_path(meta_path: Optional[Path]) -> Path:
+    # Shared categories.py defaults to the Linux package paths module; on
+    # Windows metadata belongs beside config.json in %LOCALAPPDATA%\Clippiz.
+    return Path(meta_path) if meta_path is not None else paths.category_meta_file()
+
+
 def load_category_meta(meta_path: Optional[Path] = None):
-    return _require_categories().load_category_meta(meta_path)
+    return _require_categories().load_category_meta(_category_meta_path(meta_path))
 
 
 def save_category_meta(meta: dict, meta_path: Optional[Path] = None) -> bool:
-    return _require_categories().save_category_meta(meta, meta_path)
+    return _require_categories().save_category_meta(meta, _category_meta_path(meta_path))
 
 
 def set_category_meta(
@@ -131,17 +137,21 @@ def set_category_meta(
     icon: str = "",
     meta_path: Optional[Path] = None,
 ) -> bool:
-    return _require_categories().set_category_meta(name, color, icon, meta_path)
+    return _require_categories().set_category_meta(
+        name, color, icon, _category_meta_path(meta_path)
+    )
 
 
 def delete_category_meta(name: str, meta_path: Optional[Path] = None) -> bool:
-    return _require_categories().delete_category_meta(name, meta_path)
+    return _require_categories().delete_category_meta(name, _category_meta_path(meta_path))
 
 
 def rename_category_meta(
     old_name: str, new_name: str, meta_path: Optional[Path] = None
 ) -> bool:
-    return _require_categories().rename_category_meta(old_name, new_name, meta_path)
+    return _require_categories().rename_category_meta(
+        old_name, new_name, _category_meta_path(meta_path)
+    )
 
 
 def category_style(meta: dict, name: str) -> tuple[str, str]:
@@ -190,29 +200,45 @@ class Clip:
         return self.path.name
 
 
-def list_categories(clips_dir: Path) -> list[str]:
-    return _require_categories().list_categories(clips_dir)
+def _clips_dir(clips_dir: Path | None) -> Path:
+    return Path(clips_dir) if clips_dir is not None else paths.default_clips_dir()
 
 
-def create_category(name: str, clips_dir: Path) -> str:
-    return _require_categories().create_category(name, clips_dir)
+def list_categories(clips_dir: Path | None = None) -> list[str]:
+    return _require_categories().list_categories(_clips_dir(clips_dir))
 
 
-def rename_category(old_name: str, new_name: str, clips_dir: Path) -> str:
-    return _require_categories().rename_category(old_name, new_name, clips_dir)
+def create_category(name: str, clips_dir: Path | None = None) -> str:
+    return _require_categories().create_category(name, _clips_dir(clips_dir))
 
 
-def delete_category(name: str, clips_dir: Path) -> list[Path]:
-    return _require_categories().delete_category(name, clips_dir)
+def rename_category(
+    old_name: str, new_name: str, clips_dir: Path | None = None
+) -> str:
+    return _require_categories().rename_category(
+        old_name, new_name, _clips_dir(clips_dir)
+    )
 
 
-def delete_category_with_map(name: str, clips_dir: Path) -> dict[Path, Path]:
-    return _require_categories().delete_category_with_map(name, clips_dir)
+def delete_category(name: str, clips_dir: Path | None = None) -> list[Path]:
+    return _require_categories().delete_category(name, _clips_dir(clips_dir))
 
 
-def move_clip(clip_path: Path, category: Optional[str], clips_dir: Path) -> Path:
+def delete_category_with_map(
+    name: str, clips_dir: Path | None = None
+) -> dict[Path, Path]:
+    return _require_categories().delete_category_with_map(
+        name, _clips_dir(clips_dir)
+    )
+
+
+def move_clip(
+    clip_path: Path, category: Optional[str], clips_dir: Path | None = None
+) -> Path:
     old_path = Path(clip_path)
-    result = _require_categories().move_clip(clip_path, category, clips_dir)
+    result = _require_categories().move_clip(
+        clip_path, category, _clips_dir(clips_dir)
+    )
     if Path(result) != old_path:
         forget_clip_metadata(old_path)
     return result
@@ -349,7 +375,11 @@ def validate_clip_path(clip_path: Path, clips_dir: Path) -> Path:
     root = Path(clips_dir).resolve()
     source = Path(clip_path)
     try:
-        resolved = source.resolve()
+        if source.parent.is_symlink():
+            raise ValueError("Clip folder cannot be a symlink")
+        resolved = source.resolve(strict=True)
+    except ValueError:
+        raise
     except OSError as exc:
         raise FileNotFoundError(f"Clip not found: {source}") from exc
     if root not in resolved.parents:
@@ -509,8 +539,18 @@ def scan_clips(
     elif category == UNCATEGORIZED:
         folders = [(root, UNCATEGORIZED)]
     elif category:
-        if (root / str(category)).is_dir() and not (root / str(category)).is_symlink():
-            folders = [(root / str(category), str(category))]
+        try:
+            clean_category = _require_categories().validate_category_name(category)
+        except (ValueError, RuntimeError):
+            clean_category = ""
+        if clean_category:
+            folder = root / clean_category
+            if folder.is_dir() and not folder.is_symlink():
+                folders = [(folder, clean_category)]
+            else:
+                folders = []
+        else:
+            folders = []
 
     for folder, cat in folders:
         try:
@@ -626,8 +666,12 @@ def thumbnail_path(
     target = _thumbnail_target(path, thumbs_dir, width=width)
     if target is None:
         return None
-    if target.is_file() and target.stat().st_size > 0:
-        return target
+    if target.is_file():
+        try:
+            if target.stat().st_size > 0:
+                return target
+        except OSError:
+            pass
     ffmpeg_path = winutil.find_ffmpeg_executable()
     if ffmpeg_path is None:
         return None

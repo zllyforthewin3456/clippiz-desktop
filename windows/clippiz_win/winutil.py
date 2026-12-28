@@ -233,6 +233,8 @@ def _enumerate_windows_ctypes() -> list[WindowInfo]:
         enum_proc = ctypes.WINFUNCTYPE(
             wintypes.BOOL, wintypes.HWND, wintypes.LPARAM
         )
+        user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
         results: list[WindowInfo] = []
         GWL_EXSTYLE = -20
         WS_EX_TOOLWINDOW = 0x80
@@ -468,6 +470,8 @@ def run_hidden(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=check,
         creationflags=hidden_creationflags(),

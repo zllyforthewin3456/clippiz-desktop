@@ -2507,5 +2507,79 @@ class UiSmokeTests(unittest.TestCase):
         self.assertFalse(theme.category_swatch_icon("green", "star").isNull())
 
 
+    def test_windows_hotkey_native_event_filter_handles_msg_safely(self) -> None:
+        import sys
+
+        if sys.platform != "win32":
+            self.skipTest("Windows only")
+        import ctypes
+        from ctypes import wintypes
+
+        from clippiz_win.ui.hotkey_filter import WinHotkeyFilter
+
+        fired = []
+        filter_obj = WinHotkeyFilter(0x434C, lambda: fired.append(True))
+        msg = wintypes.MSG()
+        msg.message = 0x0312
+        msg.wParam = 0x434C
+        handled, result = filter_obj.nativeEventFilter(
+            b"windows_generic_MSG", ctypes.addressof(msg)
+        )
+        self.assertTrue(handled)
+        self.assertEqual(result, 0)
+        self.assertEqual(fired, [True])
+        handled, _result = filter_obj.nativeEventFilter(
+            b"windows_other_MSG", ctypes.addressof(msg)
+        )
+        self.assertFalse(handled)
+        self.assertEqual(fired, [True])
+        msg.wParam = 0x1234
+        handled, _result = filter_obj.nativeEventFilter(
+            b"windows_generic_MSG", ctypes.addressof(msg)
+        )
+        self.assertFalse(handled)
+
+    def test_quit_defers_while_trim_is_running_and_skips_error_modal(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            clip = clips / "Replay.mp4"
+            clip.write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            window._trimming_paths.add(str(clip))
+            window._quit_app()
+            self.assertFalse(window._really_quit)
+            self.assertTrue(window._quit_after_trim)
+            self.assertEqual(window._trim_jobs, [])
+            window._trimming_paths.clear()
+            with (
+                mock.patch.object(window, "_quit_app") as quit_mock,
+                mock.patch.object(
+                    main_window_module.QMessageBox, "warning"
+                ) as warning,
+            ):
+                window._finish_trim(None, "trim failed", str(clip))
+            quit_mock.assert_called_once()
+            warning.assert_not_called()
+            self.assertFalse(window._quit_after_trim)
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

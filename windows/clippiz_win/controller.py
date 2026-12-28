@@ -310,16 +310,19 @@ class ObsController:
         return saved
 
     def status(self) -> dict[str, Any]:
-        with self._lock:
-            client = self._client
-            return {
-                "state": self._state,
-                "message": self._message,
-                "connected": bool(client is not None and getattr(client, "connected", False)),
-                "last_error": self._last_error,
-                "last_saved_path": self._last_saved_path,
-                "saved_counter": self._saved_counter,
-            }
+        # Lock-free snapshot so status polling/IPC never blocks behind a slow
+        # OBS connect/launch held under self._lock on another path.
+        client = self._client
+        return {
+            "state": self._state,
+            "message": self._message,
+            "connected": bool(
+                client is not None and getattr(client, "connected", False)
+            ),
+            "last_error": self._last_error,
+            "last_saved_path": self._last_saved_path,
+            "saved_counter": self._saved_counter,
+        }
 
     def disconnect(self) -> None:
         with self._lock:

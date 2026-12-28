@@ -6,9 +6,20 @@ import json
 import os
 import sys
 import threading
+import time
+import traceback
 from pathlib import Path
 
-from . import __version__, config, instance, library, paths, winutil
+from . import (
+    __version__,
+    config,
+    console,
+    diagnostics,
+    instance,
+    library,
+    paths,
+    winutil,
+)
 from .backend import create_controller
 from .obs import ObsError
 
@@ -528,7 +539,32 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _forward_to_starting_instance(
+    launch_request: dict, *, timeout: float = 8.0
+) -> int | None:
+    """Try to hand a second cold launch to an instance that is still starting."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            existing = instance.request_existing(
+                launch_request, timeout=0.5
+            )
+        except instance.InstanceUnavailable:
+            existing = None
+        except instance.InstanceError as exc:
+            print(f"Clippiz: {exc}", file=sys.stderr)
+            return 1
+        if existing is not None:
+            return 0 if existing.get("ok") else 1
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    console.setup_frozen_console(raw_argv)
+    console.configure_stream_errors()
     parser = _build_parser()
     args = parser.parse_args(argv)
 
@@ -576,9 +612,40 @@ def main(argv: list[str] | None = None) -> int:
     if existing is not None:
         return 0 if existing.get("ok") else 1
 
+    # Hold a Windows named mutex while starting so two cold launches cannot
+    # both proceed through expensive GUI construction before either server
+    # listens. A losing instance waits briefly for the winner's IPC endpoint.
+    startup_mutex = None
+    if os.name == "nt":
+        deadline = time.monotonic() + 8.0
+        while True:
+            try:
+                startup_mutex = instance.acquire_startup_mutex(timeout=0.0)
+                break
+            except instance.InstanceUnavailable:
+                forwarded_rc = _forward_to_starting_instance(
+                    launch_request,
+                    timeout=max(0.0, deadline - time.monotonic()),
+                )
+                if forwarded_rc is not None:
+                    return forwarded_rc
+                print(
+                    "Clippiz: another instance is starting but did not respond.",
+                    file=sys.stderr,
+                )
+                return 1
+            except OSError as exc:
+                diagnostics.write_error_log(
+                    "Startup mutex unavailable", repr(exc)
+                )
+                startup_mutex = None
+                break
+
     try:
         from PySide6.QtWidgets import QApplication
     except ImportError:
+        if startup_mutex is not None:
+            instance.release_startup_mutex(startup_mutex)
         print(
             "PySide6 is required for the Clippiz Windows UI.\n"
             "Install dependencies with: pip install -r windows/requirements.txt",
@@ -586,42 +653,89 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    diagnostics.install_excepthook()
     from .ui import theme
     from .ui.main_window import MainWindow
 
-    app = QApplication([sys.argv[0]])
-    app.setApplicationName("Clippiz")
-    app.setApplicationDisplayName("Clippiz")
-    app.setOrganizationName("Clippiz")
-    app.setQuitOnLastWindowClosed(False)
-    theme.apply_theme(app)
-    app.setWindowIcon(theme.app_icon())
+    app = None
+    window = None
+    server = None
+    try:
+        app = QApplication([sys.argv[0]])
+        app.setApplicationName("Clippiz")
+        app.setApplicationDisplayName("Clippiz")
+        app.setOrganizationName("Clippiz")
+        app.setQuitOnLastWindowClosed(False)
+        theme.apply_theme(app)
+        app.setWindowIcon(theme.app_icon())
 
-    window = MainWindow(start_timers=True)
-    server, _bridge, server_error = _start_instance_server(window)
-    if server_error:
-        # Another instance may have won the startup race.
-        try:
-            forwarded = instance.request_existing(launch_request, timeout=2.0)
-        except instance.InstanceError:
+        window = MainWindow(start_timers=True)
+        server, _bridge, server_error = _start_instance_server(window)
+        if server_error:
+            # Another instance may have won the startup race; retry briefly
+            # while it finishes starting its listener.
             forwarded = None
-        if forwarded is not None and forwarded.get("ok"):
-            window._teardown_hotkey()
-            window.controller.disconnect()
-            window.deleteLater()
-            return 0
-        if server is None:
-            print(
-                f"Clippiz: single-instance listener unavailable: {server_error}",
-                file=sys.stderr,
-            )
-    else:
-        app.aboutToQuit.connect(server.stop)
-    app.aboutToQuit.connect(window._teardown_hotkey)
-    app.aboutToQuit.connect(lambda: window.controller.disconnect())
-    if not minimized or not window.tray_available:
-        window.show()
-    return int(app.exec())
+            if server_error == "unavailable":
+                for _ in range(20):
+                    try:
+                        forwarded = instance.request_existing(
+                            launch_request, timeout=0.5
+                        )
+                    except instance.InstanceError:
+                        forwarded = None
+                    if forwarded is not None:
+                        break
+                    time.sleep(0.05)
+            if forwarded is not None and forwarded.get("ok"):
+                window._teardown_hotkey()
+                window.controller.disconnect()
+                window.deleteLater()
+                return 0
+            if server is None:
+                print(
+                    f"Clippiz: single-instance listener unavailable: {server_error}",
+                    file=sys.stderr,
+                )
+        else:
+            app.aboutToQuit.connect(server.stop)
+        app.aboutToQuit.connect(window._teardown_hotkey)
+        app.aboutToQuit.connect(lambda: window.controller.disconnect())
+        if not minimized or not window.tray_available:
+            window.show()
+        return int(app.exec())
+    except Exception as exc:
+        detail = traceback.format_exc()
+        log_path = diagnostics.write_error_log("Startup failed", detail)
+        message = f"Clippiz failed to start: {exc}"
+        if log_path is not None:
+            message += f"\nDetails: {log_path}"
+        print(message, file=sys.stderr)
+        if window is not None:
+            try:
+                window._teardown_hotkey()
+            except Exception:
+                pass
+            try:
+                window.controller.disconnect()
+            except Exception:
+                pass
+        if server is not None:
+            try:
+                server.stop(timeout=0.5)
+            except Exception:
+                pass
+        if app is not None and not minimized:
+            try:
+                from PySide6.QtWidgets import QMessageBox
+
+                QMessageBox.critical(None, "Clippiz", message)
+            except Exception:
+                pass
+        return 1
+    finally:
+        if startup_mutex is not None:
+            instance.release_startup_mutex(startup_mutex)
+            startup_mutex = None
 
 
 if __name__ == "__main__":

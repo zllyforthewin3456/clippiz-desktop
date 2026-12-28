@@ -17,6 +17,15 @@ class WinHotkeyFilter(QAbstractNativeEventFilter):
         if sys.platform != "win32":
             return False, 0
         try:
+            try:
+                type_bytes = bytes(eventType) if eventType else b""
+            except Exception:
+                type_bytes = b""
+            if type_bytes and type_bytes not in (
+                b"windows_generic_MSG",
+                b"windows_dispatcher_MSG",
+            ):
+                return False, 0
             import ctypes.wintypes
 
             msg = ctypes.wintypes.MSG.from_address(int(message))
