@@ -50,9 +50,22 @@ def fail(msg):
     failed["v"] = True
     print("FAIL:", msg, flush=True)
 
-def filter_labels(win):
-    model = win._category_dropdown.get_model()
-    return [model.get_string(i) for i in range(model.get_n_items())]
+def chip_labels(win):
+    labels = []
+    child = win._category_chips.get_first_child()
+    while child is not None:
+        label = getattr(child, "_chip_label", None)
+        labels.append(label.get_label() if label is not None else child.get_label())
+        child = child.get_next_sibling()
+    return labels
+
+def find_chip(win, category):
+    child = win._category_chips.get_first_child()
+    while child is not None:
+        if getattr(child, "_chip_category", None) == category:
+            return child
+        child = child.get_next_sibling()
+    return None
 
 def section_titles(win):
     return {
@@ -64,12 +77,12 @@ def after_boot():
     try:
         win = app.window
         assert win is not None, "no gallery window"
-        labels = filter_labels(win)
-        print("initial filters:", labels, flush=True)
+        labels = chip_labels(win)
+        print("initial chips:", labels, flush=True)
         if not any(l.startswith("All clips") for l in labels):
-            fail("missing All clips filter")
+            fail("missing All clips chip")
         if not any(l.startswith("Uncategorized") for l in labels):
-            fail("missing Uncategorized filter")
+            fail("missing Uncategorized chip")
         if section_titles(win).get("") != "Uncategorized":
             fail("initial clips should be in an Uncategorized section")
         if win._section_headers.get("") is None:
@@ -77,10 +90,10 @@ def after_boot():
 
         categories.create_category("Funny", paths.CLIPS_DIR)
         win._refresh_clips(force=True)
-        labels = filter_labels(win)
-        print("after create filters:", labels, flush=True)
+        labels = chip_labels(win)
+        print("after create chips:", labels, flush=True)
         if not any(l.startswith("Funny") for l in labels):
-            fail("created category filter not shown")
+            fail("created category chip not shown")
         if "Funny" not in win._categories:
             fail("created category not detected")
 
@@ -177,6 +190,22 @@ def after_boot():
                 fail("category section header is missing a drop target")
         if not win._move_clip_to(win._all_clips[0], "Funny"):
             fail("could not move clip back to Funny after drop test")
+        funny_chip = find_chip(win, "Funny")
+        if funny_chip is None:
+            fail("Funny category chip missing")
+        else:
+            funny_chip.emit("clicked")
+            if win._active_category != "Funny":
+                fail("clicking Funny chip did not activate filter")
+            if len(win._clips) != 1 or win._clips[0].category != "Funny":
+                fail("Funny chip did not show only Funny clips")
+            if set(win._section_headers) != {"Funny"}:
+                fail("Funny filter should show only the Funny section")
+            all_chip = find_chip(win, gallery.ALL_CATEGORY)
+            if all_chip is None:
+                fail("All clips chip missing")
+            else:
+                all_chip.emit("clicked")
 
         win._select_category("Funny")
         if len(win._clips) != 1 or win._clips[0].category != "Funny":
@@ -296,7 +325,7 @@ def after_boot():
                 fail("favorite was not remapped to moved (2) clip: %r" % win._favorites)
             if favorites.clip_key(root_collision) in win._favorites:
                 fail("favorite wrongly remapped to unrelated root clip")
-        print("final filters:", filter_labels(win), flush=True)
+        print("final chips:", chip_labels(win), flush=True)
         if not failed["v"]:
             print("LIBRARY_UI_OK", flush=True)
     except Exception:

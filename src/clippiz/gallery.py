@@ -1180,8 +1180,6 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
         self._section_headers: dict[str, Gtk.Box] = {}
         self._section_flows: dict[str, Gtk.FlowBox] = {}
-        self._category_filter_values: list[str] = [ALL_CATEGORY]
-        self._syncing_category_dropdown = False
         self._meta_cache: dict[tuple[str, int, int], tuple[Optional[float], Optional[Path]]] = {}
         self._pending_jobs: set[tuple[str, int, int]] = set()
         self._thumb_sem = threading.Semaphore(2)
@@ -1416,22 +1414,31 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._storage_warning_label.set_margin_bottom(4)
         self._storage_warning_label.set_visible(False)
 
+        # Category filter chips row.
+        category_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        category_wrap.set_margin_start(22)
+        category_wrap.set_margin_end(22)
+        category_wrap.set_margin_bottom(8)
+        self._category_chips = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
+        )
+        category_scroller = Gtk.ScrolledWindow()
+        category_scroller.set_policy(
+            Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER
+        )
+        category_scroller.set_propagate_natural_height(True)
+        category_scroller.set_min_content_height(36)
+        category_scroller.set_max_content_height(44)
+        category_scroller.set_hexpand(True)
+        category_scroller.set_child(self._category_chips)
+        category_wrap.append(category_scroller)
+
         # Search and sort row.
         filter_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         filter_wrap.add_css_class("filter-bar")
         filter_wrap.set_margin_start(22)
         filter_wrap.set_margin_end(22)
         filter_wrap.set_margin_bottom(8)
-        category_label = Gtk.Label(label="CATEGORY")
-        category_label.add_css_class("filter-label")
-        filter_wrap.append(category_label)
-        self._category_dropdown = Gtk.DropDown.new_from_strings(["All clips"])
-        self._category_dropdown.set_size_request(150, -1)
-        self._category_dropdown.set_tooltip_text("Filter clips by category")
-        self._category_dropdown.connect(
-            "notify::selected", self._on_category_filter_changed
-        )
-        filter_wrap.append(self._category_dropdown)
         self._search_entry = Gtk.SearchEntry()
         self._search_entry.set_placeholder_text("Search clips by name or category")
         self._search_entry.set_hexpand(True)
@@ -1543,6 +1550,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         content.append(self._hotkey_banner)
         content.append(library_heading)
         content.append(self._storage_warning_label)
+        content.append(category_wrap)
         content.append(filter_wrap)
         content.append(self._selection_bar)
         content.append(self._stack)
@@ -1836,6 +1844,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._rebuild_cards()
 
     def _rebuild_category_bar(self) -> None:
+        child = self._category_chips.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self._category_chips.remove(child)
+            child = next_child
+
         total = len(self._all_clips)
         uncategorized = sum(1 for c in self._all_clips if not c.category)
         favorite_count = sum(1 for c in self._all_clips if self._is_favorite(c))
@@ -1844,42 +1858,62 @@ class GalleryWindow(Adw.ApplicationWindow):
             if clip.category in category_counts:
                 category_counts[clip.category] += 1
 
-        entries: list[tuple[str, str, int]] = [
-            (ALL_CATEGORY, "All clips", total),
-            ("", "Uncategorized", uncategorized),
-            (FAVORITES_CATEGORY, "★ Favorites", favorite_count),
+        chips: list[tuple[str, str, int, str, Optional[str]]] = [
+            (ALL_CATEGORY, "All clips", total, "view-grid-symbolic", None),
+            ("", "Uncategorized", uncategorized, "folder-symbolic", "gray"),
+            (FAVORITES_CATEGORY, "★ Favorites", favorite_count, "starred-symbolic", "orange"),
         ]
         for name in self._categories:
-            entries.append((name, name, category_counts.get(name, 0)))
-        self._category_filter_values = [value for value, _label, _count in entries]
-        labels = [f"{label}  ({count})" for _value, label, count in entries]
-        try:
-            active_index = self._category_filter_values.index(self._active_category)
-        except ValueError:
-            active_index = 0
-        self._syncing_category_dropdown = True
-        try:
-            self._category_dropdown.set_model(Gtk.StringList.new(labels))
-            self._category_dropdown.set_selected(active_index)
-        finally:
-            self._syncing_category_dropdown = False
+            color_key, icon_key = categories.category_style(
+                self._category_meta, name
+            )
+            chips.append(
+                (
+                    name,
+                    name,
+                    category_counts.get(name, 0),
+                    categories.category_icon_name(icon_key),
+                    color_key,
+                )
+            )
+
+        for value, label, count, icon_name, color_key in chips:
+            button = Gtk.Button()
+            button.add_css_class("category-chip")
+            if value == self._active_category:
+                button.add_css_class("category-chip-active")
+            chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            icon = Gtk.Image.new_from_icon_name(icon_name)
+            icon.set_pixel_size(14)
+            if color_key:
+                icon.add_css_class(f"cat-fg-{color_key}")
+            chip_label = Gtk.Label(label=f"{label}  {count}")
+            chip_box.append(icon)
+            chip_box.append(chip_label)
+            button.set_child(chip_box)
+            button._chip_category = value
+            button._chip_label = chip_label
+            button._chip_text = label
+            if value not in (ALL_CATEGORY, FAVORITES_CATEGORY):
+                self._attach_category_drop_target(button, value)
+                button.set_tooltip_text(
+                    f"Show {label or 'Uncategorized'} ({count}) — "
+                    "drop clips here to move them"
+                )
+            else:
+                button.set_tooltip_text(
+                    f"Show {'all clips' if value == ALL_CATEGORY else label} ({count})"
+                )
+            button.connect(
+                "clicked",
+                lambda _button, selected=value: self._select_category(selected),
+            )
+            self._category_chips.append(button)
 
         editable = self._active_category in self._categories
         self._style_category_btn.set_visible(editable)
         self._rename_category_btn.set_visible(editable)
         self._delete_category_btn.set_visible(editable)
-
-    def _on_category_filter_changed(
-        self, dropdown: Gtk.DropDown, *_args: Any
-    ) -> None:
-        if self._syncing_category_dropdown:
-            return
-        try:
-            index = int(dropdown.get_selected())
-        except (TypeError, ValueError):
-            return
-        if 0 <= index < len(self._category_filter_values):
-            self._select_category(self._category_filter_values[index])
 
     def _select_category(self, value: str) -> None:
         if value == self._active_category:
@@ -2784,17 +2818,23 @@ class GalleryWindow(Adw.ApplicationWindow):
     ) -> None:
         target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
 
+        drop_class = (
+            "category-chip-drop"
+            if widget.has_css_class("category-chip")
+            else "category-section-drop"
+        )
+
         def on_enter(_target: Gtk.DropTarget, _x: float, _y: float) -> Gdk.DragAction:
-            widget.add_css_class("category-section-drop")
+            widget.add_css_class(drop_class)
             return Gdk.DragAction.MOVE
 
         def on_leave(_target: Gtk.DropTarget) -> None:
-            widget.remove_css_class("category-section-drop")
+            widget.remove_css_class(drop_class)
 
         def on_drop(
             _target: Gtk.DropTarget, value: str, _x: float, _y: float
         ) -> bool:
-            widget.remove_css_class("category-section-drop")
+            widget.remove_css_class(drop_class)
             return self._handle_clip_drop(category, value)
 
         target.connect("enter", on_enter)
