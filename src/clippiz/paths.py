@@ -78,7 +78,7 @@ FFMPEG = "ffmpeg"
 FFPROBE = "ffprobe"
 
 
-def ensure_dirs() -> None:
+def ensure_dirs(*, tighten_runtime: bool = True) -> None:
     directories = (
         CLIPS_DIR,
         CONFIG_DIR,
@@ -105,7 +105,8 @@ def ensure_dirs() -> None:
             pass
 
     tighten_private_files()
-    tighten_runtime_data()
+    if tighten_runtime:
+        tighten_runtime_data()
     prepare_portal_tokens()
 
 

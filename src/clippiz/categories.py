@@ -279,14 +279,14 @@ def rename_category(
     return new_clean
 
 
-def delete_category(
+def delete_category_with_map(
     name: str, clips_dir: Optional[Path] = None
-) -> list[Path]:
-    """Delete a category folder, moving any clips inside to Uncategorized.
+) -> dict[Path, Path]:
+    """Delete a category and return ``{old_path: new_path}`` for its clips.
 
     Clips are never deleted here. Collisions use the same `` (2)`` suffix as
     :func:`move_clip`. Non-file entries (subfolders/symlinks) are refused so
-    nothing unexpected is removed. Returns the list of clips' new paths.
+    nothing unexpected is removed.
     """
     cleaned = validate_category_name(name)
     root = clips_root(clips_dir)
@@ -299,11 +299,18 @@ def delete_category(
         raise ValueError(
             f"Category '{cleaned}' contains non-file items: {', '.join(sorted(bad)[:5])}"
         )
-    moved: list[Path] = []
+    moved: dict[Path, Path] = {}
     for entry in entries:
-        moved.append(move_clip(entry, None, clips_dir=root))
+        moved[entry] = move_clip(entry, None, clips_dir=root)
     folder.rmdir()
     return moved
+
+
+def delete_category(
+    name: str, clips_dir: Optional[Path] = None
+) -> list[Path]:
+    """Delete a category folder, moving any clips inside to Uncategorized."""
+    return list(delete_category_with_map(name, clips_dir).values())
 
 
 def move_clip(

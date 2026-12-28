@@ -393,8 +393,9 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
 
 Changes are collected locally, validated, written atomically to
 `config/config.json`, the niri binds file is regenerated, and the running
-daemon is asked to reload. Capture-affecting changes restart gpu-screen-recorder
-only; changing only the hotkey does not restart capture.
+daemon is asked to reload. Only capture-affecting changes restart
+gpu-screen-recorder; changing the hotkey, sounds, storage/retention, gallery,
+player, autostart or naming/categorization settings does not restart capture.
 
 - **Capture**: **Recording source** (**Full Screen** or **Specific App /
   Game**); Full Screen source (Portal picker / first monitor / detected
@@ -416,8 +417,10 @@ only; changing only the hotkey does not restart capture.
   replay buffer length, bitrate, encoder/codec, desktop audio, microphone, and
   output/input audio device; 0 or “Use global” inherits the main tabs. A
   matching profile is applied automatically when that app is focused (capture
-  restarts and `status` shows the active profile plus effective capture
-  values). Changing only naming/categorization does not restart capture.
+  restarts only when the profile changes effective capture settings; `status`
+  shows the active profile plus effective capture values). Profiles that only
+  set a category/name share the default capture settings and do not restart
+  capture when focus switches between them.
 - **Encoding**: GPU — H.264 / HEVC / AV1, CPU — H.264 (x264). If
   `gsr --info` does not report a codec it is marked unavailable. Rate control:
   **Auto (constant quality)** with quality preset, or **CBR** with bitrate in
