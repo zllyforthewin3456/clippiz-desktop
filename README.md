@@ -84,11 +84,14 @@ installation; the app itself makes no network calls.
   live under `clips/`; name collisions get a ` (2)` suffix and never overwrite
   a clip.
 - **Per-app intelligence**: reads the focused niri window (`is_focused`) when
-  saving. Optional **Auto-categorize clips by app** puts each clip in a
-  category named after the focused app/game (or a profile's category), and a
-  filename template with `{app}`, `{title}`, `{date}`, `{time}` and
-  `{profile}` placeholders renames new clips safely (collision suffix ` (2)`,
-  no overwrite, unsafe characters stripped). Per-app **profiles** match by app
+  saving. **Auto-categorize clips by app is on by default**: each clip is
+  placed in a category automatically created for the focused game/app (e.g.
+  `Valorant`, `Minecraft`, `Dota 2`); Windows `.exe` names and generic
+  Steam/Wine/Proton launcher IDs use the window title so game categories get
+  readable names. A filename template with `{app}`, `{title}`, `{date}`,
+  `{time}` and `{profile}` placeholders renames new clips safely (collision
+  suffix ` (2)`, no overwrite, unsafe characters stripped). Per-app
+  **profiles** match by app
   ID wildcard (e.g. `minecraft*`) and/or window-title text, and automatically
   override FPS, replay buffer length, bitrate, encoder/codec, desktop audio,
   microphone, and audio devices while that app is focused. Profile switches
@@ -391,7 +394,8 @@ only; changing only the hotkey does not restart capture.
   with a one-time admin authentication so direct monitor capture does not
   prompt on every start); replay buffer seconds (2–3600 in UI), FPS (15–240),
   record cursor.
-- **Apps**: enable **Auto-categorize clips by app**, set a **Clip filename
+- **Apps**: **Auto-categorize clips by app** is enabled by default (turn it
+  off to keep all clips in `clips/`), set a **Clip filename
   template** (placeholders `{app}`, `{title}`, `{date}`, `{time}`, `{profile}`;
   leave empty to keep gsr's filename), enable/disable **per-app profiles**,
   and add/edit/delete profiles. Each profile matches by **App ID** (supports
@@ -550,7 +554,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 105 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
+- 107 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
@@ -585,7 +589,8 @@ cd /path/to/clippiz-source-checkout
   picker rejection, missing-window no-spawn, Settings source selector /
   refresh / unavailable window / persistence under Xvfb, and per-app profile
   switching + auto-category/naming end-to-end; `test_app_intelligence.py`
-  covers template/config/profile validation, focused-window parsing, safe
+  covers template/config/profile validation, default game auto-category
+  naming (Valorant.exe/Steam IDs/titles), focused-window parsing, safe
   naming/category organization, collision handling and symlink/path-traversal
   refusal; `test_safe_fs.py` checks atomic no-overwrite moves/renames and
   symlink refusal; `test_tray.py` checks

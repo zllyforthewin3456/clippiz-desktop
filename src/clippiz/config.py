@@ -205,8 +205,10 @@ DEFAULTS: dict = {
     "gallery_sort": "newest",
     "gallery_filter": "__all__",
     "autostart_tray": False,
-    # Per-app intelligence based on the focused niri window.
-    "auto_categorize": False,
+    # Per-app intelligence based on the focused niri window. Categories are
+    # created automatically per game/app by default; can be turned off in
+    # Settings → Apps.
+    "auto_categorize": True,
     # Empty keeps gpu-screen-recorder's own filename. Placeholders:
     # {app}, {title}, {date}, {time}, {profile}.
     "clip_name_template": "",
@@ -630,7 +632,7 @@ def normalize_config(raw: object) -> dict:
     cfg["gallery_filter"] = filt.strip() if filt not in ("__all__", "__favorites__", "") else filt
     cfg["autostart_tray"] = _bool(cfg.get("autostart_tray"), False)
 
-    cfg["auto_categorize"] = _bool(cfg.get("auto_categorize"), False)
+    cfg["auto_categorize"] = _bool(cfg.get("auto_categorize"), True)
     try:
         cfg["clip_name_template"] = validate_clip_name_template(
             cfg.get("clip_name_template")

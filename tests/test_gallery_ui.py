@@ -512,6 +512,16 @@ class GalleryOnlineGuiTest(unittest.TestCase):
         notify.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         notify.chmod(0o755)
         install_fake_gsr(self.root)
+        # Keep these online GUI tests deterministic: disable auto-categories
+        # so the test clip stays in clips/ and does not depend on whatever
+        # real desktop window happens to be focused on the host.
+        cfg = dict(config.DEFAULTS)
+        cfg["auto_categorize"] = False
+        config_dir = self.root / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "config.json").write_text(
+            json.dumps(cfg, indent=2), encoding="utf-8"
+        )
         self.env = {
             **os.environ,
             "CLIPPIZ_ROOT": str(self.root),

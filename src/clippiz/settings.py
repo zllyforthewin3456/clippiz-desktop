@@ -514,8 +514,8 @@ class SettingsWindow(Adw.Window):
         self._auto_categorize_row = Adw.SwitchRow()
         self._auto_categorize_row.set_title("Auto-categorize clips by app")
         self._auto_categorize_row.set_subtitle(
-            "Save clips into a category named after the focused app/game, or "
-            "the matching profile's Category override."
+            "On by default: save clips into a category named after the focused "
+            "app/game (e.g. Valorant), or the matching profile's Category override."
         )
         apps_group.add(self._auto_categorize_row)
 
@@ -823,7 +823,7 @@ class SettingsWindow(Adw.Window):
         )
         self._autostart_row.set_active(bool(cfg.get("autostart_tray", False)))
         self._auto_categorize_row.set_active(
-            bool(cfg.get("auto_categorize", False))
+            bool(cfg.get("auto_categorize", True))
         )
         self._name_template_row.set_text(
             str(cfg.get("clip_name_template") or "")

@@ -26,6 +26,14 @@ _UNSAFE_CHARS_RE = re.compile(
 )
 _WHITESPACE_RE = re.compile(r"\s+")
 _PLACEHOLDER_RE = re.compile(r"\{([a-z]+)\}")
+_EXECUTABLE_SUFFIX_RE = re.compile(
+    r"\.(?:exe|appimage|bin|sh)$", re.IGNORECASE
+)
+_GENERIC_APP_ID_RE = re.compile(
+    r"^(?:steam_app_\d*|steam|wine\d*|wine-preloader|proton(?:[-_].*)?|"
+    r"gamescope|game|application|unknown)$",
+    re.IGNORECASE,
+)
 
 
 def is_self_window(window: Optional[WindowInfo]) -> bool:
@@ -136,6 +144,37 @@ def effective_config(
     return merged
 
 
+def suggested_category_name(window: Optional[WindowInfo]) -> str:
+    """Choose a friendly auto-category name for a focused window.
+
+    Native app IDs are kept as-is (e.g. Minecraft, org.mozilla.firefox).
+    Windows executables and generic Wine/Steam/Proton launcher IDs use the
+    window title when available, so ``Valorant.exe``/``steam_app_...`` become
+    the actual game name (e.g. ``Valorant``, ``Dota 2``).
+    """
+    if window is None:
+        return ""
+    raw_app_id = window.app_id.strip()
+    app_id = sanitize_component(raw_app_id, categories.MAX_CATEGORY_NAME)
+    title = sanitize_component(window.title, categories.MAX_CATEGORY_NAME)
+    is_executable = bool(_EXECUTABLE_SUFFIX_RE.search(app_id))
+    app_base = _EXECUTABLE_SUFFIX_RE.sub("", app_id).strip(" .")
+    is_generic_launcher = bool(
+        _GENERIC_APP_ID_RE.match(app_base)
+        or _GENERIC_APP_ID_RE.match(app_id)
+    )
+    if (is_executable or is_generic_launcher) and title:
+        candidate = title
+    else:
+        candidate = app_base or title
+    if not candidate:
+        return ""
+    try:
+        return categories.validate_category_name(candidate)
+    except ValueError:
+        return ""
+
+
 def _category_for(
     window: Optional[WindowInfo],
     profile: Optional[dict[str, Any]],
@@ -147,18 +186,7 @@ def _category_for(
                 return categories.validate_category_name(configured)
             except ValueError:
                 pass
-    raw = ""
-    if window is not None:
-        raw = window.app_id or window.title
-    if not raw:
-        return ""
-    cleaned = sanitize_component(raw, categories.MAX_CATEGORY_NAME)
-    if not cleaned:
-        return ""
-    try:
-        return categories.validate_category_name(cleaned)
-    except ValueError:
-        return ""
+    return suggested_category_name(window)
 
 
 def organize_saved_clip(

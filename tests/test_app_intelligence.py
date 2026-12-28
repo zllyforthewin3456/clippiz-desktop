@@ -20,6 +20,54 @@ TESTS_TMP = PROJECT / "tests" / "tmp"
 
 
 class ConfigAndMatchingTests(unittest.TestCase):
+    def test_auto_categorize_default_and_game_names(self) -> None:
+        self.assertTrue(config.DEFAULTS["auto_categorize"])
+        self.assertTrue(config.normalize_config({})["auto_categorize"])
+        self.assertFalse(
+            config.normalize_config({"auto_categorize": False})[
+                "auto_categorize"
+            ]
+        )
+        self.assertEqual(
+            app_intelligence.suggested_category_name(
+                window_capture.WindowInfo(
+                    1, "Valorant.exe", "Valorant", focused=True
+                )
+            ),
+            "Valorant",
+        )
+        self.assertEqual(
+            app_intelligence.suggested_category_name(
+                window_capture.WindowInfo(
+                    2, "steam_app_570", "Dota 2", focused=True
+                )
+            ),
+            "Dota 2",
+        )
+        self.assertEqual(
+            app_intelligence.suggested_category_name(
+                window_capture.WindowInfo(
+                    3, "Minecraft", "Minecraft 1.21", focused=True
+                )
+            ),
+            "Minecraft",
+        )
+        self.assertEqual(
+            app_intelligence.suggested_category_name(
+                window_capture.WindowInfo(4, "", "Valorant", focused=True)
+            ),
+            "Valorant",
+        )
+        self.assertEqual(
+            app_intelligence.suggested_category_name(
+                window_capture.WindowInfo(
+                    5, "org.mozilla.firefox", "Browser", focused=True
+                )
+            ),
+            "org.mozilla.firefox",
+        )
+        self.assertEqual(app_intelligence.suggested_category_name(None), "")
+
     def test_template_validation(self) -> None:
         self.assertEqual(config.validate_clip_name_template(""), "")
         template = "{app} {title} {date} {time} {profile}"
@@ -273,6 +321,23 @@ class NamingAndOrganizationTests(unittest.TestCase):
             ),
             "Already.mp4",
         )
+
+    def test_auto_categorize_creates_game_category_by_default(self) -> None:
+        source = self.clips / "Replay_Valorant.mp4"
+        source.write_bytes(b"valorant-clip")
+        valorant = window_capture.WindowInfo(
+            20, "Valorant.exe", "Valorant", focused=True
+        )
+        result = app_intelligence.organize_saved_clip(
+            source,
+            window=valorant,
+            profile=None,
+            cfg=config.normalize_config({}),
+            clips_dir=self.clips,
+        )
+        self.assertEqual(result, self.clips / "Valorant" / "Replay_Valorant.mp4")
+        self.assertTrue((self.clips / "Valorant").is_dir())
+        self.assertTrue(result.is_file())
 
     def test_organize_uses_profile_category_and_template(self) -> None:
         source = self.clips / "Replay_fake.mp4"
