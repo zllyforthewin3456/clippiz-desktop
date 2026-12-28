@@ -110,7 +110,11 @@ It runs `windows\install.ps1`, which:
 4. Creates Desktop, Start Menu, and tray-launch shortcuts using the Clippiz
    icon, creates `Videos\Clippiz`, and launches Clippiz. The optional
    `-StartWithWindows` writes the same per-user HKCU Run entry that the
-   Settings checkbox uses (and removes any legacy Startup-folder shortcut).
+   Settings checkbox uses, seeds `start_with_windows` in
+   `%LOCALAPPDATA%\Clippiz\config.json` so the first Settings apply keeps it
+   enabled, and removes any legacy Startup-folder shortcut. FFmpeg's SHA-256
+   checksum is enforced fail-closed (a failed/invalid checksum fetch aborts
+   instead of installing unverified binaries).
 
 Options when running from PowerShell:
 
@@ -366,7 +370,17 @@ for this MVP. Do not share that file.
 - Clip-saved sounds (`chime`, `pop`, `success`, custom file, off)
 - Start with Windows minimized to tray (Settings checkbox)
 - OBS auto-launch and connection settings (legacy backend only)
-- Dark theme and SVG logo shared with the Linux app
+- Refined dark-navy UI: ambient gradient backdrop, layered cards with subtle
+  borders/shadows and consistent radii, bold brand header with circular icon
+  buttons, gradient **Save Clip** pill, capture status card with state-colored
+  glow dot + hotkey badge, glassy search/sort filter bar, category filter chips
+  with colored swatches and live clip counts, floating selection action bar,
+  rich 16:9 clip cards (rounded thumbnails, scrim, frosted play button, category
+  badge, favorite star, duration/selection controls, compact Play/favorite/trim/
+  more strip), icon action toolbar, empty state, toast notifications, styled
+  tabs/dialogs/inputs/scrollbars, and a glassy player with rounded stage,
+  centered play overlay, refined control bar and custom seek slider. SVG logo
+  shared with the Linux app
 
 ## Current limitations
 
@@ -388,8 +402,9 @@ for this MVP. Do not share that file.
   capture backend; legacy OBS does not support partial replay lengths and
   reports a clear error instead.
 - Gallery/library actions use safe no-overwrite moves/renames and never follow
-  symlinks outside the clips folder; retention only deletes regular video files
-  in the clips folder or one-level category folders.
+  symlinks outside the clips folder (deletion rejects symlink clips and
+  symlinked category parents); retention only deletes regular video files in
+  the clips folder or one-level category folders.
 - Legacy OBS replay duration, capture sources, audio devices, encoder/quality,
   and output path are configured in OBS, not in Clippiz.
 - Auto-categorization only moves files saved inside Clippiz's configured clips
@@ -415,6 +430,9 @@ The UI smoke test requires PySide6 and uses Qt's offscreen platform in CI.
 The pure-Python tests cover Windows process/title naming, safe category
 creation/moving, collision handling, foreground tracking, gallery
 search/sort/favorites state, safe rename, async trim, retention/low-disk
-warnings, single-instance IPC hardening, and installer generation; UI smoke
-tests cover the gallery, favorites, multi-select batch actions, trim progress,
-storage warnings/settings, and non-blocking saves.
+warnings, single-instance IPC hardening (including half-open client timeout
+and timeout alignment), fail-closed installer checksum/startup config sync,
+delete symlink guards, and installer generation; UI smoke tests cover the
+refined theme/widgets, gallery, favorites, multi-select batch actions, trim
+progress, storage warnings/settings, debounced search, non-blocking status
+timers during saves, and non-blocking saves.
