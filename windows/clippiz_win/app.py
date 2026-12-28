@@ -67,7 +67,13 @@ def _run_save_cli(seconds: int | None = None, *, quiet: bool = False) -> int:
                 print("Save requested.")
         return 0
     except ObsError as exc:
-        print(f"Clippiz: {exc}", file=sys.stderr)
+        if str(cfg.get("capture_engine") or "builtin").lower() != "obs":
+            print(
+                "Clippiz is not running. Launch Clippiz and start capture first.",
+                file=sys.stderr,
+            )
+        else:
+            print(f"Clippiz: {exc}", file=sys.stderr)
         return 1
     finally:
         controller.disconnect()
