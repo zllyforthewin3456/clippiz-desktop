@@ -191,6 +191,9 @@ class FrameTests(unittest.TestCase):
         self.assertTrue(result.read_bytes().startswith(b"\xff\xd8"))
         self.assertEqual(result.stat().st_mode & 0o777, 0o600)
         self.assertEqual(source.read_bytes(), before)
+        with self.assertRaises(frame.FrameError) as ctx:
+            frame.extract_frame(source, 99.0)
+        self.assertIn("No video frame", str(ctx.exception))
 
 
 if __name__ == "__main__":

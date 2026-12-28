@@ -1173,6 +1173,11 @@ class PlayerWindow(Adw.Window):
         except Exception:
             pass
         position = self.current_pos()
+        if self._duration > 0:
+            # At the exact end (or after playback finishes) ffmpeg has no frame;
+            # clamp just inside the final frame so Save frame still works.
+            tail = max(0.05, 1.0 / max(self._fps, 1.0))
+            position = min(position, max(0.0, self._duration - tail))
 
         def worker() -> None:
             result: Optional[Path] = None

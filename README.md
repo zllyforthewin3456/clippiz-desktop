@@ -388,7 +388,9 @@ Changes are collected locally, validated, written atomically to
 `config/config.json`, the niri binds file is regenerated, and the running
 daemon is asked to reload. Only capture-affecting changes restart
 gpu-screen-recorder; changing the hotkey, sounds, storage/retention, gallery,
-player, autostart or naming/categorization settings does not restart capture.
+player or autostart settings does not restart capture. Switching focus to a
+profile that only changes category/name does not restart capture, while
+editing/saving profile definitions reloads config and may restart capture.
 
 - **Capture**: **Recording source** (**Full Screen** or **Specific App /
   Game**); Full Screen source (Portal picker / first monitor / detected

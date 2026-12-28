@@ -129,10 +129,13 @@ def extract_frame(
             size = tmp_path.stat().st_size
         except OSError:
             size = 0
-        if result.returncode != 0 or size <= 0:
-            raise FrameError(
-                "Could not save frame: " + _last_error_line(result)
-            )
+        if result.returncode != 0:
+            detail = _last_error_line(result)
+            if "Nothing was written" in detail:
+                raise FrameError("No video frame is available at that position.")
+            raise FrameError("Could not save frame: " + detail)
+        if size <= 0:
+            raise FrameError("No video frame is available at that position.")
         try:
             os.chmod(tmp_path, 0o600)
         except OSError:
