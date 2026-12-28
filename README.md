@@ -15,9 +15,9 @@ installation; the app itself makes no network calls.
 > with a rolling replay buffer by default (OBS Studio is optional legacy
 > only), and provides the gallery with search/sort/favorites/multi-select,
 > category styles, trimming, storage retention, tray save-last extras, hotkey,
-> a rich player with Save frame/resume/hotkeys, tabbed settings,
-> single-instance IPC, clipboard sharing, auto-categories, and a standalone
-> bundled exe plus one-step installer.
+> a rich player with Save frame/resume/hotkeys, tabbed settings, per-app
+> profiles/clip name templates, single-instance IPC, clipboard sharing,
+> auto-categories, and a standalone bundled exe plus one-step installer.
 
 ---
 

@@ -231,6 +231,20 @@ Player preferences are also stored in `config.json`: `player_volume` (0–100),
 `skip_forward`, `mute`, `fullscreen`, `jump_start`, `jump_end`; defaults
 `Space`, `Left`, `Right`, `M`, `F`, `Home`, `End`; `None` disables an action).
 Player changes never restart capture.
+
+Per-app intelligence uses `clip_name_template` (default `""`; supported
+placeholders `{app}`, `{title}`, `{date}`, `{time}`, `{profile}`),
+`app_profiles_enabled` (default `true`), and `app_profiles` (up to 40 validated
+profiles). Each profile has `name`, `match_process` (process basename wildcard,
+case-insensitive, supports `*`), `match_title` (case-insensitive substring),
+optional `category`, and optional built-in capture overrides
+`buffer_seconds` (5–600), `capture_fps` (15–120),
+`capture_bitrate_kbps` (1000–100000), `capture_audio_device`, and
+`capture_mic_device`; omitted/blank overrides inherit the base config. Matching
+is first-profile-wins. Metadata-only profiles (name/category/matcher changes)
+never restart capture; capture-setting profile switches debounce ~1s and
+restart built-in FFmpeg capture automatically. Legacy OBS never auto-restarts
+on profile switches and still uses the profile for category/naming.
 The OBS WebSocket password is stored locally in `config.json` as plain text
 for this MVP. Do not share that file.
 
@@ -274,6 +288,15 @@ for this MVP. Do not share that file.
   `javaw.exe` + `Minecraft* 1.21` → `Minecraft 1.21/`). Opening Clippiz,
   Explorer, or the taskbar keeps the last remembered game. Disable it with
   **Auto-categorize clips by foreground game/app** in Settings.
+- **Per-app intelligence (Settings → Apps):** clip filename templates using
+  `{app}`, `{title}`, `{date}`, `{time}`, `{profile}` safely render and
+  collision-safely rename saved clips; editable per-app profiles match
+  process wildcard and/or title substring, set a category, and override
+  built-in capture buffer/FPS/bitrate/audio devices. The active profile is
+  shown in the gallery; built-in capture applies capture-setting profiles
+  (debounced ~1s) while metadata-only profiles never restart capture. Legacy
+  OBS capture is never auto-restarted but profiles still control naming and
+  category.
 - Rich built-in Qt Multimedia player: ±10 second skip, frame-by-frame
   previous/next, playback speed cycle (0.25×/0.5×/1×/1.5×/2×), loop, volume
   slider + mute, fullscreen, media info (resolution/FPS/codecs), configurable
@@ -281,8 +304,10 @@ for this MVP. Do not share that file.
   geometry/fullscreen, async **Save frame** JPEG export (`<stem>-frame-<m>m<s>s.jpg`,
   collision-safe, end-of-clip clamped), and external-player fallback button
 - Tabbed Settings dialog: **Capture**, **Apps**, **Sounds**, **Player**,
-  **Storage**, **Hotkey & Startup**, and **OBS (Legacy)** tabs; player shortcut
-  remapping rejects duplicate keys without restarting capture
+  **Storage**, **Hotkey & Startup**, and **OBS (Legacy)** tabs; the Apps tab
+  edits the clip filename template and per-app profiles (Add/Edit/Delete with
+  validation), and player shortcut remapping rejects duplicate keys without
+  restarting capture
 - Clip-saved sounds (`chime`, `pop`, `success`, custom file, off)
 - Start with Windows minimized to tray (Settings checkbox)
 - OBS auto-launch and connection settings (legacy backend only)
@@ -291,10 +316,12 @@ for this MVP. Do not share that file.
 ## Current limitations
 
 - Built-in capture records the desktop (with optional desktop/mic audio)
-  rather than a per-game or per-window source; the capture-source selector,
-  per-app profiles/name templates, and broader CLI parity are planned for a
-  later batch. Specific-app capture is currently available through the
-  optional legacy OBS backend.
+  rather than a per-game or per-window source; the capture-source selector and
+  broader CLI parity are planned for a later batch. Specific-app capture is
+  currently available through the optional legacy OBS backend.
+- Per-app profile capture overrides apply only to the built-in FFmpeg backend
+  and restart capture automatically; legacy OBS capture settings are not
+  auto-restarted (profiles still apply category/clip naming).
 - Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); the
   standalone `Clippiz.exe` bundles it. Stopping capture clears the replay buffer.
 - Trimming and Save frame re-encode/export via FFmpeg; the standalone

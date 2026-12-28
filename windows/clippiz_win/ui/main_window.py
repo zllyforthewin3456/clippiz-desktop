@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -46,7 +47,17 @@ else:  # pragma: no cover - non-Windows import fallback
     def unregister_hotkey(*_args, **_kwargs):
         return None
 
-from .. import config, favorites, library, maintenance, paths, share, sounds, winutil
+from .. import (
+    config,
+    favorites,
+    library,
+    maintenance,
+    paths,
+    profiles,
+    share,
+    sounds,
+    winutil,
+)
 from ..backend import create_controller
 from ..obs import ObsError
 from . import theme
@@ -160,6 +171,9 @@ class _TrimJob(QRunnable):
             self.signals.finished.emit(output, "", str(self.path))
 
 
+_UNSET = object()
+
+
 class MainWindow(QMainWindow):
     HOTKEY_ID = 0x434C
 
@@ -214,6 +228,12 @@ class MainWindow(QMainWindow):
         self._saving = False
         self._save_job: _SaveJob | None = None
         self._quit_after_save = False
+        self._active_profile: dict | None = None
+        self._profile_candidate: dict | None = None
+        self._profile_candidate_since = 0.0
+        self._profile_candidate_active = False
+        self._last_save_profile = None
+        self._last_save_foreground = None
         self._foreground = winutil.ForegroundTracker()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
@@ -243,6 +263,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._populate_categories()
         self._refresh_clips(force=True)
+        self._update_profile_ui()
         self._setup_tray()
         self._setup_hotkey()
 
@@ -279,6 +300,10 @@ class MainWindow(QMainWindow):
         self._status_label = QLabel("○ Capture stopped", self)
         self._status_label.setObjectName("status")
         header.addWidget(self._status_label)
+        self._profile_label = QLabel("", self)
+        self._profile_label.setStyleSheet("color: #8ab4f8; font-weight: 600;")
+        self._profile_label.setVisible(False)
+        header.addWidget(self._profile_label)
         header.addStretch(1)
 
         self._save_btn = QPushButton("Save Clip", self)
@@ -813,7 +838,12 @@ class MainWindow(QMainWindow):
         color = colors.get(state, colors["disconnected"])
         self._status_label.setStyleSheet(f"color: {color}; font-weight: 600;")
         self._status_label.setText(labels.get(state, labels["disconnected"]))
-        self._status_label.setToolTip(message)
+        tooltip = message
+        if isinstance(self._active_profile, dict):
+            profile_name = str(self._active_profile.get("name") or "")
+            if profile_name:
+                tooltip = f"{message}\nApp profile: {profile_name}".strip()
+        self._status_label.setToolTip(tooltip)
         if state == "running":
             self._capture_btn.setText("Stop Capture")
         else:
@@ -823,12 +853,147 @@ class MainWindow(QMainWindow):
                 "Stop Capture" if state == "running" else "Start Capture"
             )
 
+    def _profile_for_foreground(self, game) -> dict | None:
+        if not bool(self.cfg.get("app_profiles_enabled", True)):
+            return None
+        if game is None:
+            return None
+        return profiles.find_profile(
+            game.process_name,
+            game.title,
+            self.cfg.get("app_profiles") or [],
+            enabled=True,
+        )
+
+    def _effective_cfg(self) -> dict:
+        profile = (
+            self._active_profile
+            if bool(self.cfg.get("app_profiles_enabled", True))
+            else None
+        )
+        return profiles.effective_config(self.cfg, profile)
+
+    def _update_profile_ui(self) -> None:
+        if not hasattr(self, "_profile_label"):
+            return
+        profile = (
+            self._active_profile
+            if isinstance(self._active_profile, dict)
+            and bool(self.cfg.get("app_profiles_enabled", True))
+            else None
+        )
+        if profile is not None:
+            name = str(
+                profile.get("name")
+                or profile.get("match_process")
+                or profile.get("match_title")
+                or "Profile"
+            )
+            self._profile_label.setText(f"Profile: {name}")
+            self._profile_label.setToolTip(profiles.profile_summary(profile))
+            self._profile_label.setVisible(True)
+        else:
+            self._profile_label.clear()
+            self._profile_label.setToolTip("")
+            self._profile_label.setVisible(False)
+        if hasattr(self, "_status_label"):
+            status = self.controller.status()
+            message = str(status.get("message") or "")
+            tooltip = message
+            if profile is not None:
+                profile_name = str(profile.get("name") or "")
+                if profile_name:
+                    tooltip = f"{message}\nApp profile: {profile_name}".strip()
+            self._status_label.setToolTip(tooltip)
+
+    def _refresh_active_profile(
+        self, *, force: bool = False, now: float | None = None
+    ) -> bool:
+        """Re-match the foreground app profile and restart capture if needed.
+
+        Metadata-only profile changes (name/category/match) apply immediately.
+        Capture-setting changes are debounced for ~1s and restart only the
+        built-in FFmpeg backend; legacy OBS never auto-restarts.
+        """
+        game = self._foreground.last
+        profile = self._profile_for_foreground(game)
+        new_key = profiles.profile_capture_key(profile)
+        old_key = profiles.profile_capture_key(self._active_profile)
+        if new_key == old_key:
+            changed = profile != self._active_profile
+            self._active_profile = profile
+            self._profile_candidate = None
+            self._profile_candidate_since = 0.0
+            self._profile_candidate_active = False
+            if changed:
+                self._update_profile_ui()
+            return False
+
+        if self._capture_state != "running":
+            self._active_profile = profile
+            self._profile_candidate = None
+            self._profile_candidate_since = 0.0
+            self._profile_candidate_active = False
+            self._update_profile_ui()
+            return False
+
+        if self._busy or self._saving:
+            return False
+
+        current_time = time.monotonic() if now is None else float(now)
+        if (
+            not self._profile_candidate_active
+            or self._profile_candidate != profile
+        ):
+            self._profile_candidate = profile
+            self._profile_candidate_since = current_time
+            self._profile_candidate_active = True
+            return False
+        if not force and current_time - self._profile_candidate_since < 1.0:
+            return False
+
+        self._active_profile = profile
+        self._profile_candidate = None
+        self._profile_candidate_since = 0.0
+        self._profile_candidate_active = False
+        self._update_profile_ui()
+        profile_name = (
+            str(profile.get("name") or "")
+            if isinstance(profile, dict)
+            else "Default"
+        )
+        engine = str(self.cfg.get("capture_engine") or "builtin").lower()
+        if engine == "obs":
+            self.statusBar().showMessage(
+                f"App profile: {profile_name or 'Default'} — legacy OBS capture "
+                "settings are unchanged (used for naming/category).",
+                5000,
+            )
+            return False
+        try:
+            status = self.controller.start(self._effective_cfg())
+            self._apply_status(status)
+            self.statusBar().showMessage(
+                f"App profile: {profile_name or 'Default'} — capture restarted.",
+                4000,
+            )
+            return True
+        except Exception as exc:
+            self._apply_status(self.controller.status())
+            self.statusBar().showMessage(
+                f"Could not apply app profile: {exc}", 6000
+            )
+            return False
+
     def _poll_status(self) -> None:
         self._foreground.poll()
+        self._refresh_active_profile()
         if self._busy:
             return
         try:
-            status = self.controller.refresh(self.cfg, allow_launch=False)
+            status = self.controller.refresh(
+                self._effective_cfg(), allow_launch=False
+            )
         except Exception as exc:  # defensive: never let polling kill the UI
             status = {
                 "state": "disconnected",
@@ -839,38 +1004,62 @@ class MainWindow(QMainWindow):
         self._apply_status(status)
         self._consume_saved_events()
 
-    def _consume_saved_events(self) -> str:
+    def _consume_saved_events(
+        self, *, profile=_UNSET, foreground=_UNSET
+    ) -> str:
         status = self.controller.status()
         counter = int(status.get("saved_counter") or 0)
         if counter > self._last_saved_counter:
             self._last_saved_counter = counter
-            return self._handle_saved_event(str(status.get("last_saved_path") or ""))
+            return self._handle_saved_event(
+                str(status.get("last_saved_path") or ""),
+                profile=profile,
+                foreground=foreground,
+            )
         return ""
 
-    def _organize_saved_clip(self, saved_path: str) -> str:
-        if not saved_path or not bool(self.cfg.get("auto_categorize", True)):
+    def _organize_saved_clip(
+        self,
+        saved_path: str,
+        *,
+        profile=_UNSET,
+        foreground=_UNSET,
+    ) -> str:
+        if not saved_path:
             return saved_path
-        game = self._foreground.last
-        if game is None:
-            return saved_path
+        if foreground is _UNSET:
+            foreground = self._foreground.last
+        if profile is _UNSET:
+            profile = self._profile_for_foreground(foreground)
+        process_name = foreground.process_name if foreground is not None else ""
+        title = foreground.title if foreground is not None else ""
         try:
-            path = library.organize_saved_clip(
+            path = profiles.organize_saved_clip(
                 Path(saved_path),
-                self.clips_dir,
-                game.process_name,
-                game.title,
-                enabled=True,
+                process_name=process_name,
+                title=title,
+                profile=profile,
+                cfg=self.cfg,
+                clips_dir=self.clips_dir,
             )
             return str(path)
         except Exception:
             return saved_path
 
-    def _handle_saved_event(self, saved_path: str) -> str:
+    def _handle_saved_event(
+        self,
+        saved_path: str,
+        *,
+        profile=_UNSET,
+        foreground=_UNSET,
+    ) -> str:
         sounds.play_save_sound(
             str(self.cfg.get("save_sound") or "chime"),
             str(self.cfg.get("save_sound_file") or ""),
         )
-        saved_path = self._organize_saved_clip(saved_path)
+        saved_path = self._organize_saved_clip(
+            saved_path, profile=profile, foreground=foreground
+        )
         self._enforce_storage_limits(announce=False)
         self._populate_categories()
         self._refresh_clips(force=True)
@@ -953,6 +1142,8 @@ class MainWindow(QMainWindow):
                 on_done("", message)
             return False
         self._foreground.poll()
+        foreground = self._foreground.last
+        save_profile = self._profile_for_foreground(foreground)
         self._saving = True
         self._save_btn.setEnabled(False)
         self._capture_btn.setEnabled(False)
@@ -962,9 +1153,11 @@ class MainWindow(QMainWindow):
             )
         else:
             self.statusBar().showMessage("Saving clip…", 10000)
-        job = _SaveJob(self.controller, self.cfg, seconds=clean_seconds)
+        job = _SaveJob(self.controller, self._effective_cfg(), seconds=clean_seconds)
         job.show_errors = show_errors
         job.on_done = on_done
+        job.profile = save_profile
+        job.foreground = foreground
         job.signals.finished.connect(self._on_save_job_finished)
         self._save_job = job
         self._pool.start(job)
@@ -994,7 +1187,10 @@ class MainWindow(QMainWindow):
                 self._quit_app()
             return
         self._apply_status(self.controller.status())
-        organized = self._consume_saved_events()
+        organized = self._consume_saved_events(
+            profile=getattr(job, "profile", _UNSET),
+            foreground=getattr(job, "foreground", _UNSET),
+        )
         final_path = str(organized or saved_path or "")
         if not final_path and not self.controller.status().get("last_saved_path"):
             self.statusBar().showMessage(
@@ -1057,14 +1253,17 @@ class MainWindow(QMainWindow):
                 "Wait for the clip save to finish before changing capture.", 5000
             )
             return
+        if self._capture_state != "running":
+            self._foreground.poll()
+            self._refresh_active_profile()
         self._set_busy(True)
         try:
             try:
                 if self._capture_state == "running":
-                    status = self.controller.stop(self.cfg)
+                    status = self.controller.stop(self._effective_cfg())
                     self.statusBar().showMessage("Capture stopped.", 4000)
                 else:
-                    status = self.controller.start(self.cfg)
+                    status = self.controller.start(self._effective_cfg())
                     self.statusBar().showMessage(
                         "Capture started — replay buffer active.", 4000
                     )
@@ -1721,6 +1920,11 @@ class MainWindow(QMainWindow):
             self._last_clip_signature = None
         self._enforce_storage_limits(announce=False)
         was_capturing = self._capture_state == "running"
+        self._profile_candidate = None
+        self._profile_candidate_since = 0.0
+        self._profile_candidate_active = False
+        self._active_profile = self._profile_for_foreground(self._foreground.last)
+        self._update_profile_ui()
         if new_engine != old_engine:
             try:
                 self.controller.disconnect()
@@ -1733,7 +1937,7 @@ class MainWindow(QMainWindow):
             self._capture_state = "disconnected"
             self._apply_status(self.controller.status())
         else:
-            self.controller.configure(self.cfg)
+            self.controller.configure(self._effective_cfg())
         try:
             winutil.apply_start_with_windows(
                 bool(self.cfg.get("start_with_windows", False))

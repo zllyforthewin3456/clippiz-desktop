@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import string
 import tempfile
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from . import paths
 from .hotkey import DEFAULT_HOTKEY, normalize_hotkey
@@ -117,6 +118,196 @@ PLAYER_STATE_CONFIG_KEYS = {
     "player_fullscreen",
 }
 
+CLIP_NAME_TEMPLATE_FIELDS = ("app", "title", "date", "time", "profile")
+APP_PROFILE_MAX_COUNT = 40
+APP_PROFILE_CAPTURE_KEYS = (
+    "buffer_seconds",
+    "capture_fps",
+    "capture_bitrate_kbps",
+    "capture_audio_device",
+    "capture_mic_device",
+)
+
+
+def _is_unsafe_text_codepoint(codepoint: int) -> bool:
+    return (
+        codepoint < 32
+        or 127 <= codepoint <= 159
+        or codepoint in (0x061C, 0x200E, 0x200F)
+        or 0x202A <= codepoint <= 0x202E
+        or 0x2066 <= codepoint <= 0x2069
+    )
+
+
+def _clean_match_text(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    sample = value[: limit * 4]
+    if "\x00" in sample:
+        return ""
+    cleaned = "".join(
+        ch for ch in sample if not _is_unsafe_text_codepoint(ord(ch))
+    )
+    return cleaned.strip()[:limit].strip()
+
+
+def validate_clip_name_template(value: object) -> str:
+    """Validate a clip filename template, returning its trimmed text."""
+    if not isinstance(value, str):
+        raise ValueError("Clip filename template must be text")
+    if len(value) > 400:
+        raise ValueError(
+            "Clip filename template is too long (maximum 160 characters)"
+        )
+    text = value.strip()
+    if not text:
+        return ""
+    if len(text) > 160:
+        raise ValueError(
+            "Clip filename template is too long (maximum 160 characters)"
+        )
+    if "/" in text or "\\" in text or "\x00" in text or any(
+        ord(ch) < 32 for ch in text
+    ):
+        raise ValueError(
+            "Clip filename template cannot contain /, \\ or control characters"
+        )
+    try:
+        parsed = list(string.Formatter().parse(text))
+    except ValueError as exc:
+        raise ValueError(
+            "Clip filename template has unbalanced or invalid braces"
+        ) from exc
+    for literal, field, spec, conversion in parsed:
+        if literal and ("{" in literal or "}" in literal):
+            raise ValueError(
+                "Clip filename template braces must wrap a placeholder name"
+            )
+        if field is None:
+            continue
+        if not field:
+            raise ValueError("Clip filename template placeholder needs a name")
+        if field not in CLIP_NAME_TEMPLATE_FIELDS:
+            choices = ", ".join(
+                "{" + name + "}" for name in CLIP_NAME_TEMPLATE_FIELDS
+            )
+            raise ValueError(
+                f"Unknown clip filename placeholder {{{field}}}; use {choices}"
+            )
+        if spec or conversion:
+            raise ValueError(
+                "Clip filename template placeholders cannot use format specs"
+            )
+    return text
+
+
+def _bool_or_none(value: object) -> Optional[bool]:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    return None
+
+
+def _optional_int(value: object, low: int, high: int) -> Optional[int]:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(low, min(high, number))
+
+
+def _audio_device_or_none(value: object) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    if (
+        not cleaned
+        or len(cleaned) > 260
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+    ):
+        return None
+    return cleaned
+
+
+def _validate_profile_category(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > 48
+        or cleaned in (".", "..")
+        or cleaned.startswith(".")
+        or "/" in cleaned
+        or "\\" in cleaned
+        or "\x00" in cleaned
+        or any(ch in '<>:"|?*' for ch in cleaned)
+        or any(ord(ch) < 32 for ch in cleaned)
+    ):
+        return ""
+    return cleaned
+
+
+def normalize_app_profile(raw: object) -> Optional[dict[str, Any]]:
+    """Validate one per-app profile; return a normalized dict or None."""
+    if not isinstance(raw, dict):
+        return None
+    match_process = _clean_match_text(raw.get("match_process"), 128)
+    if match_process:
+        match_process = match_process.replace("\\", "/").rsplit("/", 1)[-1]
+    match_title = _clean_match_text(raw.get("match_title"), 256)
+    if not match_process and not match_title:
+        return None
+    name = (
+        _clean_match_text(raw.get("name"), 64)
+        or match_process[:64].strip()
+        or match_title[:64].strip()
+    )
+    category = _validate_profile_category(raw.get("category"))
+    return {
+        "name": name,
+        "match_process": match_process,
+        "match_title": match_title,
+        "category": category,
+        "buffer_seconds": _optional_int(raw.get("buffer_seconds"), 5, 600),
+        "capture_fps": _optional_int(raw.get("capture_fps"), 15, 120),
+        "capture_bitrate_kbps": _optional_int(
+            raw.get("capture_bitrate_kbps"), 1000, 100000
+        ),
+        "capture_audio_device": _audio_device_or_none(
+            raw.get("capture_audio_device")
+        ),
+        "capture_mic_device": _audio_device_or_none(
+            raw.get("capture_mic_device")
+        ),
+    }
+
+
+def normalize_app_profiles(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    profiles: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        if index >= APP_PROFILE_MAX_COUNT * 4:
+            break
+        profile = normalize_app_profile(item)
+        if profile is not None:
+            profiles.append(profile)
+        if len(profiles) >= APP_PROFILE_MAX_COUNT:
+            break
+    return profiles
+
 
 def validate_player_hotkey(value: object) -> str:
     """Validate one player shortcut key; return canonical name or ``None``."""
@@ -168,6 +359,9 @@ DEFAULTS: dict[str, Any] = {
     "player_width": PLAYER_DEFAULT_WIDTH,
     "player_height": PLAYER_DEFAULT_HEIGHT,
     "player_fullscreen": False,
+    "clip_name_template": "",
+    "app_profiles_enabled": True,
+    "app_profiles": [],
 }
 
 
@@ -356,6 +550,17 @@ def normalize_config(raw: Any) -> dict[str, Any]:
     cfg["player_fullscreen"] = _as_bool(
         raw.get("player_fullscreen"), cfg["player_fullscreen"]
     )
+
+    try:
+        cfg["clip_name_template"] = validate_clip_name_template(
+            raw.get("clip_name_template")
+        )
+    except ValueError:
+        cfg["clip_name_template"] = ""
+    cfg["app_profiles_enabled"] = _as_bool(
+        raw.get("app_profiles_enabled"), cfg["app_profiles_enabled"]
+    )
+    cfg["app_profiles"] = normalize_app_profiles(raw.get("app_profiles"))
     return cfg
 
 

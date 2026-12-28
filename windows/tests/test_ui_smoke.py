@@ -29,6 +29,8 @@ class _FakeController:
         self.saved_path = ""
         self.save_error: Exception | None = None
         self.configure_calls: list[dict] = []
+        self.start_calls: list[dict] = []
+        self.stop_calls: list[dict] = []
         self.save_seconds: list[object] = []
 
     def configure(self, cfg) -> None:
@@ -40,12 +42,14 @@ class _FakeController:
         return self.status()
 
     def start(self, cfg):
+        self.start_calls.append(dict(cfg))
         self.configure(cfg)
         self.state = "running"
         self.message = "Replay Buffer is recording"
         return self.status()
 
     def stop(self, cfg):
+        self.stop_calls.append(dict(cfg))
         self.configure(cfg)
         self.state = "connected"
         self.message = "OBS connected — Replay Buffer stopped"
@@ -1445,6 +1449,381 @@ class UiSmokeTests(unittest.TestCase):
                 window.close()
                 window.deleteLater()
                 self.app.processEvents()
+
+    def test_profile_switch_effective_config_debounce_and_obs_no_restart(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, winutil
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        profiles = [
+            {
+                "name": "Meta",
+                "match_process": "meta.exe",
+                "category": "MetaCat",
+            },
+            {
+                "name": "Game",
+                "match_process": "game*.exe",
+                "match_title": "Game",
+                "category": "GameCat",
+                "capture_fps": 30,
+                "buffer_seconds": 90,
+                "capture_bitrate_kbps": 8000,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            cfg_path = root / "config.json"
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "capture_fps": 60,
+                    "buffer_seconds": 60,
+                    "capture_bitrate_kbps": 12000,
+                    "app_profiles_enabled": True,
+                    "app_profiles": profiles,
+                },
+                cfg_path,
+            )
+            controller = _FakeController()
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            controller.state = "running"
+            controller.connected = True
+            window._apply_status(controller.status())
+            controller.start_calls.clear()
+
+            # Metadata-only profile from default has the same capture key and
+            # activates immediately without restarting capture.
+            window._foreground.observe(
+                winutil.ForegroundWindow(10, "meta.exe", "Meta App")
+            )
+            self.assertFalse(window._refresh_active_profile(now=1.0))
+            self.assertEqual(window._active_profile["name"], "Meta")
+            self.assertEqual(controller.start_calls, [])
+            self.assertIn("Profile: Meta", window._profile_label.text())
+            self.assertIn("App profile: Meta", window._status_label.toolTip())
+            self.assertEqual(window._effective_cfg()["capture_fps"], 60)
+
+            # Capture-affecting profile change is debounced for ~1s.
+            window._foreground.observe(
+                winutil.ForegroundWindow(11, "game.exe", "Game Window")
+            )
+            self.assertFalse(window._refresh_active_profile(now=10.0))
+            self.assertEqual(controller.start_calls, [])
+            self.assertTrue(window._profile_candidate_active)
+            self.assertFalse(window._refresh_active_profile(now=10.5))
+            self.assertEqual(controller.start_calls, [])
+            # Busy/saving defers applying a pending profile switch.
+            self.assertTrue(window._refresh_active_profile(now=11.5))
+            self.assertEqual(len(controller.start_calls), 1)
+            applied = controller.start_calls[0]
+            self.assertEqual(applied["capture_fps"], 30)
+            self.assertEqual(applied["buffer_seconds"], 90)
+            self.assertEqual(applied["capture_bitrate_kbps"], 8000)
+            # Base config stays unchanged.
+            self.assertEqual(window.cfg["capture_fps"], 60)
+            self.assertEqual(window._effective_cfg()["capture_fps"], 30)
+            self.assertEqual(window._active_profile["name"], "Game")
+
+            # Switching back to default needs a restart to restore base capture.
+            window._foreground.observe(
+                winutil.ForegroundWindow(12, "other.exe", "Other")
+            )
+            self.assertFalse(window._refresh_active_profile(now=12.0))
+            self.assertEqual(len(controller.start_calls), 1)
+            self.assertTrue(window._refresh_active_profile(now=13.1))
+            self.assertEqual(len(controller.start_calls), 2)
+            self.assertEqual(controller.start_calls[-1]["capture_fps"], 60)
+            self.assertIsNone(window._active_profile)
+
+            # While saving, a pending capture-profile switch is not applied.
+            window._foreground.observe(
+                winutil.ForegroundWindow(13, "game.exe", "Game Window")
+            )
+            self.assertFalse(window._refresh_active_profile(now=20.0))
+            window._saving = True
+            self.assertFalse(window._refresh_active_profile(now=22.0))
+            self.assertEqual(len(controller.start_calls), 2)
+            window._saving = False
+            self.assertTrue(window._refresh_active_profile(now=22.1))
+            self.assertEqual(len(controller.start_calls), 3)
+
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+        # Legacy OBS backend never auto-restarts on profile switch.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            cfg_path = root / "config.json"
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "capture_engine": "obs",
+                    "app_profiles": profiles,
+                },
+                cfg_path,
+            )
+            controller = _FakeController()
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            controller.state = "running"
+            window._apply_status(controller.status())
+            controller.start_calls.clear()
+            window._foreground.observe(
+                winutil.ForegroundWindow(20, "game.exe", "Game Window")
+            )
+            self.assertFalse(window._refresh_active_profile(now=1.0))
+            self.assertFalse(window._refresh_active_profile(now=2.1))
+            self.assertEqual(controller.start_calls, [])
+            self.assertEqual(window._active_profile["name"], "Game")
+            self.assertIn(
+                "OBS", window.statusBar().currentMessage()
+            )
+            self.assertEqual(window._effective_cfg()["capture_fps"], 30)
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_profile_template_save_categorizes_and_renames_via_ipc(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, winutil
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            clip = clips / "Replay.mp4"
+            clip.write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "auto_categorize": True,
+                    "clip_name_template": "{profile} {app} {date} {time}",
+                    "app_profiles_enabled": True,
+                    "app_profiles": [
+                        {
+                            "name": "Valorant",
+                            "match_process": "VALORANT-Win64-Shipping.exe",
+                            "match_title": "Valorant",
+                            "category": "FPS",
+                        }
+                    ],
+                },
+                cfg_path,
+            )
+            controller = _FakeController()
+            controller.saved_path = str(clip)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            window._foreground.observe(
+                winutil.ForegroundWindow(
+                    30, "VALORANT-Win64-Shipping.exe", "Valorant"
+                )
+            )
+            with mock.patch.object(
+                main_window_module.sounds, "play_save_sound", return_value=False
+            ):
+                response = window.handle_instance_request({"cmd": "save"})
+            self.assertTrue(response["ok"], response)
+            final = Path(response["path"])
+            self.assertEqual(final.parent, clips / "FPS")
+            self.assertTrue(final.is_file())
+            self.assertFalse(clip.exists())
+            self.assertIn("Valorant", final.name)
+            self.assertIn("VALORANT-Win64-Shipping.exe", final.name)
+            self.assertEqual(final.suffix, ".mp4")
+            self.assertRegex(
+                final.name,
+                r"^Valorant VALORANT-Win64-Shipping\.exe \d{4}-\d{2}-\d{2} \d{6}\.mp4$",
+            )
+            self.assertTrue(
+                any(c.name == final.name for c in window._clips)
+            )
+            self.assertIn("Clip saved", window.statusBar().currentMessage())
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_settings_apps_tab_template_and_profile_editing(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui import profile_dialog as profile_dialog_module
+        from clippiz_win.ui import settings_dialog as settings_module
+        from clippiz_win.ui.main_window import MainWindow
+        from clippiz_win.ui.profile_dialog import ProfileDialog
+        from clippiz_win.ui.settings_dialog import SettingsDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            cfg_path = root / "config.json"
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "clip_name_template": "{app} {time}",
+                    "app_profiles_enabled": True,
+                    "app_profiles": [
+                        {
+                            "name": "Game",
+                            "match_process": "game*.exe",
+                            "category": "Games",
+                            "capture_fps": 30,
+                        }
+                    ],
+                },
+                cfg_path,
+            )
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            dialog = SettingsDialog(window.cfg, window)
+            self.assertEqual(dialog._clip_name_template.text(), "{app} {time}")
+            self.assertTrue(dialog._app_profiles_enabled.isChecked())
+            self.assertEqual(dialog._profile_list.count(), 1)
+            self.assertIn("Game", dialog._profile_list.item(0).text())
+            self.assertIn("30 fps", dialog._profile_list.item(0).text())
+            self.assertEqual(dialog._app_profiles[0]["category"], "Games")
+
+            # Invalid template is rejected with a warning and not accepted.
+            dialog._clip_name_template.setText("{bad}")
+            self.assertFalse(dialog._validate_template_field())
+            self.assertIn("Unknown", dialog._template_status_label.text())
+            with mock.patch.object(
+                main_window_module.QMessageBox, "warning"
+            ) as warning:
+                dialog._on_accept()
+            warning.assert_called_once()
+            self.assertNotEqual(
+                dialog.result(), SettingsDialog.DialogCode.Accepted
+            )
+            dialog._clip_name_template.setText("{app} {profile}")
+
+            # Add/edit/delete profiles through the dialog buttons.
+            added = {
+                "name": "Added",
+                "match_process": "add.exe",
+                "match_title": "",
+                "category": "AddedCat",
+                "buffer_seconds": None,
+                "capture_fps": None,
+                "capture_bitrate_kbps": None,
+                "capture_audio_device": None,
+                "capture_mic_device": None,
+            }
+            edited = {**added, "name": "Edited", "capture_fps": 45}
+
+            class _FakeProfileDialog:
+                DialogCode = ProfileDialog.DialogCode
+
+                def __init__(self, profile=None, categories=None, parent=None):
+                    self.profile = profile
+
+                def exec(self):
+                    return ProfileDialog.DialogCode.Accepted
+
+                def result_profile(self):
+                    return dict(added) if self.profile is None else dict(edited)
+
+            with mock.patch.object(
+                settings_module, "ProfileDialog", _FakeProfileDialog
+            ):
+                dialog._add_profile()
+                self.assertEqual(len(dialog._app_profiles), 2)
+                self.assertEqual(dialog._profile_list.currentRow(), 1)
+                dialog._edit_profile()
+                self.assertEqual(dialog._app_profiles[1]["name"], "Edited")
+                self.assertEqual(dialog._app_profiles[1]["capture_fps"], 45)
+                dialog._profile_list.setCurrentRow(1)
+                dialog._delete_profile()
+                self.assertEqual(len(dialog._app_profiles), 1)
+                self.assertEqual(dialog._profile_list.count(), 1)
+
+            dialog._on_accept()
+            result = dialog.result_config()
+            self.assertEqual(result["clip_name_template"], "{app} {profile}")
+            self.assertEqual(len(result["app_profiles"]), 1)
+            self.assertEqual(result["app_profiles"][0]["name"], "Game")
+            self.assertTrue(result["app_profiles_enabled"])
+            dialog.deleteLater()
+
+            # Direct profile editor validation and roundtrip.
+            editor = ProfileDialog(None, ["Existing"])
+            with mock.patch.object(
+                profile_dialog_module.QMessageBox, "warning"
+            ) as warning:
+                editor._on_accept()
+            warning.assert_called_once()
+            editor.name_edit.setText("My Game")
+            with mock.patch.object(
+                profile_dialog_module.QMessageBox, "warning"
+            ) as warning:
+                editor._on_accept()
+            warning.assert_called_once()
+            editor.match_process_edit.setText("C:\\Games\\MyGame.exe")
+            editor.match_title_edit.setText("My Game")
+            editor.category_combo.setEditText("bad/name")
+            with mock.patch.object(
+                profile_dialog_module.QMessageBox, "warning"
+            ) as warning:
+                editor._on_accept()
+            warning.assert_called_once()
+            editor.category_combo.setEditText("MyCategory")
+            editor.buffer_seconds.setValue(3)
+            with mock.patch.object(
+                profile_dialog_module.QMessageBox, "warning"
+            ) as warning:
+                editor._on_accept()
+            warning.assert_called_once()
+            editor.buffer_seconds.setValue(90)
+            editor.capture_fps.setValue(45)
+            editor.capture_bitrate.setValue(9000)
+            editor.audio_device.setText("Speakers")
+            editor.mic_device.setText("")
+            editor._on_accept()
+            profile = editor.result_profile()
+            self.assertEqual(profile["name"], "My Game")
+            self.assertEqual(profile["match_process"], "MyGame.exe")
+            self.assertEqual(profile["match_title"], "My Game")
+            self.assertEqual(profile["category"], "MyCategory")
+            self.assertEqual(profile["buffer_seconds"], 90)
+            self.assertEqual(profile["capture_fps"], 45)
+            self.assertEqual(profile["capture_bitrate_kbps"], 9000)
+            self.assertEqual(profile["capture_audio_device"], "Speakers")
+            self.assertIsNone(profile["capture_mic_device"])
+            editor.deleteLater()
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
 
 
 if __name__ == "__main__":

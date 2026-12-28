@@ -215,6 +215,13 @@ def normalize_clip_filename(new_name: object, current_name: str) -> str:
     return cleaned
 
 
+def safe_move_no_replace(
+    source: Path, dest_dir: Path, filename: Optional[str] = None
+) -> Path:
+    """Move a clip file into a folder without overwriting an existing clip."""
+    return _require_safe_fs().move_no_replace(source, dest_dir, filename)
+
+
 def rename_clip(clip_path: Path, new_name: str, clips_dir: Path) -> Path:
     """Safely rename a clip inside the clips folder without overwriting."""
     root = Path(clips_dir).resolve()

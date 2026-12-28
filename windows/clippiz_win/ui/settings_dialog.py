@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -21,8 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, config, winutil
+from .. import __version__, config, library, profiles, winutil
 from ..hotkey import normalize_hotkey
+from .profile_dialog import ProfileDialog
 
 SOUND_LABELS = [
     ("Chime", "chime"),
@@ -45,6 +47,9 @@ class SettingsDialog(QDialog):
         self.setMinimumSize(680, 560)
         self._base_cfg = deepcopy(cfg)
         self._result = deepcopy(cfg)
+        self._app_profiles = config.normalize_app_profiles(
+            cfg.get("app_profiles")
+        )
 
         layout = QVBoxLayout(self)
         intro = QLabel(
@@ -146,10 +151,65 @@ class SettingsDialog(QDialog):
             bool(cfg.get("auto_categorize", True))
         )
         apps_layout.addWidget(self._auto_categorize)
+
+        template_row = QFormLayout()
+        self._clip_name_template = QLineEdit(
+            str(cfg.get("clip_name_template") or ""), apps_tab
+        )
+        self._clip_name_template.setMaxLength(400)
+        self._clip_name_template.setPlaceholderText(
+            "e.g. {app} {date} {time} or {profile} - {title}"
+        )
+        self._clip_name_template.textChanged.connect(
+            self._validate_template_field
+        )
+        template_row.addRow("Clip filename template:", self._clip_name_template)
+        apps_layout.addLayout(template_row)
+        self._template_status_label = QLabel(
+            "Placeholders: {app}, {title}, {date}, {time}, {profile}. "
+            "Leave empty to keep the default saved filename.",
+            apps_tab,
+        )
+        self._template_status_label.setWordWrap(True)
+        apps_layout.addWidget(self._template_status_label)
+
+        self._app_profiles_enabled = QCheckBox(
+            "Enable per-app profiles", apps_tab
+        )
+        self._app_profiles_enabled.setChecked(
+            bool(cfg.get("app_profiles_enabled", True))
+        )
+        self._app_profiles_enabled.toggled.connect(
+            self._sync_profile_controls
+        )
+        apps_layout.addWidget(self._app_profiles_enabled)
+
+        self._profile_list = QListWidget(apps_tab)
+        self._profile_list.setMinimumHeight(110)
+        self._profile_list.itemSelectionChanged.connect(
+            self._sync_profile_controls
+        )
+        apps_layout.addWidget(self._profile_list)
+        profile_buttons = QHBoxLayout()
+        self._add_profile_btn = QPushButton("Add…", apps_tab)
+        self._add_profile_btn.clicked.connect(self._add_profile)
+        profile_buttons.addWidget(self._add_profile_btn)
+        self._edit_profile_btn = QPushButton("Edit…", apps_tab)
+        self._edit_profile_btn.clicked.connect(self._edit_profile)
+        profile_buttons.addWidget(self._edit_profile_btn)
+        self._delete_profile_btn = QPushButton("Delete", apps_tab)
+        self._delete_profile_btn.clicked.connect(self._delete_profile)
+        profile_buttons.addWidget(self._delete_profile_btn)
+        profile_buttons.addStretch(1)
+        apps_layout.addLayout(profile_buttons)
+
         apps_note = QLabel(
             "When enabled, saved clips are sorted into folders named for the "
-            "foreground game/app and can be styled from the gallery. Per-app "
-            "profiles and clip name templates are planned for a later batch.",
+            "foreground game/app and can be styled from the gallery. Matching "
+            "profiles can override category/filename context and built-in "
+            "capture settings (buffer/FPS/bitrate/audio); profiles that only "
+            "set name/category never restart capture. Legacy OBS capture "
+            "settings are not auto-restarted.",
             apps_tab,
         )
         apps_note.setWordWrap(True)
@@ -350,9 +410,12 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        self._refresh_profile_list()
+        self._validate_template_field()
         self._sync_sound_controls()
         self._sync_engine_controls()
         self._sync_player_controls()
+        self._sync_profile_controls()
 
     def _path_row(
         self, line_edit: QLineEdit, browse, *, parent=None
@@ -435,6 +498,93 @@ class SettingsDialog(QDialog):
         for combo in self._player_hotkey_combos.values():
             combo.setEnabled(enabled)
 
+    def _sync_profile_controls(self) -> None:
+        enabled = self._app_profiles_enabled.isChecked()
+        self._profile_list.setEnabled(enabled)
+        self._add_profile_btn.setEnabled(enabled)
+        has_selection = (
+            enabled and self._profile_list.currentRow() >= 0
+        )
+        self._edit_profile_btn.setEnabled(has_selection)
+        self._delete_profile_btn.setEnabled(has_selection)
+
+    def _refresh_profile_list(self, select_row: int = -1) -> None:
+        self._profile_list.blockSignals(True)
+        self._profile_list.clear()
+        for profile in self._app_profiles:
+            name = str(profile.get("name") or "Profile")
+            summary = profiles.profile_summary(profile)
+            self._profile_list.addItem(f"{name} — {summary}")
+        self._profile_list.blockSignals(False)
+        if 0 <= select_row < self._profile_list.count():
+            self._profile_list.setCurrentRow(select_row)
+        self._sync_profile_controls()
+
+    def _validate_template_field(self, *_args) -> bool:
+        try:
+            config.validate_clip_name_template(
+                self._clip_name_template.text()
+            )
+        except ValueError as exc:
+            self._template_status_label.setStyleSheet("color: #e06c75;")
+            self._template_status_label.setText(str(exc))
+            return False
+        self._template_status_label.setStyleSheet("color: #8b98a8;")
+        self._template_status_label.setText(
+            "Placeholders: {app}, {title}, {date}, {time}, {profile}. "
+            "Leave empty to keep the default saved filename."
+        )
+        return True
+
+    def _add_profile(self) -> None:
+        if len(self._app_profiles) >= config.APP_PROFILE_MAX_COUNT:
+            QMessageBox.warning(
+                self,
+                "Clippiz",
+                f"Maximum {config.APP_PROFILE_MAX_COUNT} profiles.",
+            )
+            return
+        categories = library.list_categories(
+            config.resolved_clips_dir(self._current_config())
+        )
+        dialog = ProfileDialog(None, categories, self)
+        if dialog.exec() != ProfileDialog.DialogCode.Accepted:
+            return
+        result = dialog.result_profile()
+        if result is None:
+            return
+        self._app_profiles.append(result)
+        self._refresh_profile_list(select_row=len(self._app_profiles) - 1)
+
+    def _edit_profile(self) -> None:
+        row = self._profile_list.currentRow()
+        if row < 0 or row >= len(self._app_profiles):
+            return
+        categories = library.list_categories(
+            config.resolved_clips_dir(self._current_config())
+        )
+        dialog = ProfileDialog(self._app_profiles[row], categories, self)
+        if dialog.exec() != ProfileDialog.DialogCode.Accepted:
+            return
+        result = dialog.result_profile()
+        if result is None:
+            return
+        self._app_profiles[row] = result
+        self._refresh_profile_list(select_row=row)
+
+    def _delete_profile(self) -> None:
+        row = self._profile_list.currentRow()
+        if row < 0 or row >= len(self._app_profiles):
+            return
+        self._app_profiles.pop(row)
+        new_row = min(row, len(self._app_profiles) - 1)
+        self._refresh_profile_list(select_row=new_row)
+
+    def _current_config(self) -> dict:
+        raw = dict(self._base_cfg)
+        raw["clips_dir"] = self._clips_dir.text()
+        return config.normalize_config(raw)
+
     def _sync_engine_controls(self) -> None:
         native = self._engine.currentData() == "builtin"
         for widget in self._native_widgets:
@@ -455,6 +605,14 @@ class SettingsDialog(QDialog):
             hotkey = normalize_hotkey(self._hotkey.text())
         except ValueError as exc:
             QMessageBox.warning(self, "Clippiz", f"Invalid hotkey: {exc}")
+            return
+        try:
+            clip_name_template = config.validate_clip_name_template(
+                self._clip_name_template.text()
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "Clippiz", str(exc))
+            self._validate_template_field()
             return
         player_hotkeys: dict[str, str] = {}
         used_player_keys: dict[str, str] = {}
@@ -497,6 +655,9 @@ class SettingsDialog(QDialog):
                 "min_free_space_gb": self._min_free_space.value(),
                 "hotkey": hotkey,
                 "auto_categorize": self._auto_categorize.isChecked(),
+                "clip_name_template": clip_name_template,
+                "app_profiles_enabled": self._app_profiles_enabled.isChecked(),
+                "app_profiles": deepcopy(self._app_profiles),
                 "start_with_windows": self._start_with_windows.isChecked(),
                 "save_sound": sound,
                 "save_sound_file": self._sound_file.text(),
