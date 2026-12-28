@@ -2213,6 +2213,163 @@ class UiSmokeTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_ipc_status_capture_restart_reload_and_quit(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, winutil
+        from clippiz_win.obs import ObsError
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            cfg_path = root / "config.json"
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "capture_fps": 60,
+                    "hotkey": "Ctrl+Shift+S",
+                },
+                cfg_path,
+            )
+            controller = _FakeController()
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            window._foreground.observe(
+                winutil.ForegroundWindow(1, "game.exe", "Game")
+            )
+            window._active_profile = {"name": "Game Profile"}
+            window._update_profile_ui()
+
+            status = window.handle_instance_request({"cmd": "status"})
+            self.assertTrue(status["ok"])
+            self.assertTrue(status["running"])
+            self.assertEqual(status["capture_source"], "Full desktop")
+            self.assertEqual(status["active_profile"], "Game Profile")
+            self.assertEqual(status["config_path"], str(cfg_path))
+            self.assertEqual(status["clips_dir"], str(clips))
+            self.assertEqual(status["hotkey"], "Ctrl+Shift+S")
+            self.assertFalse(status["busy"])
+            self.assertEqual(status["saved_counter"], 0)
+            self.assertIn("last_saved_path", status)
+
+            # start-capture / stop-capture / restart through IPC.
+            with mock.patch.object(
+                main_window_module.QMessageBox, "warning"
+            ) as warning:
+                started = window.handle_instance_request(
+                    {"cmd": "start-capture"}
+                )
+                self.assertTrue(started["ok"], started)
+                self.assertEqual(started["state"], "running")
+                self.assertEqual(controller.start_calls[-1]["capture_fps"], 60)
+                stopped = window.handle_instance_request(
+                    {"cmd": "stop-capture"}
+                )
+                self.assertTrue(stopped["ok"], stopped)
+                self.assertEqual(stopped["state"], "connected")
+                self.assertEqual(len(controller.stop_calls), 1)
+                restarted = window.handle_instance_request(
+                    {"cmd": "restart"}
+                )
+                self.assertTrue(restarted["ok"], restarted)
+                self.assertTrue(restarted["restarted"])
+                self.assertEqual(restarted["state"], "running")
+                self.assertEqual(len(controller.start_calls), 2)
+                warning.assert_not_called()
+
+            # Capture errors are structured IPC errors, never modal dialogs.
+            controller.start = mock.Mock(
+                side_effect=ObsError("Selected capture window is not open")
+            )
+            with mock.patch.object(
+                main_window_module.QMessageBox, "warning"
+            ) as warning:
+                failed = window.handle_instance_request(
+                    {"cmd": "start-capture"}
+                )
+            self.assertFalse(failed["ok"])
+            self.assertIn("Selected capture window", failed["error"])
+            warning.assert_not_called()
+            controller.start = mock.Mock(
+                side_effect=lambda cfg: (
+                    controller.start_calls.append(dict(cfg)),
+                    setattr(controller, "state", "running"),
+                    setattr(controller, "connected", True),
+                    controller.status(),
+                )[-1]
+            )
+
+            # Reload applies new config, refreshes UI, and restarts capture.
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "capture_fps": 45,
+                    "hotkey": "Ctrl+Alt+F9",
+                    "clip_name_template": "{app} {date}",
+                    "gallery_search": "clue",
+                },
+                cfg_path,
+            )
+            controller.state = "running"
+            controller.connected = True
+            controller.start_calls.clear()
+            controller.configure_calls.clear()
+            reloaded = window.handle_instance_request({"cmd": "reload"})
+            self.assertTrue(reloaded["ok"], reloaded)
+            self.assertIn("capture_fps", reloaded["changed"])
+            self.assertIn("hotkey", reloaded["changed"])
+            self.assertIn("clip_name_template", reloaded["changed"])
+            self.assertTrue(reloaded["restarted"])
+            self.assertEqual(controller.configure_calls[-1]["capture_fps"], 45)
+            self.assertEqual(controller.start_calls[-1]["capture_fps"], 45)
+            self.assertEqual(window.cfg["capture_fps"], 45)
+            self.assertEqual(window.cfg["hotkey"], "Ctrl+Alt+F9")
+            self.assertEqual(window._search_edit.text(), "clue")
+            self.assertIn("Reloaded", window.statusBar().currentMessage())
+
+            # Busy reload returns a clear error instead of blocking.
+            window._saving = True
+            busy = window.handle_instance_request({"cmd": "reload"})
+            self.assertFalse(busy["ok"])
+            self.assertIn("save is in progress", busy["error"])
+            window._saving = False
+
+            # Reload with no changes reports an empty changed list.
+            controller.configure_calls.clear()
+            controller.start_calls.clear()
+            no_change = window.handle_instance_request({"cmd": "reload"})
+            self.assertTrue(no_change["ok"], no_change)
+            self.assertEqual(no_change["changed"], [])
+            self.assertFalse(no_change["restarted"])
+
+            # Invalid config on reload returns a clear error and does not reset.
+            broken_bytes = b"{not valid json"
+            cfg_path.write_bytes(broken_bytes)
+            bad_reload = window.handle_instance_request({"cmd": "reload"})
+            self.assertFalse(bad_reload["ok"])
+            self.assertIn("Could not reload config", bad_reload["error"])
+            self.assertEqual(cfg_path.read_bytes(), broken_bytes)
+            self.assertEqual(window.cfg["capture_fps"], 45)
+
+            # Quit schedules the app shutdown and returns a structured reply.
+            with mock.patch.object(window, "_quit_app") as quit_mock:
+                response = window.handle_instance_request({"cmd": "quit"})
+                self.assertTrue(response["ok"])
+                self.assertTrue(
+                    self._wait_for(lambda: quit_mock.called, timeout=1.0)
+                )
+
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

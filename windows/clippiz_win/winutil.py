@@ -740,6 +740,25 @@ def remove_legacy_startup_shortcuts() -> None:
             pass
 
 
+def read_start_with_windows_command() -> str:
+    """Return the current Clippiz HKCU Run value, or '' when absent."""
+    if not IS_WINDOWS:
+        return ""
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        ) as key:
+            value, _kind = winreg.QueryValueEx(key, "Clippiz")
+            return str(value or "")
+    except (FileNotFoundError, OSError):
+        return ""
+
+
 def apply_start_with_windows(enabled: bool, command: str | None = None) -> bool:
     """Enable/disable Clippiz in the current user's Windows Run registry key."""
     if not IS_WINDOWS:

@@ -1,6 +1,7 @@
 """Main gallery window for the Windows Clippiz app."""
 from __future__ import annotations
 
+import json
 import math
 import sys
 import time
@@ -1301,6 +1302,369 @@ class MainWindow(QMainWindow):
             loop.exec()
         return str(holder.get("path") or ""), str(holder.get("error") or "")
 
+    def _busy_error(self) -> str:
+        if self._busy:
+            return "Clippiz is busy; try again in a moment."
+        if self._saving:
+            return "A clip save is in progress; try again when it finishes."
+        if self._merging:
+            return "A clip merge is in progress; try again when it finishes."
+        if self._trimming_paths:
+            return "A clip trim is in progress; try again when it finishes."
+        if self._copy_job is not None:
+            return "A clip copy is in progress; try again when it finishes."
+        return ""
+
+    def _status_payload(self) -> dict:
+        controller_status = self.controller.status()
+        effective = self._effective_cfg()
+        profile_name = ""
+        if isinstance(self._active_profile, dict):
+            profile_name = str(self._active_profile.get("name") or "")
+        return {
+            "ok": True,
+            "running": True,
+            "state": str(controller_status.get("state") or self._capture_state),
+            "message": str(controller_status.get("message") or ""),
+            "connected": bool(controller_status.get("connected")),
+            "capture_engine": str(self.cfg.get("capture_engine") or "builtin"),
+            "capture_mode": str(
+                effective.get("capture_mode") or "fullscreen"
+            ),
+            "capture_window_id": int(
+                effective.get("capture_window_id") or 0
+            ),
+            "capture_window_title": str(
+                effective.get("capture_window_title") or ""
+            ),
+            "capture_source": self._capture_source_description(effective),
+            "active_profile": profile_name,
+            "busy": bool(self._busy),
+            "saving": bool(self._saving),
+            "merging": bool(self._merging),
+            "trimming": bool(self._trimming_paths),
+            "copying": self._copy_job is not None,
+            "saved_counter": int(
+                controller_status.get("saved_counter") or 0
+            ),
+            "last_saved_path": str(
+                controller_status.get("last_saved_path") or ""
+            ),
+            "last_error": str(controller_status.get("last_error") or ""),
+            "config_path": str(self.cfg_path),
+            "clips_dir": str(self.clips_dir),
+            "hotkey": str(self.cfg.get("hotkey") or ""),
+            "start_with_windows": bool(
+                self.cfg.get("start_with_windows", False)
+            ),
+        }
+
+    def _start_capture_request(self, *, show_errors: bool = True) -> dict:
+        busy = self._busy_error()
+        if busy:
+            if show_errors:
+                self.statusBar().showMessage(busy, 5000)
+            return {"ok": False, "error": busy}
+        self._foreground.poll()
+        self._refresh_active_profile()
+        effective = self._effective_cfg()
+        error = ""
+        self._set_busy(True)
+        try:
+            try:
+                status = self.controller.start(effective)
+            except ObsError as exc:
+                error = str(exc)
+                if show_errors:
+                    self._show_capture_error("Start capture failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(error, 6000)
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+                if show_errors:
+                    self._show_capture_error("Start capture failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(error, 6000)
+            else:
+                self._apply_status(status)
+                message = (
+                    f"Capture started — "
+                    f"{self._capture_source_description(effective)}."
+                )
+                self.statusBar().showMessage(message, 4000)
+        finally:
+            self._set_busy(False)
+        if error:
+            return {"ok": False, "error": error}
+        payload = self._status_payload()
+        payload["message"] = str(
+            getattr(status, "get", lambda *_: "")("message")
+            or self.statusBar().currentMessage()
+        )
+        return payload
+
+    def _stop_capture_request(self, *, show_errors: bool = True) -> dict:
+        busy = self._busy_error()
+        if busy:
+            if show_errors:
+                self.statusBar().showMessage(busy, 5000)
+            return {"ok": False, "error": busy}
+        effective = self._effective_cfg()
+        error = ""
+        self._set_busy(True)
+        try:
+            try:
+                status = self.controller.stop(effective)
+            except ObsError as exc:
+                error = str(exc)
+                if show_errors:
+                    self._show_capture_error("Stop capture failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(error, 6000)
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+                if show_errors:
+                    self._show_capture_error("Stop capture failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(error, 6000)
+            else:
+                self._apply_status(status)
+                self.statusBar().showMessage("Capture stopped.", 4000)
+        finally:
+            self._set_busy(False)
+        if error:
+            return {"ok": False, "error": error}
+        payload = self._status_payload()
+        payload["message"] = "Capture stopped."
+        return payload
+
+    def _restart_capture_request(self, *, show_errors: bool = False) -> dict:
+        busy = self._busy_error()
+        if busy:
+            if show_errors:
+                self.statusBar().showMessage(busy, 5000)
+            return {"ok": False, "error": busy}
+        self._foreground.poll()
+        self._refresh_active_profile()
+        effective = self._effective_cfg()
+        error = ""
+        self._set_busy(True)
+        try:
+            try:
+                try:
+                    self.controller.stop(effective)
+                except ObsError:
+                    # A stopped/missing backend can still be restarted below.
+                    pass
+                status = self.controller.start(effective)
+            except ObsError as exc:
+                error = str(exc)
+                if show_errors:
+                    self._show_capture_error("Restart capture failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(error, 6000)
+            except Exception as exc:
+                error = str(exc) or type(exc).__name__
+                if show_errors:
+                    self._show_capture_error("Restart capture failed", exc)
+                else:
+                    self._apply_status(self.controller.status())
+                    self.statusBar().showMessage(error, 6000)
+            else:
+                self._apply_status(status)
+                message = (
+                    f"Capture restarted — "
+                    f"{self._capture_source_description(effective)}."
+                )
+                self.statusBar().showMessage(message, 4000)
+        finally:
+            self._set_busy(False)
+        if error:
+            return {"ok": False, "error": error}
+        payload = self._status_payload()
+        payload["restarted"] = True
+        payload["message"] = "Capture restarted."
+        return payload
+
+    def _reload_from_disk(self, *, show_errors: bool = False) -> dict:
+        busy = self._busy_error()
+        if busy:
+            if show_errors:
+                self.statusBar().showMessage(busy, 5000)
+            return {"ok": False, "error": busy}
+        old_cfg = dict(self.cfg)
+        try:
+            if self.cfg_path.exists():
+                raw_text = self.cfg_path.read_text(encoding="utf-8")
+                raw_config = json.loads(raw_text)
+                if not isinstance(raw_config, dict):
+                    raise ValueError("config must be a JSON object")
+            latest = config.load_config(self.cfg_path)
+        except (
+            OSError,
+            UnicodeDecodeError,
+            ValueError,
+            json.JSONDecodeError,
+        ) as exc:
+            message = f"Could not reload config: {exc}"
+            self.statusBar().showMessage(message, 6000)
+            return {"ok": False, "error": message}
+        except Exception as exc:
+            message = f"Could not reload config: {exc}"
+            self.statusBar().showMessage(message, 6000)
+            return {"ok": False, "error": message}
+        changed = sorted(
+            key
+            for key in set(old_cfg) | set(latest)
+            if old_cfg.get(key) != latest.get(key)
+        )
+        old_engine = str(old_cfg.get("capture_engine") or "builtin")
+        old_active = self._active_profile
+        old_effective = profiles.effective_config(
+            old_cfg,
+            old_active
+            if bool(old_cfg.get("app_profiles_enabled", True))
+            else None,
+        )
+        self.cfg = latest
+        self._gallery_search = str(latest.get("gallery_search") or "")
+        self._gallery_sort = str(latest.get("gallery_sort") or "newest")
+        self._gallery_filter = str(
+            latest.get("gallery_filter") or config.GALLERY_FILTER_ALL
+        )
+        self._search_edit.blockSignals(True)
+        self._search_edit.setText(self._gallery_search)
+        self._search_edit.blockSignals(False)
+        sort_index = self._sort_combo.findData(self._gallery_sort)
+        self._sort_combo.blockSignals(True)
+        self._sort_combo.setCurrentIndex(sort_index if sort_index >= 0 else 0)
+        self._sort_combo.blockSignals(False)
+        new_clips_dir = config.resolved_clips_dir(latest)
+        if new_clips_dir != self.clips_dir:
+            self.clips_dir = new_clips_dir
+            self._ensure_clips_dir()
+            self._last_clip_signature = None
+        self._category_meta = library.load_category_meta(self.category_meta_path)
+        self._enforce_storage_limits(announce=False)
+        self._profile_candidate = None
+        self._profile_candidate_since = 0.0
+        self._profile_candidate_active = False
+        self._active_profile = self._profile_for_foreground(self._foreground.last)
+        self._update_profile_ui()
+        new_engine = str(latest.get("capture_engine") or "builtin")
+        new_effective = self._effective_cfg()
+        was_capturing = self._capture_state == "running"
+        restarted = False
+        error = ""
+        try:
+            if new_engine != old_engine:
+                try:
+                    self.controller.disconnect()
+                except Exception:
+                    pass
+                self.controller = create_controller(latest)
+                self._last_saved_counter = int(
+                    self.controller.status().get("saved_counter") or 0
+                )
+                self._capture_state = "disconnected"
+                self._apply_status(self.controller.status())
+                if was_capturing:
+                    self._set_busy(True)
+                    try:
+                        status = self.controller.start(new_effective)
+                    finally:
+                        self._set_busy(False)
+                    self._apply_status(status)
+                    restarted = True
+            else:
+                old_capture = (
+                    old_effective.get("capture_fps"),
+                    old_effective.get("buffer_seconds"),
+                    old_effective.get("capture_bitrate_kbps"),
+                    old_effective.get("capture_audio_device"),
+                    old_effective.get("capture_mic_device"),
+                    old_effective.get("capture_mode"),
+                    old_effective.get("capture_window_id"),
+                    old_effective.get("capture_window_title"),
+                )
+                new_capture = (
+                    new_effective.get("capture_fps"),
+                    new_effective.get("buffer_seconds"),
+                    new_effective.get("capture_bitrate_kbps"),
+                    new_effective.get("capture_audio_device"),
+                    new_effective.get("capture_mic_device"),
+                    new_effective.get("capture_mode"),
+                    new_effective.get("capture_window_id"),
+                    new_effective.get("capture_window_title"),
+                )
+                capture_changed = old_capture != new_capture
+                self.controller.configure(new_effective)
+                status = self.controller.status()
+                self._apply_status(status)
+                restart_needed = was_capturing and (
+                    (new_engine != "obs" and capture_changed)
+                    or str(status.get("state") or "") != "running"
+                )
+                if restart_needed:
+                    self._set_busy(True)
+                    try:
+                        status = self.controller.start(new_effective)
+                    finally:
+                        self._set_busy(False)
+                    self._apply_status(status)
+                    restarted = True
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+            self._apply_status(self.controller.status())
+        startup_error = ""
+        try:
+            winutil.apply_start_with_windows(
+                bool(latest.get("start_with_windows", False))
+            )
+        except OSError as exc:
+            startup_error = str(exc)
+        self._setup_hotkey()
+        for player in list(self._players):
+            try:
+                player.reload_preferences(latest)
+            except Exception:
+                pass
+        self._populate_categories()
+        self._refresh_clips(force=True)
+        if error:
+            self.statusBar().showMessage(f"Reload error: {error}", 6000)
+            return {
+                "ok": False,
+                "error": error,
+                "changed": changed,
+                "restarted": restarted,
+            }
+        if changed:
+            message = "Reloaded; changed: " + ", ".join(changed)
+        else:
+            message = "Reloaded; nothing changed."
+        if restarted:
+            message += " Capture restarted."
+        if startup_error:
+            message += f" Startup warning: {startup_error}"
+        self.statusBar().showMessage(message, 6000)
+        payload = self._status_payload()
+        payload.update(
+            {
+                "changed": changed,
+                "restarted": restarted,
+                "message": message,
+            }
+        )
+        if startup_error:
+            payload["warning"] = startup_error
+        return payload
+
     def handle_instance_request(self, message: dict) -> dict:
         """Handle a request forwarded from a CLI call or second app launch."""
         if not isinstance(message, dict):
@@ -1311,6 +1675,8 @@ class MainWindow(QMainWindow):
         if command == "show":
             self._show_window()
             return {"ok": True}
+        if command == "status":
+            return self._status_payload()
         if command == "save":
             saved_path, error = self._save_clip(
                 show_errors=False, seconds=message.get("seconds")
@@ -1318,41 +1684,24 @@ class MainWindow(QMainWindow):
             if error:
                 return {"ok": False, "error": error}
             return {"ok": True, "path": saved_path}
+        if command == "start-capture":
+            return self._start_capture_request(show_errors=False)
+        if command == "stop-capture":
+            return self._stop_capture_request(show_errors=False)
+        if command == "restart":
+            return self._restart_capture_request(show_errors=False)
+        if command == "reload":
+            return self._reload_from_disk(show_errors=False)
+        if command == "quit":
+            QTimer.singleShot(150, self._quit_app)
+            return {"ok": True, "message": "Clippiz is quitting."}
         return {"ok": False, "error": f"Unknown request: {command}"}
 
     def _on_toggle_capture(self) -> None:
-        if self._busy:
-            return
-        if self._saving:
-            self.statusBar().showMessage(
-                "Wait for the clip save to finish before changing capture.", 5000
-            )
-            return
-        if self._capture_state != "running":
-            self._foreground.poll()
-            self._refresh_active_profile()
-        self._set_busy(True)
-        try:
-            try:
-                if self._capture_state == "running":
-                    status = self.controller.stop(self._effective_cfg())
-                    self.statusBar().showMessage("Capture stopped.", 4000)
-                else:
-                    effective = self._effective_cfg()
-                    status = self.controller.start(effective)
-                    self.statusBar().showMessage(
-                        f"Capture started — "
-                        f"{self._capture_source_description(effective)}.",
-                        4000,
-                    )
-                self._apply_status(status)
-            except ObsError as exc:
-                self._show_capture_error(
-                    "Stop capture failed" if self._capture_state == "running" else "Start capture failed",
-                    exc,
-                )
-        finally:
-            self._set_busy(False)
+        if self._capture_state == "running":
+            self._stop_capture_request(show_errors=True)
+        else:
+            self._start_capture_request(show_errors=True)
 
     def _on_refresh_clicked(self) -> None:
         self._ensure_clips_dir()

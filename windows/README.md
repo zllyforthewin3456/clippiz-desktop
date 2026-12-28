@@ -166,24 +166,58 @@ Start hidden in the system tray:
 .venv\Scripts\python windows\run_clippiz.py --minimized
 ```
 
-Command-line save:
+## Command line
+
+Works with `windows\run_clippiz.py` (source) or the bundled
+`Clippiz.exe` (use the same subcommands/options):
 
 ```powershell
-.venv\Scripts\python windows\run_clippiz.py save
-.venv\Scripts\python windows\run_clippiz.py save 30
 .venv\Scripts\python windows\run_clippiz.py --version
+.venv\Scripts\python windows\run_clippiz.py                 # open GUI
+.venv\Scripts\python windows\run_clippiz.py --minimized     # open hidden to tray
+.venv\Scripts\python windows\run_clippiz.py gui --minimized
+.venv\Scripts\python windows\run_clippiz.py save            # full buffer
+.venv\Scripts\python windows\run_clippiz.py save 30
+.venv\Scripts\python windows\run_clippiz.py save --seconds 30 --quiet
+.venv\Scripts\python windows\run_clippiz.py status [--json]
+.venv\Scripts\python windows\run_clippiz.py start-capture
+.venv\Scripts\python windows\run_clippiz.py stop-capture
+.venv\Scripts\python windows\run_clippiz.py restart
+.venv\Scripts\python windows\run_clippiz.py reload
+.venv\Scripts\python windows\run_clippiz.py open            # focus running app (also: show)
+.venv\Scripts\python windows\run_clippiz.py quit
+.venv\Scripts\python windows\run_clippiz.py clips [--json] [--category NAME]
+.venv\Scripts\python windows\run_clippiz.py doctor
 ```
+
+Windows has **no separate daemon process**: the running Clippiz app owns the
+tray icon, hotkey, and capture/replay buffer. `status`, `start-capture`,
+`stop-capture`, `restart`, `reload`, `save`, `open`/`show`, and `quit` talk to
+the running app over authenticated single-instance IPC; if the app is not
+running they return a clear offline message (exit code 1, except `quit` which
+is idempotent). `clips` and `doctor` work offline; `clips` reads the configured
+clips folder safely and supports JSON output and category filtering, while
+`doctor` reports `[PASS]` / `[WARN]` / `[FAIL]` for config loadability, clips
+folder writability, FFmpeg/ffprobe/ffplay discovery and version, optional OBS,
+Start-with-Windows registry state, and whether the app is running. `doctor`
+never installs or modifies anything and exits non-zero on critical failures
+(missing/unrunnable FFmpeg, unreadable config, unwritable clips folder).
 
 If Clippiz is already running (including built-in capture), `save` asks the
 running app to save the replay buffer, so the saved path, automatic foreground
-game category, sound, and tray/status feedback are identical to clicking
-**Save Clip** or pressing the hotkey. `save 30` limits built-in capture saves
-to roughly the last 30 seconds (OBS legacy reports that partial saves are not
-supported instead of silently saving a different length). If no app is
-running, the command falls back to a direct legacy OBS save (built-in capture
-requires the app and capture to be running). Launching Clippiz a second time
-focuses the existing window instead of starting another tray icon/hotkey
-instance; `--minimized` launches that are already running exit quietly.
+game category/template, sound, and tray/status feedback are identical to
+clicking **Save Clip** or pressing the hotkey. `save 30` / `--seconds 30`
+limits built-in capture saves to roughly the last 30 seconds (OBS legacy
+reports that partial saves are not supported instead of silently saving a
+different length). If no app is running, `save` falls back to a direct legacy
+OBS save (built-in capture requires the app and capture to be running).
+`start-capture`/`stop-capture`/`restart` update the normal status/tray/active
+profile and return structured errors instead of modal dialogs; `reload`
+re-reads `config.json`, applies clips folder/category styles/profiles/hotkey/
+startup settings, refreshes the gallery, and restarts capture only when
+capture-relevant settings changed. Launching Clippiz a second time focuses the
+existing window instead of starting another tray icon/hotkey instance;
+`--minimized` launches that are already running exit quietly.
 
 The default hotkey is **Ctrl+Shift+S**; change it in Settings. Closing the
 main window keeps Clippiz in the system tray; right-click the tray icon to
@@ -338,7 +372,10 @@ for this MVP. Do not share that file.
 
 - Built-in capture can record the full desktop or one selected visible window
   (by exact window title via gdigrab); the window must stay open while
-  capturing, and broader CLI parity is planned for a later batch.
+  capturing.
+- Unlike Linux, Windows has no background daemon: the running tray app owns
+  capture/hotkey/tray lifecycle, and CLI control/status commands require it to
+  be running (see **Command line** above).
 - Per-app profile capture overrides apply only to the built-in FFmpeg backend
   and restart capture automatically; legacy OBS capture settings are not
   auto-restarted (profiles still apply category/clip naming). Capture source

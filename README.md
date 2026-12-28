@@ -17,8 +17,10 @@ installation; the app itself makes no network calls.
 > category styles, trimming, merging clips, storage retention, tray save-last
 > extras, hotkey, full-desktop or specific-window capture source, a rich player
 > with Save frame/resume/hotkeys, tabbed settings, per-app profiles/clip name
-> templates, single-instance IPC, multi-clip clipboard sharing,
-> auto-categories, and a standalone bundled exe plus one-step installer.
+> templates, single-instance IPC, multi-clip clipboard sharing, broader CLI
+> commands (`status`, capture control, `reload`, `clips`, `doctor`,
+> `save --seconds`), auto-categories, and a standalone bundled exe plus
+> one-step installer.
 
 ---
 

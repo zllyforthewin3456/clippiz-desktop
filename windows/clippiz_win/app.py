@@ -1,18 +1,27 @@
-"""Entry point for the Windows Clippiz app."""
+"""Entry point and CLI for the Windows Clippiz app."""
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 import threading
+from pathlib import Path
 
-from . import __version__, config, instance
+from . import __version__, config, instance, library, paths, winutil
 from .backend import create_controller
 from .obs import ObsError
 
+CLI_CONTROL_TIMEOUT = 30.0
+CLI_SAVE_TIMEOUT = instance.SAVE_REQUEST_TIMEOUT
 
-def _run_save_cli(seconds: int | None = None) -> int:
+
+def _run_save_cli(seconds: int | None = None, *, quiet: bool = False) -> int:
     if seconds is not None and int(seconds) <= 0:
-        print("Clippiz: Save duration must be greater than 0 seconds.", file=sys.stderr)
+        print(
+            "Clippiz: Save duration must be greater than 0 seconds.",
+            file=sys.stderr,
+        )
         return 2
     request: dict = {"cmd": "save"}
     if seconds is not None:
@@ -21,7 +30,7 @@ def _run_save_cli(seconds: int | None = None) -> int:
     # keeps auto-categorization, sounds and tray notifications consistent).
     try:
         response = instance.request_existing(
-            request, timeout=instance.SAVE_REQUEST_TIMEOUT
+            request, timeout=CLI_SAVE_TIMEOUT
         )
     except instance.InstanceUnavailable:
         response = None
@@ -36,10 +45,11 @@ def _run_save_cli(seconds: int | None = None) -> int:
             )
             return 1
         saved_path = str(response.get("path") or "")
-        if saved_path:
-            print(f"Saved clip: {saved_path}")
-        else:
-            print("Save requested.")
+        if not quiet:
+            if saved_path:
+                print(f"Saved clip: {saved_path}")
+            else:
+                print("Save requested.")
         return 0
 
     # No running GUI instance: preserve the direct legacy OBS CLI save.
@@ -50,16 +60,345 @@ def _run_save_cli(seconds: int | None = None) -> int:
             saved_path = controller.save(cfg, seconds=int(seconds))
         else:
             saved_path = controller.save(cfg)
-        if saved_path:
-            print(f"Saved clip: {saved_path}")
-        else:
-            print("Save requested.")
+        if not quiet:
+            if saved_path:
+                print(f"Saved clip: {saved_path}")
+            else:
+                print("Save requested.")
         return 0
     except ObsError as exc:
         print(f"Clippiz: {exc}", file=sys.stderr)
         return 1
     finally:
         controller.disconnect()
+
+
+def _print_instance_error(exc: instance.InstanceError) -> None:
+    print(f"Clippiz: {exc}", file=sys.stderr)
+
+
+def _run_status_cli(*, as_json: bool = False) -> int:
+    try:
+        response = instance.request_existing(
+            {"cmd": "status"}, timeout=instance.DEFAULT_REQUEST_TIMEOUT
+        )
+    except instance.InstanceUnavailable:
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "running": False,
+                        "ok": False,
+                        "error": "Clippiz is not running",
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print("Clippiz is not running.")
+        return 1
+    except instance.InstanceError as exc:
+        if as_json:
+            print(
+                json.dumps(
+                    {"running": False, "ok": False, "error": str(exc)},
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+        else:
+            _print_instance_error(exc)
+        return 1
+    if as_json:
+        print(json.dumps(response, indent=2, sort_keys=True))
+        return 0 if response.get("ok") else 1
+    if not response.get("ok"):
+        print(
+            f"Clippiz: {response.get('error') or 'Status failed'}",
+            file=sys.stderr,
+        )
+        return 1
+    profile = str(response.get("active_profile") or "") or "Default"
+    lines = [
+        f"State:        {response.get('state') or 'unknown'}",
+        f"Message:      {response.get('message') or ''}",
+        f"Engine:       {response.get('capture_engine') or 'builtin'}",
+        f"Capture:      {response.get('capture_source') or ''}",
+        f"Profile:      {profile}",
+        f"Busy:         {'yes' if response.get('busy') else 'no'}",
+        f"Saved:        {response.get('saved_counter') or 0} clip(s)",
+        f"Last clip:    {response.get('last_saved_path') or '-'}",
+        f"Config:       {response.get('config_path') or ''}",
+        f"Clips dir:    {response.get('clips_dir') or ''}",
+        f"Hotkey:       {response.get('hotkey') or ''}",
+        f"Startup:      {'enabled' if response.get('start_with_windows') else 'disabled'}",
+    ]
+    print("\n".join(lines))
+    return 0
+
+
+def _run_control_cli(command: str) -> int:
+    timeouts = {
+        "start-capture": CLI_CONTROL_TIMEOUT,
+        "stop-capture": CLI_CONTROL_TIMEOUT,
+        "restart": CLI_CONTROL_TIMEOUT + 15.0,
+        "reload": CLI_CONTROL_TIMEOUT,
+        "show": instance.DEFAULT_REQUEST_TIMEOUT,
+        "quit": instance.DEFAULT_REQUEST_TIMEOUT,
+    }
+    try:
+        response = instance.request_existing(
+            {"cmd": command},
+            timeout=timeouts.get(command, CLI_CONTROL_TIMEOUT),
+        )
+    except instance.InstanceUnavailable:
+        message = "Clippiz is not running."
+        if command == "quit":
+            print(message)
+            return 0
+        print(f"{message} Launch Clippiz first.", file=sys.stderr)
+        return 1
+    except instance.InstanceError as exc:
+        _print_instance_error(exc)
+        return 1
+    if not response.get("ok"):
+        print(
+            f"Clippiz: {response.get('error') or f'{command} failed'}",
+            file=sys.stderr,
+        )
+        return 1
+    if command == "start-capture":
+        print(response.get("message") or "Capture started.")
+    elif command == "stop-capture":
+        print("Capture stopped.")
+    elif command == "restart":
+        print(response.get("message") or "Capture restarted.")
+    elif command == "reload":
+        changed = [str(item) for item in (response.get("changed") or [])]
+        if changed:
+            print("Reloaded; changed: " + ", ".join(changed))
+        else:
+            print("Reloaded; nothing changed.")
+        if response.get("restarted"):
+            print("Capture restarted.")
+        warning = str(response.get("warning") or "")
+        if warning:
+            print(f"Warning: {warning}", file=sys.stderr)
+    elif command == "show":
+        print("Focused the running Clippiz window.")
+    elif command == "quit":
+        print(response.get("message") or "Clippiz is quitting.")
+    else:
+        print(response.get("message") or "Done.")
+    return 0
+
+
+def _run_clips_cli(*, as_json: bool = False, category: str | None = None) -> int:
+    cfg = config.load_config()
+    clips_dir = config.resolved_clips_dir(cfg)
+    try:
+        clips = library.scan_clips(clips_dir, library.ALL_CATEGORIES)
+    except Exception as exc:
+        print(f"Clippiz: could not scan clips folder: {exc}", file=sys.stderr)
+        return 1
+    if category is not None:
+        wanted = category.strip().casefold()
+        if wanted in ("", "uncategorized", "uncategorised"):
+            clips = [clip for clip in clips if not clip.category]
+        else:
+            clips = [
+                clip
+                for clip in clips
+                if clip.category.casefold() == wanted
+            ]
+    if as_json:
+        payload = [
+            {
+                "name": clip.name,
+                "path": str(clip.path),
+                "category": clip.category,
+                "duration": clip.duration,
+                "size": clip.size,
+                "mtime": clip.mtime,
+                "date": library.format_date(clip.mtime),
+            }
+            for clip in clips
+        ]
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    if not clips:
+        print(f"No clips in {clips_dir}")
+        return 0
+    for clip in clips:
+        display = (
+            f"{clip.category}/{clip.name}"
+            if clip.category
+            else clip.name
+        )
+        print(
+            f"{library.format_date(clip.mtime)}  "
+            f"{library.format_size(clip.size):>10}  "
+            f"{library.format_duration(clip.duration):>7}  {display}"
+        )
+    return 0
+
+
+def _run_doctor_cli() -> int:
+    fails = 0
+    warns = 0
+
+    def report(kind: str, label: str, detail: str = "") -> None:
+        nonlocal fails, warns
+        if kind == "FAIL":
+            fails += 1
+        elif kind == "WARN":
+            warns += 1
+        suffix = f": {detail}" if detail else ""
+        print(f"[{kind}] {label}{suffix}")
+
+    print(f"Clippiz {__version__} doctor (Windows)")
+    print(f"Config file: {paths.config_file()}")
+    cfg = config.normalize_config({})
+    cfg_path = paths.config_file()
+    try:
+        if cfg_path.exists():
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("config must be a JSON object")
+            cfg = config.normalize_config(raw)
+            report("PASS", "Config loadable", f"{cfg_path} ({len(cfg)} settings)")
+        else:
+            report(
+                "PASS",
+                "Config loadable",
+                f"{cfg_path} (not created yet; defaults are valid)",
+            )
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        report("FAIL", "Config loadable", f"{cfg_path}: {exc}")
+        cfg = config.normalize_config({})
+
+    clips_dir = config.resolved_clips_dir(cfg)
+    try:
+        if clips_dir.is_dir():
+            if os.access(clips_dir, os.W_OK):
+                report("PASS", "Clips folder writable", str(clips_dir))
+            else:
+                report("FAIL", "Clips folder writable", str(clips_dir))
+        else:
+            parent = clips_dir
+            while not parent.exists() and parent.parent != parent:
+                parent = parent.parent
+            if parent.is_dir() and os.access(parent, os.W_OK):
+                report(
+                    "PASS",
+                    "Clips folder",
+                    f"{clips_dir} (not created yet; parent is writable)",
+                )
+            else:
+                report(
+                    "FAIL",
+                    "Clips folder",
+                    f"{clips_dir} (parent is not writable)",
+                )
+    except OSError as exc:
+        report("FAIL", "Clips folder", str(exc))
+
+    ffmpeg = winutil.find_ffmpeg_executable()
+    if ffmpeg is None:
+        report(
+            "FAIL",
+            "FFmpeg",
+            "not found (set CLIPPIZ_FFMPEG_PATH or use bundled Clippiz.exe)",
+        )
+    else:
+        try:
+            result = winutil.run_hidden(
+                [str(ffmpeg), "-version"], timeout=5.0
+            )
+            if int(getattr(result, "returncode", 1)) == 0:
+                first = (
+                    str(getattr(result, "stdout", "") or "")
+                    .splitlines()
+                    or [""]
+                )[0].strip()
+                report(
+                    "PASS",
+                    "FFmpeg",
+                    f"{ffmpeg}" + (f" ({first[:120]})" if first else ""),
+                )
+            else:
+                report(
+                    "FAIL",
+                    "FFmpeg runnable",
+                    f"{ffmpeg} exited with code {getattr(result, 'returncode', '?')}",
+                )
+        except Exception as exc:
+            report("FAIL", "FFmpeg runnable", f"{ffmpeg}: {exc}")
+
+    ffprobe = winutil.find_sibling_tool(ffmpeg, "ffprobe")
+    if ffprobe is None:
+        report(
+            "WARN",
+            "ffprobe",
+            "not found (durations, metadata, trim, merge and info may be unavailable)",
+        )
+    else:
+        report("PASS", "ffprobe", str(ffprobe))
+    ffplay = winutil.find_sibling_tool(ffmpeg, "ffplay")
+    if ffplay is None:
+        report("WARN", "ffplay", "not found (external playback fallback may be unavailable)")
+    else:
+        report("PASS", "ffplay", str(ffplay))
+
+    obs_engine = str(cfg.get("capture_engine") or "builtin").lower() == "obs"
+    obs_path = winutil.find_obs_executable(str(cfg.get("obs_path") or ""))
+    if obs_path is not None:
+        report("PASS", "OBS Studio (optional legacy)", str(obs_path))
+    elif obs_engine:
+        report(
+            "WARN",
+            "OBS Studio (optional legacy)",
+            "selected as capture engine but obs64.exe was not found",
+        )
+    else:
+        report(
+            "PASS",
+            "OBS Studio (optional legacy)",
+            "not found (built-in capture does not require OBS)",
+        )
+
+    if winutil.IS_WINDOWS:
+        startup_cmd = winutil.read_start_with_windows_command()
+        if startup_cmd:
+            report("PASS", "Start with Windows", startup_cmd)
+        elif bool(cfg.get("start_with_windows")):
+            report(
+                "WARN",
+                "Start with Windows",
+                "enabled in config but no HKCU Run entry is present",
+            )
+        else:
+            report("PASS", "Start with Windows", "disabled")
+    else:
+        report("PASS", "Start with Windows", "Windows only (not applicable)")
+
+    try:
+        instance.request_existing(
+            {"cmd": "ping"}, timeout=0.5
+        )
+        report("PASS", "Running app", "single-instance IPC responding")
+    except instance.InstanceUnavailable:
+        report(
+            "WARN",
+            "Running app",
+            "not running (CLI control/status commands need a running Clippiz)",
+        )
+    except instance.InstanceError as exc:
+        report("WARN", "Running app", str(exc))
+
+    print(f"\nSummary: {fails} failure(s), {warns} warning(s)")
+    return 1 if fails else 0
 
 
 def _start_instance_server(window):
@@ -107,7 +446,7 @@ def _start_instance_server(window):
     return server, bridge, ""
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clippiz",
         description="Clippiz — local game clipping software for Windows.",
@@ -122,25 +461,104 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Start hidden in the system tray",
     )
-    parser.add_argument(
-        "command",
-        nargs="?",
-        choices=["save"],
-        help="Optional command: 'save' saves one clip from the active/replay buffer",
+    sub = parser.add_subparsers(dest="command")
+
+    gui = sub.add_parser("gui", help="Open the gallery GUI")
+    gui.add_argument(
+        "--minimized",
+        action="store_true",
+        dest="gui_minimized",
+        help="Open hidden in the system tray",
     )
-    parser.add_argument(
-        "seconds",
+
+    save = sub.add_parser(
+        "save", help="Save a clip from the running app (or direct legacy OBS)"
+    )
+    save.add_argument(
+        "positional_seconds",
         nargs="?",
         type=int,
-        help="Optional save duration in seconds for 'save' (e.g. save 30)",
+        default=None,
+        help="Save only roughly the last N seconds",
     )
+    save.add_argument(
+        "--seconds",
+        type=int,
+        default=None,
+        help="Save only roughly the last N seconds",
+    )
+    save.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Do not print success output",
+    )
+
+    status = sub.add_parser("status", help="Show running app/capture status")
+    status.add_argument("--json", action="store_true", help="Print JSON")
+
+    sub.add_parser("start-capture", help="Start capture in the running app")
+    sub.add_parser("stop-capture", help="Stop capture in the running app")
+    sub.add_parser("restart", help="Restart capture in the running app")
+    sub.add_parser(
+        "reload", help="Re-read config and apply it in the running app"
+    )
+    sub.add_parser("show", help="Focus the running Clippiz window")
+    sub.add_parser("open", help="Focus the running Clippiz window")
+    sub.add_parser("quit", help="Quit the running Clippiz app")
+
+    clips = sub.add_parser("clips", help="List saved clips (works offline)")
+    clips.add_argument("--json", action="store_true", help="Print JSON")
+    clips.add_argument(
+        "--category",
+        default=None,
+        help="Only show clips in this category (or 'uncategorized')",
+    )
+
+    sub.add_parser(
+        "doctor",
+        help="Check config, clips folder, FFmpeg/ffprobe/ffplay, OBS, startup",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
     args = parser.parse_args(argv)
 
     if args.command == "save":
-        return _run_save_cli(args.seconds)
+        seconds = (
+            args.seconds
+            if args.seconds is not None
+            else args.positional_seconds
+        )
+        return _run_save_cli(seconds, quiet=bool(args.quiet))
+    if args.command == "status":
+        return _run_status_cli(as_json=bool(args.json))
+    if args.command in (
+        "start-capture",
+        "stop-capture",
+        "restart",
+        "reload",
+        "quit",
+    ):
+        return _run_control_cli(str(args.command))
+    if args.command in ("show", "open"):
+        return _run_control_cli("show")
+    if args.command == "clips":
+        return _run_clips_cli(
+            as_json=bool(args.json),
+            category=args.category,
+        )
+    if args.command == "doctor":
+        return _run_doctor_cli()
+
+    minimized = bool(
+        getattr(args, "minimized", False)
+        or getattr(args, "gui_minimized", False)
+    )
 
     # Single-instance: forward a second launch to the running app and exit.
-    launch_request = {"cmd": "ping" if args.minimized else "show"}
+    launch_request = {"cmd": "ping" if minimized else "show"}
     try:
         existing = instance.request_existing(launch_request, timeout=2.0)
     except instance.InstanceUnavailable:
@@ -194,7 +612,7 @@ def main(argv: list[str] | None = None) -> int:
         app.aboutToQuit.connect(server.stop)
     app.aboutToQuit.connect(window._teardown_hotkey)
     app.aboutToQuit.connect(lambda: window.controller.disconnect())
-    if not args.minimized or not window.tray_available:
+    if not minimized or not window.tray_available:
         window.show()
     return int(app.exec())
 
