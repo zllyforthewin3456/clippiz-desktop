@@ -301,3 +301,15 @@ what causes them, and practical workarounds.
 - **Workaround / what to expect**: keep trims short and wait for the toast
   confirming the new filename. `ffmpeg` with libx264 is required; if it is
   missing, the trim fails with a clear message.
+
+## 18. Merging clips re-encodes to H.264/AAC MP4
+
+- **Symptom**: **Merge selected** takes longer than trimming and creates a new
+  `<first-name>-merged.mp4` rather than joining files losslessly.
+- **Cause**: selected clips may have different resolutions, frame rates or
+  missing audio, so they are normalized to the first clip's dimensions/FPS and
+  encoded with `ffmpeg` (`libx264` veryfast CRF 20 + AAC 160 kbps) before
+  concatenation. Source clips are kept; collisions get ` (2)` suffixes.
+- **Workaround / what to expect**: select clips in the desired order (gallery
+  order is used), keep merges to a manageable number/length, and wait for the
+  confirmation toast. `ffmpeg` and `ffprobe` with libx264 are required.

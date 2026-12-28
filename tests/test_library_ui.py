@@ -114,6 +114,8 @@ def after_boot():
             fail("clipboard is missing text/uri-list")
         if not formats.contain_mime_type("x-special/gnome-copied-files"):
             fail("clipboard is missing GNOME copied-files MIME data")
+        if not win._copy_mp4_to_clipboard([win._clips[0].path, win._clips[0].path]):
+            fail("could not copy multiple MP4 payloads to clipboard")
 
         clip = win._clips[0]
         if not win._move_clip_to(clip, "Funny"):

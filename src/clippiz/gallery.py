@@ -31,7 +31,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, niri, paths, safe_fs, share, theme, trim  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, merge, niri, paths, safe_fs, share, theme, trim  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -954,6 +954,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selected_paths: set[str] = set()
         self._sharing_paths: set[str] = set()
         self._trimming_paths: set[str] = set()
+        self._merge_active = False
         self._clip_sig: Any = None
         self._dialog_win = None
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
@@ -1231,10 +1232,25 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selection_label.set_xalign(0.0)
         self._selection_label.set_hexpand(True)
         selection_box.append(self._selection_label)
+        self._merge_sel_btn = Gtk.Button(label="Merge selected")
+        self._merge_sel_btn.add_css_class("flat")
+        self._merge_sel_btn.set_tooltip_text(
+            "Combine selected clips into one MP4 in the first clip's folder"
+        )
+        self._merge_sel_btn.set_sensitive(False)
+        self._merge_sel_btn.connect("clicked", lambda *_: self._merge_selected())
+        selection_box.append(self._merge_sel_btn)
         move_sel_btn = Gtk.Button(label="Move selected")
         move_sel_btn.add_css_class("flat")
         move_sel_btn.connect("clicked", lambda *_: self._prompt_move_selected())
         selection_box.append(move_sel_btn)
+        share_sel_btn = Gtk.Button(label="Share selected")
+        share_sel_btn.add_css_class("flat")
+        share_sel_btn.set_tooltip_text(
+            "Copy selected clips as MP4 files to paste into chat or email"
+        )
+        share_sel_btn.connect("clicked", lambda *_: self._share_selected())
+        selection_box.append(share_sel_btn)
         delete_sel_btn = Gtk.Button(label="Delete selected")
         delete_sel_btn.add_css_class("flat")
         delete_sel_btn.connect("clicked", lambda *_: self._confirm_delete_selected())
@@ -1742,6 +1758,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selection_label.set_label(
             "1 clip selected" if count == 1 else f"{count} clips selected"
         )
+        try:
+            self._merge_sel_btn.set_sensitive(
+                count >= 2 and not self._merge_active
+            )
+        except Exception:
+            pass
         for key, card in self._cards_by_key.items():
             if key[0] in self._selected_paths:
                 card.card.add_css_class("clip-card-selected")
@@ -2829,6 +2851,105 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._toast(f"Trimmed clip saved: {result.name}", 4500)
         self._refresh_clips(force=True)
 
+    def _merge_selected(self) -> None:
+        clips = self._selected_clips()
+        if len(clips) < 2:
+            self._toast("Select at least two clips to merge", 3000)
+            return
+        if self._merge_active:
+            self._toast("A merge is already in progress", 3000)
+            return
+        missing = [clip for clip in clips if not clip.path.exists()]
+        if missing:
+            self._toast("Some selected clips no longer exist", 4000)
+            self._refresh_clips(force=True)
+            return
+        self._merge_active = True
+        self._update_selection_ui()
+        self._toast(f"Merging {len(clips)} clips…", 3500)
+        clip_paths = [clip.path for clip in clips]
+
+        def worker() -> None:
+            result: Optional[Path] = None
+            error = ""
+            try:
+                result = merge.merge_clips(clip_paths)
+            except Exception as exc:  # noqa: BLE001 - report merge errors
+                error = str(exc) or exc.__class__.__name__
+            self._post(self._merge_done, result, error)
+
+        try:
+            threading.Thread(
+                target=worker, daemon=True, name="clippiz-merge"
+            ).start()
+        except Exception as exc:  # noqa: BLE001
+            self._merge_active = False
+            self._update_selection_ui()
+            self._toast(f"Could not start merge: {exc}", 4500)
+
+    def _merge_done(self, result: Optional[Path], error: str) -> None:
+        self._merge_active = False
+        self._update_selection_ui()
+        if error or result is None:
+            self._toast(
+                f"Could not merge clips: {error or 'unknown error'}", 6000
+            )
+            return
+        self._toast(f"Merged clip saved: {result.name}", 4500)
+        self._refresh_clips(force=True)
+
+    def _share_selected(self) -> None:
+        clips = self._selected_clips()
+        if not clips:
+            self._toast("Select one or more clips first", 2500)
+            return
+        if len(clips) == 1:
+            self._share_clip(clips[0])
+            return
+        missing = [clip for clip in clips if not clip.path.exists()]
+        if missing:
+            self._toast("Some selected clips no longer exist", 4000)
+            self._refresh_clips(force=True)
+            return
+        keys = [str(clip.path) for clip in clips]
+        if any(key in self._sharing_paths for key in keys):
+            self._toast("Some selected clips are already being prepared…", 3000)
+            return
+        self._sharing_paths.update(keys)
+        self._toast(f"Preparing {len(clips)} clips as MP4…", 3500)
+
+        def worker() -> None:
+            mp4s: list[Path] = []
+            error = ""
+            try:
+                for clip in clips:
+                    mp4s.append(share.prepare_mp4_for_paste(clip.path))
+            except Exception as exc:  # noqa: BLE001 - report conversion errors
+                mp4s = []
+                error = str(exc) or exc.__class__.__name__
+            GLib.idle_add(self._share_clips_done, keys, mp4s, error)
+
+        try:
+            threading.Thread(
+                target=worker, daemon=True, name="clippiz-share-many"
+            ).start()
+        except Exception as exc:  # noqa: BLE001
+            self._sharing_paths.difference_update(keys)
+            self._toast(f"Could not start MP4 conversion: {exc}", 4500)
+
+    def _share_clips_done(
+        self, keys: list[str], mp4s: list[Path], error: str
+    ) -> bool:
+        self._sharing_paths.difference_update(keys)
+        if error or not mp4s:
+            self._toast(
+                f"Could not prepare clips as MP4: {error or 'unknown error'}",
+                6000,
+            )
+            return False
+        self._copy_mp4_to_clipboard(mp4s)
+        return False
+
     def _share_clip(self, clip: Clip) -> None:
         if not clip.path.exists():
             self._toast("Clip file no longer exists")
@@ -2873,17 +2994,21 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._copy_mp4_to_clipboard(mp4)
         return False
 
-    def _copy_mp4_to_clipboard(self, path: Path) -> bool:
+    def _copy_mp4_to_clipboard(self, path: Path | list[Path]) -> bool:
         display = Gdk.Display.get_default()
         if display is None:
             self._toast("No display available to copy the clip", 3500)
+            return False
+        paths = [path] if isinstance(path, (str, Path)) else list(path)
+        if not paths:
+            self._toast("No clips selected to share", 3000)
             return False
         try:
             providers = [
                 Gdk.ContentProvider.new_for_bytes(
                     mime, GLib.Bytes.new(data)
                 )
-                for mime, data in share.clipboard_mime_data(path)
+                for mime, data in share.clipboard_mime_data_many(paths)
             ]
             if not providers:
                 raise RuntimeError("no clipboard data was prepared")
@@ -2894,7 +3019,12 @@ class GalleryWindow(Adw.ApplicationWindow):
             )
             if not display.get_clipboard().set_content(provider):
                 raise RuntimeError("the clipboard rejected the file")
-            self._toast("MP4 copied — press Ctrl+V to paste", 4000)
+            if len(paths) == 1:
+                self._toast("MP4 copied — press Ctrl+V to paste", 4000)
+            else:
+                self._toast(
+                    f"{len(paths)} clips copied — press Ctrl+V to paste", 4000
+                )
             return True
         except Exception as exc:  # noqa: BLE001
             _log_gui(f"Could not copy MP4 to clipboard: {exc!r}")
