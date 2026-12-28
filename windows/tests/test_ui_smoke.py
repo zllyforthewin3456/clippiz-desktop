@@ -2581,5 +2581,198 @@ class UiSmokeTests(unittest.TestCase):
             self.app.processEvents()
 
 
+    def test_custom_theme_folder_branding_apply_reload_and_open_folder(self) -> None:
+        from unittest import mock
+
+        from PySide6.QtGui import QPalette
+
+        from clippiz_win import config, paths
+        from clippiz_win.ui import player as player_module
+        from clippiz_win.ui import settings_dialog as settings_module
+        from clippiz_win.ui import theme
+        from clippiz_win.ui.main_window import MainWindow
+        from clippiz_win.ui.player import PlayerWindow
+        from clippiz_win.ui.settings_dialog import SettingsDialog
+
+        icon_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
+            '<rect width="64" height="64" rx="12" fill="#e11d48"/>'
+            '<circle cx="32" cy="32" r="14" fill="#ffffff"/></svg>'
+        )
+        saved_sheet = self.app.styleSheet()
+        saved_palette = self.app.palette()
+        saved_icon = self.app.windowIcon()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            clips = root / "clips"
+            clips.mkdir()
+            (clips / "Clip.mp4").write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            try:
+                with mock.patch.object(paths, "data_dir", return_value=data):
+                    self.assertTrue(theme.ensure_theme_folder())
+                    theme_dir = paths.theme_dir()
+                    self.assertTrue((theme_dir / "theme.json").is_file())
+                    self.assertTrue((theme_dir / "README.md").is_file())
+                    icon_path = theme_dir / "icon.svg"
+                    icon_path.write_text(icon_svg, encoding="utf-8")
+                    manifest = theme_dir / "theme.json"
+                    manifest.write_text(
+                        __import__("json").dumps(
+                            {
+                                "name": "Ocean Rose",
+                                "app_name": "My Clippiz",
+                                "accent": "#e11d48",
+                                "background": "#081018",
+                                "background_alt": "#12233a",
+                                "surface": "#101828",
+                                "surface_alt": "#17233a",
+                                "text": "#f0f9ff",
+                                "icon": "icon.svg",
+                                "background_image": "",
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    palette = theme.reload_theme()
+                    self.assertEqual(palette["app_name"], "My Clippiz")
+                    self.assertIn("#e11d48", self.app.styleSheet())
+                    self.assertIn("#081018", self.app.styleSheet())
+                    self.assertEqual(
+                        self.app.palette()
+                        .color(QPalette.ColorRole.Highlight)
+                        .name()
+                        .lower(),
+                        "#e11d48",
+                    )
+                    self.assertFalse(theme.app_icon().isNull())
+
+                    window = MainWindow(
+                        config_path=cfg_path,
+                        controller=_FakeController(),
+                        start_timers=False,
+                    )
+                    self.assertEqual(window.windowTitle(), "My Clippiz")
+                    self.assertEqual(window._app_title_label.text(), "My Clippiz")
+                    self.assertFalse(window._brand_logo_label.pixmap().isNull())
+                    dialog = SettingsDialog(window.cfg, window)
+                    self.assertEqual(dialog.windowTitle(), "My Clippiz Settings")
+                    self.assertIn("My Clippiz", dialog._heading.text())
+                    self.assertEqual(
+                        dialog._theme_status_label.text(), "Theme: Ocean Rose"
+                    )
+                    self.assertEqual(dialog._open_theme_btn.text(), "Open folder")
+                    self.assertEqual(dialog._reload_theme_btn.text(), "Reload theme")
+
+                    with mock.patch.object(
+                        settings_module.winutil, "open_path"
+                    ) as open_mock:
+                        dialog._open_theme_folder()
+                    open_mock.assert_called_once_with(theme_dir)
+                    self.assertEqual(
+                        __import__("json").loads(
+                            manifest.read_text(encoding="utf-8")
+                        )["app_name"],
+                        "My Clippiz",
+                    )
+
+                    player = None
+                    try:
+                        with mock.patch.object(
+                            player_module.player_utils,
+                            "probe_media",
+                            return_value={
+                                "width": 1280,
+                                "height": 720,
+                                "fps": 30.0,
+                                "video_codec": "h264",
+                                "audio_codec": "aac",
+                                "has_audio": True,
+                                "duration": 2.0,
+                            },
+                        ):
+                            player = PlayerWindow(
+                                clips / "Clip.mp4",
+                                config_path=cfg_path,
+                                positions_path=root / "positions.json",
+                            )
+                        window._players.append(player)
+                        self.assertEqual(
+                            player.windowTitle(), "My Clippiz — Clip.mp4"
+                        )
+                        self.assertIn("MY CLIPPIZ", player._brand_label.text())
+
+                        manifest.write_text(
+                            __import__("json").dumps(
+                                {
+                                    "name": "Emerald",
+                                    "app_name": "Reloaded Clippiz",
+                                    "accent": "#22c55e",
+                                    "background": "#03131a",
+                                    "icon": "icon.svg",
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        dialog._reload_theme()
+                        self.assertIn("#22c55e", self.app.styleSheet())
+                        self.assertEqual(
+                            self.app.palette()
+                            .color(QPalette.ColorRole.Highlight)
+                            .name()
+                            .lower(),
+                            "#22c55e",
+                        )
+                        self.assertEqual(window.windowTitle(), "Reloaded Clippiz")
+                        self.assertEqual(
+                            window._app_title_label.text(), "Reloaded Clippiz"
+                        )
+                        self.assertEqual(
+                            dialog.windowTitle(), "Reloaded Clippiz Settings"
+                        )
+                        self.assertEqual(
+                            dialog._theme_status_label.text(), "Theme: Emerald"
+                        )
+                        self.assertIn(
+                            "Theme reloaded: Emerald",
+                            dialog._theme_feedback_label.text(),
+                        )
+                        self.assertEqual(
+                            player.windowTitle(),
+                            "Reloaded Clippiz — Clip.mp4",
+                        )
+                        self.assertIn("RELOADED CLIPPIZ", player._brand_label.text())
+                        self.assertIn(
+                            "Theme reloaded: Emerald",
+                            window.statusBar().currentMessage(),
+                        )
+                        # ensure reload/ensure did not clobber user theme files.
+                        self.assertIn(
+                            "Reloaded Clippiz",
+                            manifest.read_text(encoding="utf-8"),
+                        )
+                        self.assertEqual(
+                            icon_path.read_text(encoding="utf-8"), icon_svg
+                        )
+                    finally:
+                        if player is not None:
+                            player.close()
+                        dialog.close()
+                        dialog.deleteLater()
+                        window._really_quit = True
+                        window.close()
+                        window.deleteLater()
+                        self.app.processEvents()
+            finally:
+                theme._ACTIVE_PALETTE = None
+                theme._ACTIVE_PALETTE_KEY = None
+                theme._BACKGROUND_PIXMAP_CACHE = None
+                self.app.setStyleSheet(saved_sheet)
+                self.app.setPalette(saved_palette)
+                self.app.setWindowIcon(saved_icon)
+
+
 if __name__ == "__main__":
     unittest.main()

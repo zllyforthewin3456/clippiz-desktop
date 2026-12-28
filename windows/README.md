@@ -258,6 +258,43 @@ FFmpeg, or internet access on the target PC. For the one-step installer that
 also sets up shortcuts (with optional `-InstallObs`), use
 `windows\install.cmd` or `build_installer.ps1` above.
 
+## App theme folder (personalization)
+
+Clippiz creates `%LOCALAPPDATA%\Clippiz\theme` automatically on startup
+(or `<CLIPPIZ_WIN_DATA_DIR>\theme` when that override is set) and seeds it
+with `theme.json` and `README.md` templates without overwriting existing
+files. Edit `theme.json` to personalize the Windows app, then use
+**Settings → Hotkey & Startup → App theme folder → Reload theme** (or restart
+Clippiz); **Open folder** opens the folder in Explorer.
+
+Supported manifest fields (same format as Linux, loaded through shared
+`src/clippiz/theme_config.py`):
+
+- `name`: theme label shown in Settings
+- `app_name`: header/window/player/settings display name (e.g. `My Clippiz`)
+- `accent`: primary highlight/button color (`#rrggbb`); optional
+  `accent_bright`, `accent_dark`, `accent_text` overrides
+- `background`, `background_alt`: ambient window gradient colors
+- `surface`, `surface_alt`: card/panel/input colors
+- `text`: primary text color
+- Optional `muted`, `border`, `surface_hover`, `header_bg`, `background_dark`
+- `icon`: optional app icon image inside the theme folder
+  (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`; max 8 MiB) used for the header
+  brand, window/tray/app icon, and folder-style category swatches
+- `background_image`: optional window/ambient background image inside the
+  theme folder (max 32 MiB; drawn cover-style behind the palette gradient)
+
+Windows defaults when fields are missing/invalid:
+`accent=#3b82f6`, `background=#070c16`, `background_alt=#0e1b30`,
+`surface=#0c1627`, `surface_alt=#111e33`, `text=#eaf2ff`,
+`app_name=Clippiz`. Invalid colors/JSON/fields fall back safely; icon and
+background paths must stay inside the theme folder (traversal/symlinks are
+rejected by the shared loader). **Reload theme** re-reads `theme.json`,
+regenerates the Qt palette/stylesheet/icon/app name live across the main
+window, open player windows, tray tooltip/icon/menu labels, category chips and
+the Settings dialog itself, and shows feedback. The executable/app identity
+and data paths stay stable; only display branding changes.
+
 ## Data and configuration
 
 - Config: `%LOCALAPPDATA%\Clippiz\config.json`
@@ -272,6 +309,8 @@ also sets up shortcuts (with optional `-InstallObs`), use
   per-user local named pipe (private to the Windows user session); cold starts
   are serialized with a per-data-dir Windows named mutex
 - Crash/error log (GUI builds): `%LOCALAPPDATA%\Clippiz\clippiz-error.log`
+- App theme: `%LOCALAPPDATA%\Clippiz\theme\theme.json`, `README.md`, and
+  optional custom icon/background images
 - Thumbnail cache: `%LOCALAPPDATA%\Clippiz\cache\thumbs`
 - Clips: `%USERPROFILE%\Videos\Clippiz` by default (configurable)
 - Environment overrides: `CLIPPIZ_WIN_DATA_DIR`, `CLIPPIZ_WIN_CLIPS_DIR`,
@@ -459,7 +498,10 @@ checksum/startup config sync, delete symlink guards, and installer
 generation. UI smoke tests cover the refined theme/widgets, gallery,
 favorites, multi-select batch actions, trim progress/quit deferral, storage
 warnings/settings, debounced search, non-blocking status timers during saves,
-hotkey native-event parsing, and non-blocking saves.
+hotkey native-event parsing, and non-blocking saves. Theme tests cover
+Windows defaults, template creation without overwrite, custom palette/icon/
+background validation and fallback, path traversal/symlink rejection, default
+stylesheet preservation, and live Settings reload/branding propagation.
 
 Real-media tests run automatically whenever FFmpeg/ffprobe are discoverable
 (for example under Wine with `CLIPPIZ_FFMPEG_PATH` or `WINEPATH` pointing at

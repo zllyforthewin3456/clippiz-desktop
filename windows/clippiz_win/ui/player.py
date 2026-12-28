@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import config, library, paths, player_state, player_utils, winutil
+from . import theme
 
 PLAYBACK_SPEEDS = player_utils.PLAYBACK_SPEEDS
 DEFAULT_PLAYBACK_SPEED = player_utils.DEFAULT_PLAYBACK_SPEED
@@ -143,7 +144,8 @@ class PlayerWindow(QDialog):
         self._probe_media_info()
         self._read_preferences(self._cfg)
 
-        self.setWindowTitle(f"Clippiz — {self.clip_path.name}")
+        self.setWindowTitle(f"{theme.active_app_name()} — {self.clip_path.name}")
+        self.setWindowIcon(theme.app_icon())
         self.resize(self._windowed_size[0], self._windowed_size[1])
         self.setMinimumSize(config.PLAYER_MIN_WIDTH, config.PLAYER_MIN_HEIGHT)
 
@@ -157,9 +159,11 @@ class PlayerWindow(QDialog):
         header.setSpacing(12)
         brand_col = QVBoxLayout()
         brand_col.setSpacing(1)
-        brand = QLabel("CLIPPIZ  ·  PLAYER", self)
-        brand.setObjectName("playerBrand")
-        brand_col.addWidget(brand)
+        self._brand_label = QLabel(
+            f"{theme.active_app_name().upper()}  ·  PLAYER", self
+        )
+        self._brand_label.setObjectName("playerBrand")
+        brand_col.addWidget(self._brand_label)
         self._title_label = QLabel(self.clip_path.name, self)
         self._title_label.setObjectName("playerTitle")
         brand_col.addWidget(self._title_label)
@@ -343,6 +347,14 @@ class PlayerWindow(QDialog):
         if self._fullscreen:
             QTimer.singleShot(0, self._restore_fullscreen)
         QTimer.singleShot(200, self._begin_initial_playback)
+
+    def refresh_theme_branding(self) -> None:
+        app_name = theme.active_app_name()
+        self.setWindowTitle(f"{app_name} — {self.clip_path.name}")
+        self.setWindowIcon(theme.app_icon())
+        if hasattr(self, "_brand_label"):
+            self._brand_label.setText(f"{app_name.upper()}  ·  PLAYER")
+        self.update()
 
     # --------------------------------------------------------- preferences
     def _probe_media_info(self) -> None:

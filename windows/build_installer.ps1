@@ -46,7 +46,7 @@ try {
             Copy-Item -LiteralPath $source -Destination (Join-Path $payloadDir "windows\$name") -Force
         }
     }
-    foreach ($name in @("__init__.py", "categories.py", "paths.py", "safe_fs.py", "trim.py", "frame.py", "merge.py")) {
+    foreach ($name in @("__init__.py", "categories.py", "paths.py", "safe_fs.py", "trim.py", "frame.py", "merge.py", "theme_config.py")) {
         $source = Join-Path $Root "src\clippiz\$name"
         if (-not (Test-Path -LiteralPath $source)) {
             throw "Missing shared Clippiz source file: $source"

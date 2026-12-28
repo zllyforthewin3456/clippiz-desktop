@@ -64,6 +64,7 @@ python -m PyInstaller `
     --hidden-import "clippiz.trim" `
     --hidden-import "clippiz.frame" `
     --hidden-import "clippiz.merge" `
+    --hidden-import "clippiz.theme_config" `
     --hidden-import "clippiz_win.auto_category" `
     --hidden-import "clippiz_win.backend" `
     --hidden-import "clippiz_win.config" `

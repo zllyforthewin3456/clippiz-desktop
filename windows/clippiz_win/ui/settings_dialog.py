@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, config, library, profiles, winutil
+from .. import __version__, config, library, paths, profiles, winutil
 from ..hotkey import normalize_hotkey
 from . import theme
 from .profile_dialog import ProfileDialog
@@ -48,7 +48,7 @@ ENGINE_LABELS = [
 class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Clippiz Settings")
+        self.setWindowTitle(f"{theme.active_app_name()} Settings")
         self.setMinimumSize(680, 560)
         self.resize(760, 660)
         self._base_cfg = deepcopy(cfg)
@@ -63,9 +63,9 @@ class SettingsDialog(QDialog):
         eyebrow = QLabel("PREFERENCES", self)
         eyebrow.setObjectName("eyebrow")
         layout.addWidget(eyebrow)
-        heading = QLabel("Settings", self)
-        heading.setObjectName("libraryTitle")
-        layout.addWidget(heading)
+        self._heading = QLabel(f"{theme.active_app_name()} Settings", self)
+        self._heading.setObjectName("libraryTitle")
+        layout.addWidget(self._heading)
         intro = QLabel(
             "Built-in capture records your desktop with FFmpeg and keeps a "
             "rolling replay buffer - no OBS required. Choose the legacy OBS "
@@ -419,13 +419,44 @@ class SettingsDialog(QDialog):
             bool(cfg.get("start_with_windows", False))
         )
         hotkey_form.addRow("", self._start_with_windows)
-        about = QLabel(
-            f"Clippiz {__version__} — built-in FFmpeg capture, no OBS required. "
-            "OBS Studio is available as an optional legacy backend.",
+        self._about_label = QLabel(
+            f"{theme.active_app_name()} {__version__} — built-in FFmpeg capture, "
+            "no OBS required. OBS Studio is available as an optional legacy "
+            "backend.",
             hotkey_tab,
         )
-        about.setWordWrap(True)
-        hotkey_form.addRow("About:", about)
+        self._about_label.setWordWrap(True)
+        hotkey_form.addRow("About:", self._about_label)
+
+        theme_row = QWidget(hotkey_tab)
+        theme_row_layout = QHBoxLayout(theme_row)
+        theme_row_layout.setContentsMargins(0, 0, 0, 0)
+        theme_row_layout.setSpacing(8)
+        self._theme_status_label = QLabel(
+            f"Theme: {theme.active_theme().get('name') or 'Default'}",
+            theme_row,
+        )
+        self._theme_status_label.setObjectName("dialogHint")
+        self._theme_status_label.setToolTip(str(paths.theme_dir()))
+        theme_row_layout.addWidget(self._theme_status_label, 1)
+        self._open_theme_btn = QPushButton("Open folder", theme_row)
+        self._open_theme_btn.setObjectName("compactButton")
+        self._open_theme_btn.setToolTip(str(paths.theme_dir()))
+        self._open_theme_btn.clicked.connect(self._open_theme_folder)
+        theme_row_layout.addWidget(self._open_theme_btn)
+        self._reload_theme_btn = QPushButton("Reload theme", theme_row)
+        self._reload_theme_btn.setObjectName("compactButton")
+        self._reload_theme_btn.setToolTip(
+            "Re-read theme.json and apply colors/icon/app name live"
+        )
+        self._reload_theme_btn.clicked.connect(self._reload_theme)
+        theme_row_layout.addWidget(self._reload_theme_btn)
+        hotkey_form.addRow("App theme folder:", theme_row)
+        self._theme_feedback_label = QLabel("", hotkey_tab)
+        self._theme_feedback_label.setObjectName("dialogHint")
+        self._theme_feedback_label.setWordWrap(True)
+        self._theme_feedback_label.setVisible(False)
+        hotkey_form.addRow("", self._theme_feedback_label)
         self._tabs.addTab(self._scroll_tab(hotkey_tab), "Hotkey & Startup")
 
         # ----------------------------------------------------------- OBS
@@ -841,6 +872,56 @@ class SettingsDialog(QDialog):
             position = self._window_combo.findData(missing_index)
             if position >= 0:
                 self._window_combo.setCurrentIndex(position)
+
+    def _open_theme_folder(self) -> None:
+        try:
+            theme.ensure_theme_folder()
+            target = paths.theme_dir()
+            target.mkdir(parents=True, exist_ok=True)
+            winutil.open_path(target)
+            self._theme_feedback_label.setText(f"Theme folder: {target}")
+            self._theme_feedback_label.setVisible(True)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                theme.active_app_name(),
+                f"Could not open the theme folder: {exc}",
+            )
+
+    def _reload_theme(self) -> None:
+        palette = theme.reload_theme()
+        app_name = str(palette.get("app_name") or "Clippiz")
+        theme_name = str(palette.get("name") or "Default")
+        self.setWindowTitle(f"{app_name} Settings")
+        if hasattr(self, "_heading"):
+            self._heading.setText(f"{app_name} Settings")
+        if hasattr(self, "_about_label"):
+            self._about_label.setText(
+                f"{app_name} {__version__} — built-in FFmpeg capture, no OBS "
+                "required. OBS Studio is available as an optional legacy backend."
+            )
+        self.setWindowIcon(theme.app_icon())
+        if hasattr(self, "_theme_status_label"):
+            self._theme_status_label.setText(f"Theme: {theme_name}")
+            self._theme_status_label.setToolTip(str(paths.theme_dir()))
+        if hasattr(self, "_theme_feedback_label"):
+            self._theme_feedback_label.setText(f"Theme reloaded: {theme_name}")
+            self._theme_feedback_label.setVisible(True)
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "refresh_theme_branding"):
+            try:
+                parent.refresh_theme_branding()
+            except Exception:
+                pass
+        if parent is not None and hasattr(parent, "statusBar"):
+            try:
+                parent.statusBar().showMessage(
+                    f"Theme reloaded: {theme_name}", 4000
+                )
+            except Exception:
+                pass
+        theme.repolish(self)
+        self.update()
 
     def _on_accept(self) -> None:
         sound = str(self._sound.currentData() or "chime")

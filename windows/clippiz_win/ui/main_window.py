@@ -289,7 +289,7 @@ class MainWindow(QMainWindow):
         self._clip_timer: QTimer | None = None
 
         self._enforce_storage_limits(announce=False)
-        self.setWindowTitle("Clippiz")
+        self.setWindowTitle(theme.active_app_name())
         self.setWindowIcon(theme.app_icon())
         self.resize(1120, 760)
         self.setMinimumSize(860, 580)
@@ -327,18 +327,18 @@ class MainWindow(QMainWindow):
         # ------------------------------------------------------- header
         header = QHBoxLayout()
         header.setSpacing(11)
-        brand_logo = QLabel(self)
-        brand_logo.setPixmap(theme.brand_pixmap(42))
-        brand_logo.setFixedSize(42, 42)
-        header.addWidget(brand_logo)
+        self._brand_logo_label = QLabel(self)
+        self._brand_logo_label.setPixmap(theme.brand_pixmap(42))
+        self._brand_logo_label.setFixedSize(42, 42)
+        header.addWidget(self._brand_logo_label)
 
         brand_col = QVBoxLayout()
         brand_col.setSpacing(0)
         brand_row = QHBoxLayout()
         brand_row.setSpacing(9)
-        title = QLabel("Clippiz", self)
-        title.setObjectName("title")
-        brand_row.addWidget(title)
+        self._app_title_label = QLabel(theme.active_app_name(), self)
+        self._app_title_label.setObjectName("title")
+        brand_row.addWidget(self._app_title_label)
         self._profile_label = QLabel("", self)
         self._profile_label.setObjectName("profileBadge")
         self._profile_label.setVisible(False)
@@ -826,6 +826,45 @@ class MainWindow(QMainWindow):
             self._on_clip_context_menu(rect.center())
 
     # ------------------------------------------------------------- helpers
+    def refresh_theme_branding(self) -> None:
+        """Refresh app name/logo/icon/tray/player branding after a theme reload."""
+        app_name = theme.active_app_name()
+        try:
+            self.setWindowTitle(app_name)
+        except Exception:
+            pass
+        if hasattr(self, "_app_title_label"):
+            self._app_title_label.setText(app_name)
+        if hasattr(self, "_brand_logo_label"):
+            self._brand_logo_label.setPixmap(theme.brand_pixmap(42))
+        self.setWindowIcon(theme.app_icon())
+        if self._tray is not None:
+            try:
+                self._tray.setIcon(theme.app_icon())
+                self._tray.setToolTip(f"{app_name} — game clipping software")
+            except Exception:
+                pass
+        if self._tray_open_action is not None:
+            self._tray_open_action.setText(f"Open {app_name}")
+        if getattr(self, "_tray_quit_action", None) is not None:
+            self._tray_quit_action.setText(f"Quit {app_name}")
+        if getattr(self, "_clip_delegate", None) is not None:
+            try:
+                self._clip_list.viewport().update()
+            except Exception:
+                pass
+        if getattr(self, "_category_combo", None) is not None and hasattr(self, "_populate_categories"):
+            try:
+                self._populate_categories()
+            except Exception:
+                pass
+        for player in list(self._players):
+            try:
+                player.refresh_theme_branding()
+            except Exception:
+                pass
+        self.update()
+
     @staticmethod
     def _dispose_dialog(dialog) -> None:
         dispose = getattr(dialog, "deleteLater", None)
@@ -1595,7 +1634,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 6000)
         if self._tray is not None:
             self._tray.showMessage(
-                "Clippiz",
+                theme.active_app_name(),
                 message,
                 QSystemTrayIcon.MessageIcon.Information,
                 4000,
@@ -2075,6 +2114,11 @@ class MainWindow(QMainWindow):
             startup_error = str(exc)
         self._setup_hotkey()
         self._update_hotkey_badge()
+        try:
+            theme.reload_theme()
+        except Exception:
+            pass
+        self.refresh_theme_branding()
         for player in list(self._players):
             try:
                 player.reload_preferences(latest)
@@ -2995,6 +3039,7 @@ class MainWindow(QMainWindow):
                 pass
         self._populate_categories()
         self._refresh_clips(force=True)
+        self.refresh_theme_branding()
         self.statusBar().showMessage("Settings saved.", 4000)
         self._poll_status()
         if was_capturing and self._capture_state != "running":
@@ -3044,11 +3089,12 @@ class MainWindow(QMainWindow):
     def _setup_tray(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
+        app_name = theme.active_app_name()
         tray = QSystemTrayIcon(theme.app_icon(), self)
-        tray.setToolTip("Clippiz — game clipping software")
+        tray.setToolTip(f"{app_name} — game clipping software")
         menu = QMenu(self)
 
-        open_action = QAction("Open Clippiz", self)
+        open_action = QAction(f"Open {app_name}", self)
         open_action.triggered.connect(self._show_window)
         menu.addAction(open_action)
 
@@ -3071,9 +3117,10 @@ class MainWindow(QMainWindow):
         menu.addAction(open_folder_action)
         menu.addSeparator()
 
-        quit_action = QAction("Quit Clippiz", self)
+        quit_action = QAction(f"Quit {app_name}", self)
         quit_action.triggered.connect(self._quit_app)
         menu.addAction(quit_action)
+        self._tray_quit_action = quit_action
 
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_tray_activated)

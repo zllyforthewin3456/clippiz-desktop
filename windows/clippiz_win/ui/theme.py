@@ -1,6 +1,10 @@
 """Dark navy theme, painter helpers, and custom widgets for Clippiz Windows."""
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+from string import Template
+
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -28,6 +32,51 @@ from PySide6.QtWidgets import (
 )
 
 from .. import paths
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SHARED_SRC = _REPO_ROOT / "src"
+if (
+    not getattr(sys, "frozen", False)
+    and _SHARED_SRC.is_dir()
+    and str(_SHARED_SRC) not in sys.path
+):
+    sys.path.insert(0, str(_SHARED_SRC))
+try:
+    from clippiz import theme_config as _theme_config
+except Exception:  # pragma: no cover - fallback only if shared module is missing
+    _theme_config = None
+
+WINDOWS_THEME_DEFAULTS = {
+    "name": "Default",
+    "app_name": "Clippiz",
+    "accent": "#3b82f6",
+    "background": "#070c16",
+    "background_alt": "#0e1b30",
+    "surface": "#0c1627",
+    "surface_alt": "#111e33",
+    "text": "#eaf2ff",
+}
+_THEME_COLOR_KEYS = (
+    "accent",
+    "accent_bright",
+    "accent_dark",
+    "accent_text",
+    "accent_soft",
+    "background",
+    "background_alt",
+    "background_dark",
+    "surface",
+    "surface_alt",
+    "surface_hover",
+    "header_bg",
+    "text",
+    "muted",
+    "border",
+)
+_ACTIVE_PALETTE: dict | None = None
+_ACTIVE_PALETTE_KEY: tuple | None = None
+_DEFAULT_PALETTE_CACHE: dict | None = None
+_BACKGROUND_PIXMAP_CACHE: tuple[str, QPixmap] | None = None
 
 # Custom item-data roles used by the refined clip-card delegate.
 ROLE_CATEGORY = int(Qt.ItemDataRole.UserRole) + 1
@@ -865,16 +914,670 @@ QPushButton#dangerButton:disabled {
 """
 
 
+_DYNAMIC_QSS_TEMPLATE = """
+QMainWindow, QDialog {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $bg_dark, stop:0.45 $bg, stop:1 $bg_alt);
+    color: $text;
+}
+QDialog#playerWindow {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $bg_dark, stop:0.55 $bg, stop:1 $bg_alt);
+}
+QWidget {
+    color: $text;
+}
+QWidget#ambientRoot {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $bg, stop:0.45 $bg_alt, stop:1 $surface_alt);
+}
+QFrame#panel, QFrame#filterBar, QFrame#libraryHeader {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 $surface_alt, stop:1 $surface);
+    border: 1px solid $border;
+}
+QFrame#statusCard {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 $surface_alt, stop:0.55 $surface, stop:1 $bg_alt);
+    border: 1px solid $border_strong;
+}
+QFrame#selectionBar {
+    background-color: $surface_glass;
+    border: 1px solid $accent_border;
+}
+QFrame#selectionBar QPushButton {
+    background-color: $surface_alt;
+    border-color: $border;
+    color: $text;
+}
+QFrame#selectionBar QPushButton:hover {
+    background-color: $bg_hover;
+    border-color: $accent_bright;
+}
+QFrame#playerStage {
+    background-color: $bg_dark;
+    border: 1px solid $border;
+}
+QFrame#controlBar {
+    background-color: $surface_glass;
+    border: 1px solid $border;
+}
+QFrame#dialogCard, QFrame#settingsCard {
+    background-color: $surface;
+    border: 1px solid $border;
+}
+QTabWidget::pane {
+    background-color: $surface;
+    border: 1px solid $border;
+}
+QTabBar::tab {
+    background-color: $surface_alt;
+    color: $muted;
+    border: 1px solid $border;
+}
+QTabBar::tab:hover {
+    background-color: $surface_hover;
+    color: $text;
+    border-color: $accent_bright;
+}
+QTabBar::tab:selected {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent_dark);
+    color: $accent_text;
+    border: 1px solid $accent_bright;
+}
+QLabel#title, QLabel#libraryTitle, QLabel#playerTitle,
+QLabel#playerTime, QLabel#sectionTitle {
+    color: $text;
+}
+QLabel#eyebrow, QLabel#statusEyebrow, QLabel#playerBrand {
+    color: $accent_bright;
+}
+QLabel#brandSubtitle, QLabel#subtitle, QLabel#statusMessage,
+QLabel#statusMeta, QLabel#dialogIntro, QLabel#dialogHint,
+QLabel#playerMeta, QLabel#playerStatus, QLabel#playerTitle {
+    color: $muted;
+}
+QLabel#profileBadge {
+    background-color: $accent_soft;
+    border: 1px solid $accent_soft_border;
+    color: $accent_bright;
+}
+QLabel#hotkeyBadge {
+    background-color: $surface_alt;
+    border: 1px solid $border_strong;
+    color: $accent_bright;
+}
+QLabel#countPill {
+    background-color: $accent_soft;
+    border: 1px solid $accent_soft_border;
+    color: $text;
+}
+QLabel#toast {
+    background-color: $surface_glass;
+    border: 1px solid $accent_border;
+    color: $text;
+}
+QLabel#toast[kind="error"] {
+    background-color: $danger_bg;
+    border-color: $danger_border;
+    color: $danger_text;
+}
+QLabel#toast[kind="success"] {
+    background-color: $accent_soft;
+    border-color: $accent_border;
+    color: $text;
+}
+QPushButton {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    color: $text;
+}
+QPushButton:hover {
+    background-color: $surface_hover;
+    border-color: $accent_bright;
+}
+QPushButton:pressed {
+    background-color: $bg_pressed;
+}
+QPushButton:disabled {
+    color: $disabled_text;
+    border-color: $border_soft;
+    background-color: $surface_disabled;
+}
+QPushButton:checked {
+    background-color: $accent_soft;
+    border-color: $accent_bright;
+    color: $text;
+}
+QPushButton#primary, QPushButton#saveClipButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:0.6 $accent, stop:1 $accent_dark);
+    border: 1px solid $accent_bright;
+    color: $accent_text;
+}
+QPushButton#primary:hover, QPushButton#saveClipButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent);
+    border-color: $text;
+}
+QPushButton#primary:pressed, QPushButton#saveClipButton:pressed {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent, stop:1 $accent_dark);
+}
+QPushButton#primary:disabled, QPushButton#saveClipButton:disabled {
+    background: $surface_disabled;
+    border-color: $border_soft;
+    color: $disabled_text;
+}
+QPushButton#playPill, QPushButton#playerPrimary {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent_dark);
+    border: 1px solid $accent_bright;
+    color: $accent_text;
+}
+QPushButton#playPill:hover, QPushButton#playerPrimary:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent);
+    border-color: $text;
+}
+QPushButton#playPill:disabled, QPushButton#playerPrimary:disabled {
+    background: $surface_disabled;
+    border-color: $border_soft;
+    color: $disabled_text;
+}
+QPushButton#stagePlayButton {
+    color: $accent_text;
+    background: qradialgradient(cx:0.35, cy:0.3, radius:0.95,
+        stop:0 $accent_bright, stop:0.6 $accent, stop:1 $bg_dark);
+    border: 1px solid $accent_bright;
+}
+QPushButton#stagePlayButton:hover {
+    background: qradialgradient(cx:0.35, cy:0.3, radius:0.95,
+        stop:0 $accent, stop:0.6 $accent_bright, stop:1 $surface);
+    border-color: $text;
+}
+QPushButton#playerButton {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    color: $text;
+}
+QPushButton#playerButton:hover {
+    background-color: $surface_hover;
+    border-color: $accent_bright;
+}
+QPushButton#playerButton:checked {
+    background-color: $accent_soft;
+    border-color: $accent_bright;
+    color: $text;
+}
+QPushButton#iconButton {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    color: $text;
+}
+QPushButton#iconButton:hover {
+    background-color: $surface_hover;
+    border-color: $accent_bright;
+}
+QPushButton#captureButton {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    color: $text;
+}
+QPushButton#captureButton:hover {
+    background-color: $surface_hover;
+    border-color: $accent_bright;
+}
+QPushButton#dangerButton {
+    background-color: $danger_bg;
+    border: 1px solid $danger_border;
+    color: $danger_text;
+}
+QPushButton#dangerButton:hover {
+    background-color: $surface_hover;
+    border-color: $danger_border;
+}
+QPushButton#chip {
+    background-color: $surface;
+    border: 1px solid $border;
+    color: $text;
+}
+QPushButton#chip:hover {
+    background-color: $surface_hover;
+    border-color: $accent_bright;
+    color: $text;
+}
+QPushButton#chip:checked {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent_dark);
+    border: 1px solid $accent_bright;
+    color: $accent_text;
+}
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
+    background-color: $bg_input;
+    border: 1px solid $border;
+    color: $text;
+    selection-background-color: $accent;
+    selection-color: $accent_text;
+}
+QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
+    border-color: $accent_bright;
+}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+    border: 1px solid $accent_bright;
+    background-color: $surface;
+}
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {
+    color: $disabled_text;
+    background-color: $surface_disabled;
+    border-color: $border_soft;
+}
+QLineEdit#searchEdit, QComboBox#sortCombo {
+    background-color: $bg_input;
+    border: 1px solid $border;
+    color: $text;
+}
+QLineEdit#searchEdit:focus, QComboBox#sortCombo:hover {
+    border-color: $accent_bright;
+    background-color: $surface;
+}
+QComboBox QAbstractItemView {
+    background-color: $surface_alt;
+    color: $text;
+    border: 1px solid $border;
+    selection-background-color: $accent_soft;
+    selection-color: $text;
+}
+QCheckBox {
+    color: $text;
+}
+QCheckBox::indicator {
+    background-color: $bg_input;
+    border: 1px solid $border;
+}
+QCheckBox::indicator:hover {
+    border-color: $accent_bright;
+}
+QCheckBox::indicator:checked {
+    background-color: $accent;
+    border: 2px solid $accent_bright;
+}
+QSlider::groove:horizontal {
+    background-color: $bg_input;
+    border: 1px solid $border;
+}
+QSlider::sub-page:horizontal {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent_dark);
+}
+QSlider::handle:horizontal {
+    background-color: $text;
+    border: 2px solid $accent_bright;
+}
+QSlider::handle:horizontal:hover {
+    background-color: #ffffff;
+    border-color: $accent_bright;
+}
+QProgressBar#busyProgress {
+    background-color: $bg_input;
+    border: 1px solid $border;
+}
+QProgressBar#busyProgress::chunk {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $accent_bright, stop:1 $accent_dark);
+}
+QScrollBar:vertical {
+    background: transparent;
+}
+QScrollBar::handle:vertical {
+    background-color: $surface_hover;
+}
+QScrollBar::handle:vertical:hover {
+    background-color: $accent_bright;
+}
+QScrollBar::handle:horizontal {
+    background-color: $surface_hover;
+}
+QScrollBar::handle:horizontal:hover {
+    background-color: $accent_bright;
+}
+QMenu {
+    background-color: $surface;
+    border: 1px solid $border;
+    color: $text;
+}
+QMenu::item:selected {
+    background-color: $accent_soft;
+    color: $text;
+}
+QMenu::item:disabled {
+    color: $disabled_text;
+}
+QMenu::separator {
+    background-color: $border;
+}
+QStatusBar {
+    background-color: $bg_dark;
+    color: $muted;
+    border-top: 1px solid $border;
+}
+QToolTip {
+    background-color: $surface_alt;
+    color: $text;
+    border: 1px solid $accent_border;
+}
+QListWidget#profileList {
+    background-color: $bg_input;
+    border: 1px solid $border;
+    color: $text;
+}
+QListWidget#profileList::item:selected {
+    background-color: $accent_soft;
+    color: $text;
+}
+QListWidget#profileList::item:hover {
+    background-color: $surface_hover;
+}
+QListWidget#clipGrid::item:selected {
+    background: transparent;
+    border: none;
+}
+QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget > QWidget {
+    background: transparent;
+    border: none;
+}
+QWidget#filterBarInner, QWidget#clipGridContainer {
+    background: transparent;
+}
+"""
+
+def _fallback_palette() -> dict:
+    palette = dict(WINDOWS_THEME_DEFAULTS)
+    palette.update(
+        {
+            "accent_bright": "#60a5fa",
+            "accent_dark": "#1d4ed8",
+            "accent_text": "#ffffff",
+            "accent_soft": "#0d2038",
+            "background_dark": "#04070d",
+            "surface_hover": "#172740",
+            "header_bg": "#0a1320",
+            "muted": "#7f95b3",
+            "border": "#1c3049",
+            "icon_path": "",
+            "background_image": "",
+            "theme_dir": str(paths.theme_dir()),
+            "manifest_exists": False,
+        }
+    )
+    return palette
+
+
+def _default_palette() -> dict:
+    global _DEFAULT_PALETTE_CACHE
+    if _DEFAULT_PALETTE_CACHE is None:
+        if _theme_config is not None:
+            try:
+                _DEFAULT_PALETTE_CACHE = _theme_config.load_theme(
+                    Path("__clippiz_missing_theme__"),
+                    defaults=WINDOWS_THEME_DEFAULTS,
+                )
+            except Exception:
+                _DEFAULT_PALETTE_CACHE = _fallback_palette()
+        else:
+            _DEFAULT_PALETTE_CACHE = _fallback_palette()
+    return _DEFAULT_PALETTE_CACHE
+
+
+def ensure_theme_folder() -> bool:
+    """Create the Windows theme folder/templates without overwriting files."""
+    if _theme_config is None:
+        return False
+    try:
+        return bool(
+            _theme_config.ensure_theme_folder(
+                paths.theme_dir(), defaults=WINDOWS_THEME_DEFAULTS
+            )
+        )
+    except Exception:
+        return False
+
+
+def _palette_cache_key(folder: Path) -> tuple:
+    manifest = folder / (
+        _theme_config.THEME_MANIFEST_NAME
+        if _theme_config is not None
+        else "theme.json"
+    )
+    try:
+        stat = manifest.stat()
+        return (str(folder), int(stat.st_mtime_ns), int(stat.st_size))
+    except OSError:
+        return (str(folder), 0, 0)
+
+
+def _load_palette(folder: Path) -> dict:
+    if _theme_config is not None:
+        try:
+            return _theme_config.load_theme(
+                folder, defaults=WINDOWS_THEME_DEFAULTS
+            )
+        except Exception:
+            return _fallback_palette()
+    return _fallback_palette()
+
+
+def active_theme() -> dict:
+    """Return the active Windows theme palette (cached until JSON changes)."""
+    global _ACTIVE_PALETTE, _ACTIVE_PALETTE_KEY
+    folder = paths.theme_dir()
+    key = _palette_cache_key(folder)
+    if _ACTIVE_PALETTE is None or _ACTIVE_PALETTE_KEY != key:
+        _ACTIVE_PALETTE = _load_palette(folder)
+        _ACTIVE_PALETTE_KEY = key
+    return _ACTIVE_PALETTE
+
+
+def active_app_name() -> str:
+    return str(active_theme().get("app_name") or "Clippiz")
+
+
+def active_icon_path() -> Path:
+    custom = str(active_theme().get("icon_path") or "")
+    if custom:
+        candidate = Path(custom)
+        if candidate.is_file():
+            return candidate
+    return paths.assets_dir() / "clippiz.svg"
+
+
+def _custom_icon_path() -> Path | None:
+    custom = str(active_theme().get("icon_path") or "")
+    if custom:
+        candidate = Path(custom)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _colors_custom(palette: dict) -> bool:
+    default = _default_palette()
+    return any(
+        str(palette.get(key) or "") != str(default.get(key) or "")
+        for key in _THEME_COLOR_KEYS
+    )
+
+
+def _custom_theme_active() -> bool:
+    return _colors_custom(active_theme())
+
+
+def _dynamic_override_qss(palette: dict) -> str:
+    tc = _theme_config
+    if tc is None:
+        return ""
+    p = palette
+    accent = p["accent"]
+    accent_bright = p["accent_bright"]
+    accent_dark = p["accent_dark"]
+    accent_text = p["accent_text"]
+    bg = p["background"]
+    bg_alt = p["background_alt"]
+    bg_dark = p["background_dark"]
+    surface = p["surface"]
+    surface_alt = p["surface_alt"]
+    surface_hover = p["surface_hover"]
+    header = p["header_bg"]
+    text = p["text"]
+    muted = p["muted"]
+    border = p["border"]
+    accent_soft = p["accent_soft"]
+    mapping = {
+        "accent": accent,
+        "accent_bright": accent_bright,
+        "accent_dark": accent_dark,
+        "accent_text": accent_text,
+        "accent_text_soft": tc.rgba(accent_text, 0.78),
+        "accent_soft": accent_soft,
+        "accent_soft_border": tc.rgba(accent_bright, 0.42),
+        "accent_border": tc.rgba(accent_bright, 0.58),
+        "accent_glow": tc.rgba(accent_dark, 0.34),
+        "bg": bg,
+        "bg_alt": bg_alt,
+        "bg_dark": bg_dark,
+        "bg_input": tc.blend(bg, surface, 0.38),
+        "bg_hover": tc.blend(surface_alt, accent, 0.10),
+        "bg_pressed": tc.blend(bg, surface, 0.20),
+        "header": header,
+        "surface": surface,
+        "surface_alt": surface_alt,
+        "surface_hover": surface_hover,
+        "surface_glass": tc.rgba(surface, 0.94),
+        "surface_glass_soft": tc.rgba(surface_alt, 0.72),
+        "surface_disabled": tc.blend(bg, surface, 0.18),
+        "text": text,
+        "muted": muted,
+        "border": border,
+        "border_soft": tc.rgba(border, 0.62),
+        "border_strong": tc.rgba(accent_bright, 0.32),
+        "danger_bg": tc.blend(surface, "#e11d48", 0.22),
+        "danger_border": tc.rgba("#fb7185", 0.48),
+        "danger_text": "#ffd4dc",
+        "disabled_text": tc.blend(muted, bg, 0.35),
+    }
+    template = _DYNAMIC_QSS_TEMPLATE
+    try:
+        return Template(template).substitute(mapping)
+    except (KeyError, ValueError):
+        return ""
+
+
+def stylesheet_for_palette(palette: dict | None = None) -> str:
+    palette = active_theme() if palette is None else palette
+    if not _colors_custom(palette):
+        return STYLESHEET
+    overrides = _dynamic_override_qss(palette)
+    return STYLESHEET + ("\n" + overrides if overrides else "")
+
+
+def active_stylesheet() -> str:
+    return stylesheet_for_palette(active_theme())
+
+
+def reload_theme(app=None) -> dict:
+    """Reload theme.json/assets and apply them to the running QApplication."""
+    global _ACTIVE_PALETTE, _ACTIVE_PALETTE_KEY, _BACKGROUND_PIXMAP_CACHE
+    ensure_theme_folder()
+    _BACKGROUND_PIXMAP_CACHE = None
+    folder = paths.theme_dir()
+    _ACTIVE_PALETTE = _load_palette(folder)
+    _ACTIVE_PALETTE_KEY = _palette_cache_key(folder)
+    target = app if app is not None else QApplication.instance()
+    if target is not None:
+        _apply_current_theme(target)
+    return _ACTIVE_PALETTE
+
+
+def _apply_current_theme(app: QApplication) -> None:
+    palette_data = active_theme()
+    default_colors = not _colors_custom(palette_data)
+    palette = QPalette()
+    if default_colors:
+        palette.setColor(QPalette.ColorRole.Window, QColor("#070c16"))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor("#eaf2ff"))
+        palette.setColor(QPalette.ColorRole.Base, QColor("#0a1423"))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#0e1a2d"))
+        palette.setColor(QPalette.ColorRole.Text, QColor("#eaf2ff"))
+        palette.setColor(QPalette.ColorRole.Button, QColor("#101e33"))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor("#eaf2ff"))
+        palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffffff"))
+        palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#12243a"))
+        palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#eff6ff"))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#687d99"))
+    else:
+        palette.setColor(QPalette.ColorRole.Window, QColor(palette_data["background"]))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(palette_data["text"]))
+        palette.setColor(QPalette.ColorRole.Base, QColor(palette_data["surface"]))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(palette_data["surface_alt"]))
+        palette.setColor(QPalette.ColorRole.Text, QColor(palette_data["text"]))
+        palette.setColor(QPalette.ColorRole.Button, QColor(palette_data["surface_alt"]))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(palette_data["text"]))
+        palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffffff"))
+        palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(palette_data["surface_alt"]))
+        palette.setColor(QPalette.ColorRole.ToolTipText, QColor(palette_data["text"]))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(palette_data["accent"]))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(palette_data["accent_text"]))
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(palette_data["muted"]))
+    app.setPalette(palette)
+    app.setStyleSheet(stylesheet_for_palette(palette_data))
+    app.setWindowIcon(app_icon())
+    try:
+        app.setApplicationDisplayName(
+            str(palette_data.get("app_name") or "Clippiz")
+        )
+    except Exception:
+        pass
+
+
+def _background_pixmap(path: str) -> QPixmap | None:
+    global _BACKGROUND_PIXMAP_CACHE
+    if not path:
+        return None
+    try:
+        stat = Path(path).stat()
+        key = (path, str(stat.st_mtime_ns), str(stat.st_size))
+    except OSError:
+        return None
+    if _BACKGROUND_PIXMAP_CACHE is not None and _BACKGROUND_PIXMAP_CACHE[0] == key:
+        cached = _BACKGROUND_PIXMAP_CACHE[1]
+        return cached if not cached.isNull() else None
+    pixmap = QPixmap(path)
+    if pixmap.isNull():
+        _BACKGROUND_PIXMAP_CACHE = (key, QPixmap())
+        return None
+    _BACKGROUND_PIXMAP_CACHE = (key, pixmap)
+    return pixmap
+
+
 def app_icon() -> QIcon:
+    custom = _custom_icon_path()
+    if custom is not None:
+        icon = QIcon(str(custom))
+        if not icon.isNull():
+            return icon
     icon = QIcon(str(paths.assets_dir() / "clippiz.svg"))
     if not icon.isNull():
         return icon
+    palette = active_theme()
     pixmap = QPixmap(64, 64)
-    pixmap.fill(QColor("#0b1420"))
+    pixmap.fill(QColor(str(palette.get("background") or "#0b1420")))
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#e6edf7"))
+    painter.setBrush(QColor(str(palette.get("text") or "#e6edf7")))
     painter.drawPolygon(
         QPolygon([QPoint(24, 16), QPoint(24, 48), QPoint(48, 32)])
     )
@@ -883,9 +1586,13 @@ def app_icon() -> QIcon:
 
 
 def logo_pixmap(size: int = 34) -> QPixmap:
-    pixmap = QPixmap(str(paths.assets_dir() / "clippiz.svg"))
+    custom = _custom_icon_path()
+    source = custom if custom is not None else paths.assets_dir() / "clippiz.svg"
+    pixmap = QPixmap(str(source))
     if pixmap.isNull():
         pixmap = app_icon().pixmap(size, size)
+    if pixmap.isNull():
+        return pixmap
     return pixmap.scaled(
         size,
         size,
@@ -895,20 +1602,29 @@ def logo_pixmap(size: int = 34) -> QPixmap:
 
 
 def brand_pixmap(size: int = 42) -> QPixmap:
-    """Rounded gradient brand tile with the Clippiz logo."""
+    """Rounded gradient brand tile with the active logo/icon."""
+    palette = active_theme()
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     rect = QRectF(1, 1, size - 2, size - 2)
     gradient = QLinearGradient(0, 0, size, size)
-    gradient.setColorAt(0.0, QColor("#2563eb"))
-    gradient.setColorAt(0.55, QColor("#1d4f8f"))
-    gradient.setColorAt(1.0, QColor("#0f2b45"))
+    if _colors_custom(palette):
+        gradient.setColorAt(0.0, QColor(str(palette["accent_bright"])))
+        gradient.setColorAt(0.55, QColor(str(palette["accent"])))
+        gradient.setColorAt(1.0, QColor(str(palette["accent_dark"])))
+        border = QColor(str(palette["accent_bright"]))
+        border.setAlpha(160)
+    else:
+        gradient.setColorAt(0.0, QColor("#2563eb"))
+        gradient.setColorAt(0.55, QColor("#1d4f8f"))
+        gradient.setColorAt(1.0, QColor("#0f2b45"))
+        border = QColor(147, 197, 253, 150)
     path = QPainterPath()
     path.addRoundedRect(rect, size * 0.28, size * 0.28)
     painter.fillPath(path, QBrush(gradient))
-    painter.setPen(QPen(QColor(147, 197, 253, 150), 1.2))
+    painter.setPen(QPen(border, 1.2))
     painter.drawPath(path)
     logo = logo_pixmap(int(size * 0.66))
     if not logo.isNull():
@@ -979,13 +1695,27 @@ def category_swatch_icon(color_key: str, icon_key: str = "folder") -> QIcon:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(color)
     painter.drawRoundedRect(QRect(1, 1, 16, 16), 5, 5)
-    painter.setPen(QColor("#ffffff"))
-    font = QFont()
-    font.setPixelSize(11)
-    font.setBold(True)
-    painter.setFont(font)
-    glyph = _CATEGORY_GLYPHS.get(str(icon_key), "▸")
-    painter.drawText(QRect(1, 1, 16, 16), Qt.AlignmentFlag.AlignCenter, glyph)
+    custom = _custom_icon_path() if str(icon_key) == "folder" else None
+    drew_custom = False
+    if custom is not None:
+        icon = QIcon(str(custom))
+        if not icon.isNull():
+            custom_pix = icon.pixmap(13, 13)
+            if not custom_pix.isNull():
+                painter.drawPixmap(2, 2, custom_pix.scaled(
+                    14, 14,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                ))
+                drew_custom = True
+    if not drew_custom:
+        painter.setPen(QColor("#ffffff"))
+        font = QFont()
+        font.setPixelSize(11)
+        font.setBold(True)
+        painter.setFont(font)
+        glyph = _CATEGORY_GLYPHS.get(str(icon_key), "▸")
+        painter.drawText(QRect(1, 1, 16, 16), Qt.AlignmentFlag.AlignCenter, glyph)
     painter.end()
     return QIcon(pixmap)
 
@@ -1012,19 +1742,72 @@ class AmbientWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = self.rect()
-        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        gradient.setColorAt(0.0, QColor("#050911"))
-        gradient.setColorAt(0.45, QColor("#08111f"))
-        gradient.setColorAt(1.0, QColor("#0e1d33"))
-        painter.fillRect(rect, gradient)
-        glow = QRadialGradient(
-            QPointF(rect.width() * 0.82, rect.height() * 0.08),
-            max(rect.width(), rect.height()) * 0.65,
-        )
-        glow.setColorAt(0.0, QColor(45, 130, 220, 46))
-        glow.setColorAt(0.45, QColor(25, 75, 140, 18))
-        glow.setColorAt(1.0, QColor(8, 16, 28, 0))
-        painter.fillRect(rect, glow)
+        palette = active_theme()
+        custom = _colors_custom(palette)
+        bg_image = str(palette.get("background_image") or "")
+        pixmap = _background_pixmap(bg_image) if bg_image else None
+        if pixmap is not None:
+            scaled = pixmap.scaled(
+                rect.size(),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            x = (rect.width() - scaled.width()) // 2
+            y = (rect.height() - scaled.height()) // 2
+            painter.drawPixmap(x, y, scaled)
+
+        if custom or pixmap is not None:
+            bg = str(palette.get("background") or "#070c16")
+            bg_alt = str(palette.get("background_alt") or "#0e1b30")
+            bg_dark = str(
+                palette.get("background_dark")
+                or (palette.get("background") if custom else "#050911")
+                or "#050911"
+            )
+            if pixmap is None:
+                stops = [
+                    QColor(bg_dark),
+                    QColor(bg),
+                    QColor(bg_alt),
+                ]
+            else:
+                stops = [QColor(bg_dark), QColor(bg), QColor(bg_alt)]
+                for color, alpha in zip(stops, (205, 178, 170)):
+                    color.setAlpha(alpha)
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            gradient.setColorAt(0.0, stops[0])
+            gradient.setColorAt(0.45, stops[1])
+            gradient.setColorAt(1.0, stops[2])
+            painter.fillRect(rect, gradient)
+            accent = QColor(str(palette.get("accent") or "#3b82f6"))
+            accent_alpha = accent
+            accent_alpha.setAlpha(46)
+            accent_mid = QColor(accent)
+            accent_mid.setAlpha(18)
+            accent_end = QColor(accent)
+            accent_end.setAlpha(0)
+            glow = QRadialGradient(
+                QPointF(rect.width() * 0.82, rect.height() * 0.08),
+                max(rect.width(), rect.height()) * 0.65,
+            )
+            glow.setColorAt(0.0, accent_alpha)
+            glow.setColorAt(0.45, accent_mid)
+            glow.setColorAt(1.0, accent_end)
+            painter.fillRect(rect, glow)
+        else:
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            gradient.setColorAt(0.0, QColor("#050911"))
+            gradient.setColorAt(0.45, QColor("#08111f"))
+            gradient.setColorAt(1.0, QColor("#0e1d33"))
+            painter.fillRect(rect, gradient)
+            glow = QRadialGradient(
+                QPointF(rect.width() * 0.82, rect.height() * 0.08),
+                max(rect.width(), rect.height()) * 0.65,
+            )
+            glow.setColorAt(0.0, QColor(45, 130, 220, 46))
+            glow.setColorAt(0.45, QColor(25, 75, 140, 18))
+            glow.setColorAt(1.0, QColor(8, 16, 28, 0))
+            painter.fillRect(rect, glow)
         painter.end()
 
 
@@ -1055,14 +1838,30 @@ class ClipListWidget(QListWidget):
         rect = self.viewport().rect()
         center_x = rect.width() / 2.0
         center_y = rect.height() / 2.0 - 20.0
+        palette = active_theme()
+        custom = _colors_custom(palette)
+        tc = _theme_config
+        if custom and tc is not None:
+            circle_fill = QColor(tc.blend(palette["surface"], palette["accent"], 0.16))
+            circle_border = QColor(palette["accent_bright"])
+            circle_border.setAlpha(180)
+            glyph_color = QColor(palette["text"])
+            title_color = QColor(palette["text"])
+            sub_color = QColor(palette["muted"])
+        else:
+            circle_fill = QColor(13, 27, 46, 235)
+            circle_border = QColor(74, 125, 184, 180)
+            glyph_color = QColor("#dbeafe")
+            title_color = QColor("#edf5ff")
+            sub_color = QColor("#8fa3bf")
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(13, 27, 46, 235))
+        painter.setBrush(circle_fill)
         painter.drawEllipse(QPointF(center_x, center_y), 38, 38)
-        painter.setPen(QPen(QColor(74, 125, 184, 180), 2))
+        painter.setPen(QPen(circle_border, 2))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(QPointF(center_x, center_y), 38, 38)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#dbeafe"))
+        painter.setBrush(glyph_color)
         painter.drawPolygon(
             QPolygonF(
                 [
@@ -1076,7 +1875,7 @@ class ClipListWidget(QListWidget):
         title_font.setPointSizeF(max(12.0, title_font.pointSizeF() + 3.0))
         title_font.setBold(True)
         painter.setFont(title_font)
-        painter.setPen(QColor("#edf5ff"))
+        painter.setPen(title_color)
         title_rect = QRect(
             int(rect.left() + 24),
             int(center_y + 52),
@@ -1091,7 +1890,7 @@ class ClipListWidget(QListWidget):
         sub_font = QFont(self.font())
         sub_font.setPointSizeF(max(9.0, sub_font.pointSizeF()))
         painter.setFont(sub_font)
-        painter.setPen(QColor("#8fa3bf"))
+        painter.setPen(sub_color)
         sub_rect = QRect(
             int(rect.left() + 40),
             int(title_rect.bottom() + 4),
@@ -1208,6 +2007,115 @@ class ClipCardDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         favorite = bool(index.data(ROLE_FAVORITE))
+        palette = active_theme()
+        custom_colors = _colors_custom(palette)
+        tc = _theme_config
+        if custom_colors and tc is not None:
+            colors = {
+                "selected0": QColor(tc.blend(palette["surface_alt"], palette["accent"], 0.26)),
+                "selected1": QColor(tc.blend(palette["surface"], palette["accent"], 0.16)),
+                "selected2": QColor(palette["surface"]),
+                "hover0": QColor(palette["surface_hover"]),
+                "hover1": QColor(tc.blend(palette["surface"], palette["surface_hover"], 0.5)),
+                "normal0": QColor(palette["surface_alt"]),
+                "normal1": QColor(palette["surface"]),
+                "border_selected": QColor(palette["accent_bright"]),
+                "border_hover": QColor(tc.blend(palette["border"], palette["accent_bright"], 0.55)),
+                "border_normal": QColor(palette["border"]),
+                "glow0": QColor(palette["accent_bright"]),
+                "glow1": QColor(palette["accent"]),
+                "placeholder0": QColor(palette["surface_alt"]),
+                "placeholder1": QColor(palette["surface"]),
+                "placeholder2": QColor(palette["background_dark"]),
+                "placeholder_pen": QColor(palette["accent_bright"]),
+                "placeholder_wave": QColor(palette["accent_bright"]),
+                "play_halo_pen": QColor(palette["accent_bright"]),
+                "play_halo_brush": QColor(palette["accent"]),
+                "play_rim": QColor(palette["text"]),
+                "play_g0": QColor(palette["accent_bright"]),
+                "play_g1": QColor(palette["accent_dark"]),
+                "play_g2": QColor(palette["background_dark"]),
+                "play_icon": QColor(palette["accent_text"]),
+                "duration_fill": QColor(palette["background_dark"]),
+                "duration_ink": QColor(palette["text"]),
+                "check_border_sel": QColor(palette["accent_bright"]),
+                "check_border_unsel": QColor(palette["muted"]),
+                "check_bg_sel": QColor(palette["accent"]),
+                "check_bg_unsel": QColor(palette["background_dark"]),
+                "check_mark": QColor(palette["accent_text"]),
+                "name_ink": QColor(palette["text"]),
+                "meta_ink": QColor(palette["muted"]),
+                "playpill0": QColor(palette["accent_bright"]),
+                "playpill1": QColor(palette["accent_dark"]),
+                "playpill_hover0": QColor(tc.lighten(palette["accent_bright"], 0.12)),
+                "playpill_hover1": QColor(palette["accent"]),
+                "playpill_border": QColor(palette["accent_bright"]),
+                "play_icon_text": QColor(palette["accent_text"]),
+                "btn_fill": QColor(palette["surface_alt"]),
+                "btn_border": QColor(tc.blend(palette["border"], palette["accent_bright"], 0.25)),
+                "btn_ink": QColor(palette["text"] if hovered else palette["muted"]),
+            }
+            colors["glow0"].setAlpha(170)
+            colors["glow1"].setAlpha(130)
+            colors["placeholder_pen"].setAlpha(110)
+            colors["placeholder_wave"].setAlpha(95)
+            colors["play_halo_pen"].setAlpha(170)
+            colors["play_halo_brush"].setAlpha(115)
+            colors["play_rim"].setAlpha(175)
+            colors["play_g0"].setAlpha(205)
+            colors["play_g1"].setAlpha(195)
+            colors["play_g2"].setAlpha(205)
+            colors["duration_fill"].setAlpha(212)
+            colors["check_border_unsel"].setAlpha(170)
+            colors["check_bg_unsel"].setAlpha(185)
+            colors["playpill_border"].setAlpha(150)
+            colors["btn_fill"].setAlpha(225 if hovered else 195)
+            colors["btn_border"].setAlpha(210)
+        else:
+            colors = {
+                "selected0": QColor("#15304f"),
+                "selected1": QColor("#0f2138"),
+                "selected2": QColor("#0b1729"),
+                "hover0": QColor("#122640"),
+                "hover1": QColor("#0b182b"),
+                "normal0": QColor("#101d31"),
+                "normal1": QColor("#0a1423"),
+                "border_selected": QColor("#5aa8ff"),
+                "border_hover": QColor("#3b6c9f"),
+                "border_normal": QColor("#1d3149"),
+                "glow0": QColor(96, 165, 250, 150),
+                "glow1": QColor(45, 212, 191, 120),
+                "placeholder0": QColor("#152b45"),
+                "placeholder1": QColor("#0c1a2d"),
+                "placeholder2": QColor("#081321"),
+                "placeholder_pen": QColor(96, 150, 212, 110),
+                "placeholder_wave": QColor(122, 170, 228, 90),
+                "play_halo_pen": QColor(180, 224, 255, 170),
+                "play_halo_brush": QColor(26, 69, 120, 110),
+                "play_rim": QColor(220, 238, 255, 175),
+                "play_g0": QColor(68, 126, 196, 205),
+                "play_g1": QColor(19, 45, 79, 195),
+                "play_g2": QColor(7, 17, 31, 205),
+                "play_icon": QColor("#f5faff"),
+                "duration_fill": QColor(4, 10, 19, 212),
+                "duration_ink": QColor("#eef6ff"),
+                "check_border_sel": QColor("#9bd4ff"),
+                "check_border_unsel": QColor(196, 216, 240, 170),
+                "check_bg_sel": QColor("#2563eb"),
+                "check_bg_unsel": QColor(8, 17, 30, 180),
+                "check_mark": QColor("#ffffff"),
+                "name_ink": QColor("#f3f8ff"),
+                "meta_ink": QColor("#8ea4c0"),
+                "playpill0": QColor("#2563eb"),
+                "playpill1": QColor("#1993c9"),
+                "playpill_hover0": QColor("#3b78f4"),
+                "playpill_hover1": QColor("#29b4df"),
+                "playpill_border": QColor(130, 196, 255, 150),
+                "play_icon_text": QColor("#ffffff"),
+                "btn_fill": QColor(13, 28, 49, 225 if hovered else 195),
+                "btn_border": QColor(47, 82, 122, 210),
+                "btn_ink": QColor("#b8d4f4" if hovered else "#96b2d2"),
+            }
 
         # Soft drop shadow under the card.
         shadow_rect = QRectF(card).translated(0.0, 4.0)
@@ -1219,32 +2127,32 @@ class ClipCardDelegate(QStyledItemDelegate):
         card_path.addRoundedRect(card, 16.0, 16.0)
         background = QLinearGradient(card.topLeft(), card.bottomRight())
         if selected:
-            background.setColorAt(0.0, QColor("#15304f"))
-            background.setColorAt(0.55, QColor("#0f2138"))
-            background.setColorAt(1.0, QColor("#0b1729"))
+            background.setColorAt(0.0, colors["selected0"])
+            background.setColorAt(0.55, colors["selected1"])
+            background.setColorAt(1.0, colors["selected2"])
         elif hovered:
-            background.setColorAt(0.0, QColor("#122640"))
-            background.setColorAt(1.0, QColor("#0b182b"))
+            background.setColorAt(0.0, colors["hover0"])
+            background.setColorAt(1.0, colors["hover1"])
         else:
-            background.setColorAt(0.0, QColor("#101d31"))
-            background.setColorAt(1.0, QColor("#0a1423"))
+            background.setColorAt(0.0, colors["normal0"])
+            background.setColorAt(1.0, colors["normal1"])
         painter.fillPath(card_path, QBrush(background))
         if selected:
-            border_color = QColor("#5aa8ff")
+            border_color = colors["border_selected"]
             border_width = 1.8
         elif hovered:
-            border_color = QColor("#3b6c9f")
+            border_color = colors["border_hover"]
             border_width = 1.2
         else:
-            border_color = QColor("#1d3149")
+            border_color = colors["border_normal"]
             border_width = 1.0
         painter.setPen(QPen(border_color, border_width))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(card_path)
         if selected:
             glow = QLinearGradient(card.topLeft(), card.topRight())
-            glow.setColorAt(0.0, QColor(96, 165, 250, 150))
-            glow.setColorAt(1.0, QColor(45, 212, 191, 120))
+            glow.setColorAt(0.0, colors["glow0"])
+            glow.setColorAt(1.0, colors["glow1"])
             painter.setPen(QPen(QBrush(glow), 2.0))
             top_line = QPainterPath()
             top_line.moveTo(card.left() + 18.0, card.top() + 0.5)
@@ -1277,11 +2185,11 @@ class ClipCardDelegate(QStyledItemDelegate):
             painter.drawPixmap(x, y, scaled)
         else:
             placeholder = QLinearGradient(thumb.topLeft(), thumb.bottomRight())
-            placeholder.setColorAt(0.0, QColor("#152b45"))
-            placeholder.setColorAt(0.6, QColor("#0c1a2d"))
-            placeholder.setColorAt(1.0, QColor("#081321"))
+            placeholder.setColorAt(0.0, colors["placeholder0"])
+            placeholder.setColorAt(0.6, colors["placeholder1"])
+            placeholder.setColorAt(1.0, colors["placeholder2"])
             painter.fillRect(thumb, placeholder)
-            painter.setPen(QPen(QColor(96, 150, 212, 110), 1.4))
+            painter.setPen(QPen(colors["placeholder_pen"], 1.4))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             inner = thumb.adjusted(16, 16, -16, -16)
             painter.drawRoundedRect(inner, 10.0, 10.0)
@@ -1291,7 +2199,7 @@ class ClipCardDelegate(QStyledItemDelegate):
             wave.lineTo(inner.left() + 26, inner.center().y() + 11)
             wave.closeSubpath()
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(122, 170, 228, 90))
+            painter.setBrush(colors["placeholder_wave"])
             painter.drawPath(wave)
 
         # Soft scrim for badges and hover contrast.
@@ -1315,18 +2223,18 @@ class ClipCardDelegate(QStyledItemDelegate):
         # Centered frosted play badge.
         center = QPointF(thumb.center())
         if hovered:
-            painter.setPen(QPen(QColor(180, 224, 255, 170), 1.4))
-            painter.setBrush(QColor(26, 69, 120, 110))
+            painter.setPen(QPen(colors["play_halo_pen"], 1.4))
+            painter.setBrush(colors["play_halo_brush"])
             painter.drawEllipse(center, 30, 30)
-        painter.setPen(QPen(QColor(220, 238, 255, 175), 1.1))
+        painter.setPen(QPen(colors["play_rim"], 1.1))
         play_grad = QRadialGradient(QPointF(center.x() - 7, center.y() - 8), 40)
-        play_grad.setColorAt(0.0, QColor(68, 126, 196, 205))
-        play_grad.setColorAt(0.65, QColor(19, 45, 79, 195))
-        play_grad.setColorAt(1.0, QColor(7, 17, 31, 205))
+        play_grad.setColorAt(0.0, colors["play_g0"])
+        play_grad.setColorAt(0.65, colors["play_g1"])
+        play_grad.setColorAt(1.0, colors["play_g2"])
         painter.setBrush(QBrush(play_grad))
         painter.drawEllipse(center, 24, 24)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#f5faff"))
+        painter.setBrush(colors["play_icon"])
         painter.drawPolygon(
             QPolygonF(
                 [
@@ -1399,8 +2307,8 @@ class ClipCardDelegate(QStyledItemDelegate):
             )
             dur_path = QPainterPath()
             dur_path.addRoundedRect(dur_rect, 7.0, 7.0)
-            painter.fillPath(dur_path, QColor(4, 10, 19, 212))
-            painter.setPen(QColor("#eef6ff"))
+            painter.fillPath(dur_path, colors["duration_fill"])
+            painter.setPen(colors["duration_ink"])
             painter.drawText(dur_rect, Qt.AlignmentFlag.AlignCenter, duration)
         painter.restore()
 
@@ -1408,16 +2316,16 @@ class ClipCardDelegate(QStyledItemDelegate):
         check = geometry["check"]
         painter.setPen(
             QPen(
-                QColor("#9bd4ff") if selected else QColor(196, 216, 240, 170),
+                colors["check_border_sel"] if selected else colors["check_border_unsel"],
                 1.3,
             )
         )
         painter.setBrush(
-            QColor("#2563eb") if selected else QColor(8, 17, 30, 180)
+            colors["check_bg_sel"] if selected else colors["check_bg_unsel"]
         )
         painter.drawEllipse(check.adjusted(1, 1, -1, -1))
         if selected:
-            painter.setPen(QPen(QColor("#ffffff"), 1.8))
+            painter.setPen(QPen(colors["check_mark"], 1.8))
             painter.drawLine(
                 QPointF(check.center().x() - 4, check.center().y()),
                 QPointF(check.center().x() - 1, check.center().y() + 4),
@@ -1439,7 +2347,7 @@ class ClipCardDelegate(QStyledItemDelegate):
         name_font.setBold(True)
         painter.setFont(name_font)
         metrics = QFontMetrics(name_font)
-        painter.setPen(QColor("#f3f8ff"))
+        painter.setPen(colors["name_ink"])
         painter.drawText(
             name_rect.adjusted(0, 0, 0, 0),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -1455,7 +2363,7 @@ class ClipCardDelegate(QStyledItemDelegate):
         meta_font.setPointSizeF(max(8.0, meta_font.pointSizeF() - 0.8))
         painter.setFont(meta_font)
         meta_metrics = QFontMetrics(meta_font)
-        painter.setPen(QColor("#8ea4c0"))
+        painter.setPen(colors["meta_ink"])
         painter.drawText(
             meta_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -1468,20 +2376,20 @@ class ClipCardDelegate(QStyledItemDelegate):
         play_path.addRoundedRect(play_rect, play_rect.height() / 2, play_rect.height() / 2)
         play_gradient = QLinearGradient(play_rect.topLeft(), play_rect.topRight())
         if hovered:
-            play_gradient.setColorAt(0.0, QColor("#3b78f4"))
-            play_gradient.setColorAt(1.0, QColor("#29b4df"))
+            play_gradient.setColorAt(0.0, colors["playpill_hover0"])
+            play_gradient.setColorAt(1.0, colors["playpill_hover1"])
         else:
-            play_gradient.setColorAt(0.0, QColor("#2563eb"))
-            play_gradient.setColorAt(1.0, QColor("#1993c9"))
+            play_gradient.setColorAt(0.0, colors["playpill0"])
+            play_gradient.setColorAt(1.0, colors["playpill1"])
         painter.fillPath(play_path, QBrush(play_gradient))
-        painter.setPen(QPen(QColor(130, 196, 255, 150), 1.0))
+        painter.setPen(QPen(colors["playpill_border"], 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(play_path)
         play_font = QFont(option.font)
         play_font.setPointSizeF(max(8.0, play_font.pointSizeF() - 1.0))
         play_font.setBold(True)
         painter.setFont(play_font)
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(colors["play_icon_text"])
         painter.drawText(
             play_rect, Qt.AlignmentFlag.AlignCenter, "▶  Play"
         )
@@ -1501,9 +2409,9 @@ class ClipCardDelegate(QStyledItemDelegate):
                 border = QColor(251, 191, 36, 175)
                 ink = QColor("#fbbf24")
             else:
-                fill = QColor(13, 28, 49, 225 if hovered else 195)
-                border = QColor(47, 82, 122, 210)
-                ink = QColor("#b8d4f4" if hovered else "#96b2d2")
+                fill = colors["btn_fill"]
+                border = colors["btn_border"]
+                ink = colors["btn_ink"]
             painter.fillPath(button_path, QBrush(fill))
             painter.setPen(QPen(border, 1.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1520,20 +2428,7 @@ class ClipCardDelegate(QStyledItemDelegate):
         painter.restore()
 
 def apply_theme(app: QApplication) -> None:
+    """Create default theme templates and apply the active palette/stylesheet."""
+    ensure_theme_folder()
     app.setStyle("Fusion")
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor("#070c16"))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor("#eaf2ff"))
-    palette.setColor(QPalette.ColorRole.Base, QColor("#0a1423"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#0e1a2d"))
-    palette.setColor(QPalette.ColorRole.Text, QColor("#eaf2ff"))
-    palette.setColor(QPalette.ColorRole.Button, QColor("#101e33"))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#eaf2ff"))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#12243a"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#eff6ff"))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#687d99"))
-    app.setPalette(palette)
-    app.setStyleSheet(STYLESHEET)
+    _apply_current_theme(app)

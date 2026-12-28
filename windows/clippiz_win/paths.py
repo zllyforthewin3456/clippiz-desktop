@@ -53,6 +53,10 @@ def player_positions_file() -> Path:
     return data_dir() / "player_positions.json"
 
 
+def theme_dir() -> Path:
+    return data_dir() / "theme"
+
+
 def cache_dir() -> Path:
     return data_dir() / "cache"
 
@@ -82,6 +86,8 @@ def __getattr__(name: str):
         return default_clips_dir()
     if name == "CONFIG_FILE":
         return config_file()
+    if name == "THEME_DIR":
+        return theme_dir()
     if name == "FFMPEG":
         return "ffmpeg"
     if name == "FFPROBE":
