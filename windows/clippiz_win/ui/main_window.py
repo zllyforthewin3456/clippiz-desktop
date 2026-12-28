@@ -65,6 +65,25 @@ class _ThumbnailLoader(QRunnable):
         self.signals.ready.emit(str(self.clip_path), thumb)
 
 
+class _ClipCopySignals(QObject):
+    finished = Signal(object, str)
+
+
+class _ClipCopyJob(QRunnable):
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+        self.signals = _ClipCopySignals()
+
+    def run(self) -> None:
+        try:
+            prepared = share.prepare_mp4_for_paste(self.path)
+        except (share.ShareError, OSError, ValueError) as exc:
+            self.signals.finished.emit(None, str(exc))
+        else:
+            self.signals.finished.emit(prepared, "")
+
+
 class MainWindow(QMainWindow):
     HOTKEY_ID = 0x434C
 
@@ -92,6 +111,8 @@ class MainWindow(QMainWindow):
         self._thumb_icons: dict[str, QIcon] = {}
         self._thumb_pending: set[str] = set()
         self._thumb_loaders: list[_ThumbnailLoader] = []
+        self._copy_job: _ClipCopyJob | None = None
+        self._quit_after_copy = False
         self._foreground = winutil.ForegroundTracker()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
@@ -283,7 +304,7 @@ class MainWindow(QMainWindow):
     def _update_clip_buttons(self) -> None:
         has_clip = self._clip_list.currentItem() is not None
         self._play_btn.setEnabled(has_clip)
-        self._copy_btn.setEnabled(has_clip)
+        self._copy_btn.setEnabled(has_clip and self._copy_job is None)
         self._move_btn.setEnabled(has_clip)
         self._delete_btn.setEnabled(has_clip)
 
@@ -545,6 +566,7 @@ class MainWindow(QMainWindow):
         play_action = menu.addAction("Play")
         play_action.triggered.connect(self._play_selected)
         copy_action = menu.addAction("Copy clip to clipboard")
+        copy_action.setEnabled(self._copy_job is None)
         copy_action.triggered.connect(self._on_copy_clip)
         menu.addSeparator()
         move_action = menu.addAction("Move to category…")
@@ -555,22 +577,43 @@ class MainWindow(QMainWindow):
 
     def _on_copy_clip(self) -> None:
         clip = self._selected_clip()
-        if clip is None:
+        if clip is None or self._copy_job is not None:
             return
-        self._copy_btn.setEnabled(False)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        QApplication.processEvents()
+        job = _ClipCopyJob(clip.path)
+        job.signals.finished.connect(self._finish_copy_clip)
+        self._copy_job = job
+        self._update_clip_buttons()
+        self.statusBar().showMessage(f"Preparing {clip.name} for the clipboard…", 5000)
+        self._pool.start(job, 1)
+
+    def _finish_copy_clip(self, prepared: Path | None, error: str) -> None:
+        self._copy_job = None
+        self._update_clip_buttons()
+        quit_after = self._quit_after_copy
+        self._quit_after_copy = False
+        if prepared is None:
+            if not quit_after:
+                QMessageBox.warning(
+                    self,
+                    "Copy clip failed",
+                    error or "Could not prepare the clip.",
+                )
+            if quit_after:
+                self._quit_app()
+            return
         try:
-            prepared = share.share_clip_to_clipboard(clip.path)
+            share.copy_files_to_clipboard([prepared], hwnd=int(self.winId()))
         except share.ShareError as exc:
-            QMessageBox.warning(self, "Copy clip failed", str(exc))
+            if not quit_after:
+                QMessageBox.warning(self, "Copy clip failed", str(exc))
+            if quit_after:
+                self._quit_app()
             return
-        finally:
-            QApplication.restoreOverrideCursor()
-            self._update_clip_buttons()
         self.statusBar().showMessage(
             f"Copied clip to clipboard: {prepared.name}", 5000
         )
+        if quit_after:
+            self._quit_app()
 
     def _play_selected(self) -> None:
         clip = self._selected_clip()
@@ -839,6 +882,10 @@ class MainWindow(QMainWindow):
 
     def _quit_app(self) -> None:
         if self._really_quit:
+            return
+        if self._copy_job is not None:
+            self._quit_after_copy = True
+            self.statusBar().showMessage("Clippiz will quit once clip conversion finishes.")
             return
         self._really_quit = True
         self._teardown_hotkey()

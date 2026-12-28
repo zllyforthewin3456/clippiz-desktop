@@ -117,14 +117,18 @@ class ShareTests(unittest.TestCase):
                 self.root / "missing.mp4", share_dir=self.share_dir
             )
 
-    def test_clipboard_copy_validates_platform_and_files(self) -> None:
+    def test_clipboard_copy_validates_platform_files_and_hwnd(self) -> None:
         with self.assertRaises(share.ShareError):
-            share.copy_files_to_clipboard([self.root / "missing.mp4"])
+            share.copy_files_to_clipboard([self.root / "missing.mp4"], hwnd=1)
         clip = self.root / "clip.mp4"
         clip.write_bytes(b"mp4")
+        with mock.patch.object(share.winutil, "IS_WINDOWS", True):
+            with self.assertRaises(share.ShareError) as ctx:
+                share.copy_files_to_clipboard([clip], hwnd=0)
+        self.assertIn("window", str(ctx.exception))
         with mock.patch.object(share.winutil, "IS_WINDOWS", False):
             with self.assertRaises(share.ShareError) as ctx:
-                share.copy_files_to_clipboard([clip])
+                share.copy_files_to_clipboard([clip], hwnd=1)
         self.assertIn("Windows", str(ctx.exception))
 
     @unittest.skipUnless(winutil.IS_WINDOWS, "Windows clipboard only")
@@ -132,12 +136,25 @@ class ShareTests(unittest.TestCase):
         import ctypes
         from ctypes import wintypes
 
-        clip = self.root / "clip with spaces.mp4"
-        clip.write_bytes(b"mp4")
-        share.copy_files_to_clipboard([clip])
-
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            wintypes.HMENU,
+            wintypes.HINSTANCE,
+            wintypes.LPVOID,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.DestroyWindow.restype = wintypes.BOOL
         user32.OpenClipboard.argtypes = [wintypes.HWND]
         user32.OpenClipboard.restype = wintypes.BOOL
         user32.GetClipboardData.argtypes = [wintypes.UINT]
@@ -148,6 +165,17 @@ class ShareTests(unittest.TestCase):
         kernel32.GlobalLock.restype = ctypes.c_void_p
         kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
         kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+        clip = self.root / "clip with spaces.mp4"
+        clip.write_bytes(b"mp4")
+        hwnd = user32.CreateWindowExW(
+            0, "STATIC", "clippiz-test", 0, 0, 0, 0, 0, None, None, None, None
+        )
+        self.assertTrue(hwnd)
+        try:
+            share.copy_files_to_clipboard([clip], hwnd=int(hwnd))
+        finally:
+            user32.DestroyWindow(hwnd)
         self.assertTrue(user32.OpenClipboard(None))
         try:
             handle = user32.GetClipboardData(share.CF_HDROP)
@@ -166,19 +194,6 @@ class ShareTests(unittest.TestCase):
                 kernel32.GlobalUnlock(handle)
         finally:
             user32.CloseClipboard()
-
-    def test_share_clip_prepares_then_copies(self) -> None:
-        clip = self.root / "clip.mp4"
-        clip.write_bytes(b"mp4")
-        copied: list[list[Path]] = []
-        with mock.patch.object(
-            share,
-            "copy_files_to_clipboard",
-            side_effect=lambda files: copied.append(list(files)),
-        ):
-            result = share.share_clip_to_clipboard(clip, share_dir=self.share_dir)
-        self.assertEqual(result, clip)
-        self.assertEqual(copied, [[clip]])
 
 
 if __name__ == "__main__":

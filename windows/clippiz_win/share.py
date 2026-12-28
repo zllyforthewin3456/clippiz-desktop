@@ -234,7 +234,7 @@ def dropfiles_payload(file_paths: list[Path | str]) -> bytes:
     return header + wide
 
 
-def copy_files_to_clipboard(file_paths: list[Path | str]) -> None:
+def copy_files_to_clipboard(file_paths: list[Path | str], *, hwnd: int) -> None:
     """Put one or more files on the Windows clipboard as CF_HDROP."""
     paths_list = [Path(item) for item in file_paths]
     if not paths_list:
@@ -245,6 +245,8 @@ def copy_files_to_clipboard(file_paths: list[Path | str]) -> None:
     payload = dropfiles_payload(paths_list)
     if not winutil.IS_WINDOWS:
         raise ShareError("File clipboard sharing is only available on Windows")
+    if not hwnd:
+        raise ShareError("Could not find the Clippiz window for clipboard sharing.")
     import ctypes
     from ctypes import wintypes
 
@@ -267,10 +269,12 @@ def copy_files_to_clipboard(file_paths: list[Path | str]) -> None:
     kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
     kernel32.GlobalFree.restype = ctypes.c_void_p
 
+    # EmptyClipboard needs a window owner for SetClipboardData to succeed.
+    # Retry briefly because other apps can hold the clipboard open.
     opened = False
     deadline = time.monotonic() + 1.0
     while time.monotonic() < deadline:
-        if user32.OpenClipboard(None):
+        if user32.OpenClipboard(hwnd):
             opened = True
             break
         time.sleep(0.05)
@@ -295,23 +299,3 @@ def copy_files_to_clipboard(file_paths: list[Path | str]) -> None:
             raise ShareError("Could not place the clip on the Windows clipboard.")
     finally:
         user32.CloseClipboard()
-
-
-def share_clip_to_clipboard(
-    clip_path: Path | str,
-    *,
-    share_dir: Path | str | None = None,
-    timeout: float = DEFAULT_CONVERT_TIMEOUT,
-    run_command: Callable[..., Any] | None = None,
-    ffmpeg_finder: Callable[[str], Path | None] | None = None,
-) -> Path:
-    """Prepare *clip_path* as MP4 and copy it to the Windows clipboard."""
-    prepared = prepare_mp4_for_paste(
-        clip_path,
-        share_dir=share_dir,
-        timeout=timeout,
-        run_command=run_command,
-        ffmpeg_finder=ffmpeg_finder,
-    )
-    copy_files_to_clipboard([prepared])
-    return prepared

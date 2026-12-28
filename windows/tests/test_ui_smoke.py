@@ -112,14 +112,27 @@ class UiSmokeTests(unittest.TestCase):
             from clippiz_win.ui import main_window as main_window_module
 
             selected = window._selected_clip()
-            with mock.patch.object(
-                main_window_module.share,
-                "share_clip_to_clipboard",
-                return_value=selected.path,
-            ) as copy_mock:
+            with (
+                mock.patch.object(
+                    main_window_module.share,
+                    "prepare_mp4_for_paste",
+                    return_value=selected.path,
+                ) as prepare_mock,
+                mock.patch.object(
+                    main_window_module.share, "copy_files_to_clipboard"
+                ) as copy_mock,
+                mock.patch.object(
+                    window._pool, "start", side_effect=lambda job, *args: job.run()
+                ),
+            ):
                 window._on_copy_clip()
-            copy_mock.assert_called_once_with(selected.path)
+            prepare_mock.assert_called_once_with(selected.path)
+            copy_mock.assert_called_once()
+            args, kwargs = copy_mock.call_args
+            self.assertEqual(args[0], [selected.path])
+            self.assertEqual(kwargs["hwnd"], int(window.winId()))
             self.assertIn("Copied clip to clipboard", window.statusBar().currentMessage())
+            self.assertTrue(window._copy_btn.isEnabled())
             window._really_quit = True
             window.close()
             window.deleteLater()
