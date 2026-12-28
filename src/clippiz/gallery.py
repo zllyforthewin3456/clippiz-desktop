@@ -503,6 +503,38 @@ _CSS = b"""
     color: #e2eefc;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
+.heading-action {
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-weight: 600;
+    color: #dbe8f8;
+}
+.category-sections {
+    background-color: transparent;
+}
+.category-section {
+    background-color: transparent;
+}
+.category-section-header {
+    padding: 2px 0 1px 1px;
+}
+.category-section-title {
+    background-color: #eef4fc;
+    color: #0a1018;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-weight: 800;
+    font-size: 0.80em;
+}
+.category-section-count {
+    color: rgba(219, 231, 245, 0.58);
+    font-size: 0.78em;
+    font-weight: 600;
+}
+.category-section-drop .category-section-title {
+    background-color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(90, 155, 230, 0.80);
+}
 .filter-bar {
     background-color: rgba(11, 18, 28, 0.72);
     border: 1px solid #1a2a3f;
@@ -1146,6 +1178,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._clip_sig: Any = None
         self._dialog_win = None
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
+        self._section_headers: dict[str, Gtk.Box] = {}
+        self._section_flows: dict[str, Gtk.FlowBox] = {}
+        self._category_filter_values: list[str] = [ALL_CATEGORY]
+        self._syncing_category_dropdown = False
         self._meta_cache: dict[tuple[str, int, int], tuple[Optional[float], Optional[Path]]] = {}
         self._pending_jobs: set[tuple[str, int, int]] = set()
         self._thumb_sem = threading.Semaphore(2)
@@ -1309,6 +1345,62 @@ class GalleryWindow(Adw.ApplicationWindow):
         count_spacer = Gtk.Box()
         count_spacer.set_hexpand(True)
         library_heading.append(count_spacer)
+
+        heading_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        heading_actions.set_valign(Gtk.Align.CENTER)
+
+        self._new_category_btn = Gtk.Button()
+        self._new_category_btn.add_css_class("flat")
+        self._new_category_btn.add_css_class("heading-action")
+        new_cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        new_cat_icon = Gtk.Image.new_from_icon_name("list-add-symbolic")
+        new_cat_icon.set_pixel_size(14)
+        new_cat_box.append(new_cat_icon)
+        new_cat_box.append(Gtk.Label(label="New category"))
+        self._new_category_btn.set_child(new_cat_box)
+        self._new_category_btn.set_tooltip_text(
+            "Create a category for organizing clips"
+        )
+        self._new_category_btn.connect(
+            "clicked", lambda *_: self._prompt_new_category()
+        )
+        heading_actions.append(self._new_category_btn)
+
+        self._style_category_btn = Gtk.Button(label="Style")
+        self._style_category_btn.add_css_class("flat")
+        self._style_category_btn.add_css_class("heading-action")
+        self._style_category_btn.set_tooltip_text(
+            "Choose a color and icon for the selected category"
+        )
+        self._style_category_btn.set_visible(False)
+        self._style_category_btn.connect(
+            "clicked", lambda *_: self._prompt_style_category()
+        )
+        heading_actions.append(self._style_category_btn)
+
+        self._rename_category_btn = Gtk.Button(label="Rename")
+        self._rename_category_btn.add_css_class("flat")
+        self._rename_category_btn.add_css_class("heading-action")
+        self._rename_category_btn.set_tooltip_text("Rename the selected category")
+        self._rename_category_btn.set_visible(False)
+        self._rename_category_btn.connect(
+            "clicked", lambda *_: self._prompt_rename_category()
+        )
+        heading_actions.append(self._rename_category_btn)
+
+        self._delete_category_btn = Gtk.Button(label="Delete")
+        self._delete_category_btn.add_css_class("flat")
+        self._delete_category_btn.add_css_class("heading-action")
+        self._delete_category_btn.set_tooltip_text(
+            "Delete the selected category (clips move to Uncategorized)"
+        )
+        self._delete_category_btn.set_visible(False)
+        self._delete_category_btn.connect(
+            "clicked", lambda *_: self._prompt_delete_category()
+        )
+        heading_actions.append(self._delete_category_btn)
+        library_heading.append(heading_actions)
+
         self._clip_count_label = Gtk.Label(label="0 clips")
         self._clip_count_label.add_css_class("library-count")
         self._clip_count_label.set_valign(Gtk.Align.CENTER)
@@ -1324,78 +1416,22 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._storage_warning_label.set_margin_bottom(4)
         self._storage_warning_label.set_visible(False)
 
-        # Category filter chips + New category button.
-        category_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        category_wrap.set_margin_start(20)
-        category_wrap.set_margin_end(20)
-        category_wrap.set_margin_bottom(6)
-        self._category_chips = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-        )
-        category_scroller = Gtk.ScrolledWindow()
-        category_scroller.set_policy(
-            Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER
-        )
-        category_scroller.set_propagate_natural_height(True)
-        category_scroller.set_min_content_height(38)
-        category_scroller.set_max_content_height(46)
-        category_scroller.set_hexpand(True)
-        category_scroller.set_child(self._category_chips)
-        category_wrap.append(category_scroller)
-
-        self._new_category_btn = Gtk.Button()
-        self._new_category_btn.add_css_class("category-chip")
-        new_cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        new_cat_icon = Gtk.Image.new_from_icon_name("list-add-symbolic")
-        new_cat_icon.set_pixel_size(14)
-        new_cat_box.append(new_cat_icon)
-        new_cat_box.append(Gtk.Label(label="New category"))
-        self._new_category_btn.set_child(new_cat_box)
-        self._new_category_btn.set_tooltip_text(
-            "Create a category for organizing clips"
-        )
-        self._new_category_btn.connect(
-            "clicked", lambda *_: self._prompt_new_category()
-        )
-        category_wrap.append(self._new_category_btn)
-
-        self._style_category_btn = Gtk.Button(label="Style")
-        self._style_category_btn.add_css_class("flat")
-        self._style_category_btn.set_tooltip_text(
-            "Choose a color and icon for the selected category"
-        )
-        self._style_category_btn.set_visible(False)
-        self._style_category_btn.connect(
-            "clicked", lambda *_: self._prompt_style_category()
-        )
-        category_wrap.append(self._style_category_btn)
-
-        self._rename_category_btn = Gtk.Button(label="Rename")
-        self._rename_category_btn.add_css_class("flat")
-        self._rename_category_btn.set_tooltip_text("Rename the selected category")
-        self._rename_category_btn.set_visible(False)
-        self._rename_category_btn.connect(
-            "clicked", lambda *_: self._prompt_rename_category()
-        )
-        category_wrap.append(self._rename_category_btn)
-
-        self._delete_category_btn = Gtk.Button(label="Delete")
-        self._delete_category_btn.add_css_class("flat")
-        self._delete_category_btn.set_tooltip_text(
-            "Delete the selected category (clips move to Uncategorized)"
-        )
-        self._delete_category_btn.set_visible(False)
-        self._delete_category_btn.connect(
-            "clicked", lambda *_: self._prompt_delete_category()
-        )
-        category_wrap.append(self._delete_category_btn)
-
         # Search and sort row.
         filter_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         filter_wrap.add_css_class("filter-bar")
         filter_wrap.set_margin_start(22)
         filter_wrap.set_margin_end(22)
         filter_wrap.set_margin_bottom(8)
+        category_label = Gtk.Label(label="CATEGORY")
+        category_label.add_css_class("filter-label")
+        filter_wrap.append(category_label)
+        self._category_dropdown = Gtk.DropDown.new_from_strings(["All clips"])
+        self._category_dropdown.set_size_request(150, -1)
+        self._category_dropdown.set_tooltip_text("Filter clips by category")
+        self._category_dropdown.connect(
+            "notify::selected", self._on_category_filter_changed
+        )
+        filter_wrap.append(self._category_dropdown)
         self._search_entry = Gtk.SearchEntry()
         self._search_entry.set_placeholder_text("Search clips by name or category")
         self._search_entry.set_hexpand(True)
@@ -1486,25 +1522,20 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._empty_page.set_child(empty_btn)
         self._stack.add_named(self._empty_page, "empty")
 
-        self._flow = Gtk.FlowBox()
-        self._flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        self._flow.set_homogeneous(True)
-        self._flow.set_min_children_per_line(1)
-        self._flow.set_max_children_per_line(6)
-        self._flow.set_valign(Gtk.Align.START)
-        self._flow.set_halign(Gtk.Align.FILL)
-        self._flow.set_row_spacing(4)
-        self._flow.set_column_spacing(4)
-        self._flow.set_margin_top(6)
-        self._flow.set_margin_bottom(16)
-        self._flow.set_margin_start(22)
-        self._flow.set_margin_end(22)
+        self._sections_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=14
+        )
+        self._sections_box.add_css_class("category-sections")
+        self._sections_box.set_margin_top(6)
+        self._sections_box.set_margin_bottom(16)
+        self._sections_box.set_margin_start(22)
+        self._sections_box.set_margin_end(22)
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_child(self._flow)
         scroller.set_vexpand(True)
         scroller.set_hexpand(True)
+        scroller.set_child(self._sections_box)
         self._stack.add_named(scroller, "clips")
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1512,7 +1543,6 @@ class GalleryWindow(Adw.ApplicationWindow):
         content.append(self._hotkey_banner)
         content.append(library_heading)
         content.append(self._storage_warning_label)
-        content.append(category_wrap)
         content.append(filter_wrap)
         content.append(self._selection_bar)
         content.append(self._stack)
@@ -1806,12 +1836,6 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._rebuild_cards()
 
     def _rebuild_category_bar(self) -> None:
-        child = self._category_chips.get_first_child()
-        while child is not None:
-            next_child = child.get_next_sibling()
-            self._category_chips.remove(child)
-            child = next_child
-
         total = len(self._all_clips)
         uncategorized = sum(1 for c in self._all_clips if not c.category)
         favorite_count = sum(1 for c in self._all_clips if self._is_favorite(c))
@@ -1820,62 +1844,42 @@ class GalleryWindow(Adw.ApplicationWindow):
             if clip.category in category_counts:
                 category_counts[clip.category] += 1
 
-        chips: list[tuple[str, str, int, str, Optional[str]]] = [
-            (ALL_CATEGORY, "All clips", total, "view-grid-symbolic", None),
-            ("", "Uncategorized", uncategorized, "folder-symbolic", "gray"),
-            (FAVORITES_CATEGORY, "★ Favorites", favorite_count, "starred-symbolic", "orange"),
+        entries: list[tuple[str, str, int]] = [
+            (ALL_CATEGORY, "All clips", total),
+            ("", "Uncategorized", uncategorized),
+            (FAVORITES_CATEGORY, "★ Favorites", favorite_count),
         ]
         for name in self._categories:
-            color_key, icon_key = categories.category_style(
-                self._category_meta, name
-            )
-            chips.append(
-                (
-                    name,
-                    name,
-                    category_counts.get(name, 0),
-                    categories.category_icon_name(icon_key),
-                    color_key,
-                )
-            )
-
-        for value, label, count, icon_name, color_key in chips:
-            button = Gtk.Button()
-            button.add_css_class("category-chip")
-            if value == self._active_category:
-                button.add_css_class("category-chip-active")
-            chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            icon = Gtk.Image.new_from_icon_name(icon_name)
-            icon.set_pixel_size(14)
-            if color_key:
-                icon.add_css_class(f"cat-fg-{color_key}")
-            chip_label = Gtk.Label(label=f"{label}  {count}")
-            chip_box.append(icon)
-            chip_box.append(chip_label)
-            button.set_child(chip_box)
-            button._chip_category = value
-            button._chip_label = chip_label
-            button._chip_text = label
-            if value not in (ALL_CATEGORY, FAVORITES_CATEGORY):
-                self._attach_category_drop_target(button, value)
-                button.set_tooltip_text(
-                    f"Show {label or 'Uncategorized'} ({count}) — "
-                    "drop clips here to move them"
-                )
-            else:
-                button.set_tooltip_text(
-                    f"Show {'all clips' if value == ALL_CATEGORY else label} ({count})"
-                )
-            button.connect(
-                "clicked",
-                lambda _button, selected=value: self._select_category(selected),
-            )
-            self._category_chips.append(button)
+            entries.append((name, name, category_counts.get(name, 0)))
+        self._category_filter_values = [value for value, _label, _count in entries]
+        labels = [f"{label}  ({count})" for _value, label, count in entries]
+        try:
+            active_index = self._category_filter_values.index(self._active_category)
+        except ValueError:
+            active_index = 0
+        self._syncing_category_dropdown = True
+        try:
+            self._category_dropdown.set_model(Gtk.StringList.new(labels))
+            self._category_dropdown.set_selected(active_index)
+        finally:
+            self._syncing_category_dropdown = False
 
         editable = self._active_category in self._categories
         self._style_category_btn.set_visible(editable)
         self._rename_category_btn.set_visible(editable)
         self._delete_category_btn.set_visible(editable)
+
+    def _on_category_filter_changed(
+        self, dropdown: Gtk.DropDown, *_args: Any
+    ) -> None:
+        if self._syncing_category_dropdown:
+            return
+        try:
+            index = int(dropdown.get_selected())
+        except (TypeError, ValueError):
+            return
+        if 0 <= index < len(self._category_filter_values):
+            self._select_category(self._category_filter_values[index])
 
     def _select_category(self, value: str) -> None:
         if value == self._active_category:
@@ -1983,13 +1987,27 @@ class GalleryWindow(Adw.ApplicationWindow):
             card.set_selected(False)
         self._update_selection_ui()
 
+    def _make_clip_flow(self) -> Gtk.FlowBox:
+        flow = Gtk.FlowBox()
+        flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        flow.set_homogeneous(True)
+        flow.set_min_children_per_line(1)
+        flow.set_max_children_per_line(6)
+        flow.set_valign(Gtk.Align.START)
+        flow.set_halign(Gtk.Align.FILL)
+        flow.set_row_spacing(4)
+        flow.set_column_spacing(4)
+        return flow
+
     def _rebuild_cards(self) -> None:
         previous_keys = set(self._cards_by_key)
         self._cards_by_key = {}
-        child = self._flow.get_first_child()
+        self._section_headers = {}
+        self._section_flows = {}
+        child = self._sections_box.get_first_child()
         while child is not None:
             next_child = child.get_next_sibling()
-            self._flow.remove(child)
+            self._sections_box.remove(child)
             child = next_child
 
         if not self._clips:
@@ -2016,24 +2034,90 @@ class GalleryWindow(Adw.ApplicationWindow):
             return
         self._stack.set_visible_child_name("clips")
 
-        for index, clip in enumerate(self._clips):
-            key = clip.cache_key()
-            card = _ClipCard(self, clip)
-            self._cards_by_key[key] = card
-            cached = self._meta_cache.get(key)
-            if cached is not None:
-                card.set_meta(cached[0], cached[1])
+        groups: dict[str, list[Clip]] = {}
+        for clip in self._clips:
+            groups.setdefault(clip.category or "", []).append(clip)
+        if self._active_category in (ALL_CATEGORY, FAVORITES_CATEGORY):
+            ordered = [name for name in self._categories if name in groups]
+            ordered.extend(key for key in groups if key not in ordered)
+        else:
+            ordered = list(groups)
+
+        delay_index = 0
+        for category in ordered:
+            group_clips = groups[category]
+            section = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=5
+            )
+            section.add_css_class("category-section")
+            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            header.add_css_class("category-section-header")
+            if category:
+                color_key, icon_key = categories.category_style(
+                    self._category_meta, category
+                )
+                icon_name = categories.category_icon_name(icon_key)
             else:
-                self._schedule_meta_job(clip, key)
-            self._flow.insert(card.child, -1)
-            if key in previous_keys:
-                card.reveal()
-            else:
-                delay_ms = min(index * 45, 270) if _animations_enabled() else 0
-                GLib.timeout_add(delay_ms, self._reveal_card, card)
+                color_key, icon_name = "gray", "folder-symbolic"
+            icon = Gtk.Image.new_from_icon_name(icon_name)
+            icon.set_pixel_size(13)
+            if color_key:
+                icon.add_css_class(f"cat-fg-{color_key}")
+            title = Gtk.Label(label=category or "Uncategorized")
+            title.add_css_class("category-section-title")
+            title.set_tooltip_text(
+                f"Drop clips here or click to filter {category or 'Uncategorized'}"
+            )
+            count_label = Gtk.Label(
+                label=f"{len(group_clips)} clip"
+                + ("" if len(group_clips) == 1 else "s")
+            )
+            count_label.add_css_class("category-section-count")
+            header.append(icon)
+            header.append(title)
+            header.append(count_label)
+            header._section_category = category
+            header._section_title = title
+            header._section_icon = icon
+            click = Gtk.GestureClick()
+            click.set_button(1)
+            click.connect(
+                "released",
+                lambda _g, _n, _x, _y, cat=category: self._select_category(cat),
+            )
+            header.add_controller(click)
+            if category == "" or category in self._categories:
+                self._attach_category_drop_target(header, category)
+            section.append(header)
+
+            flow = self._make_clip_flow()
+            for clip in group_clips:
+                key = clip.cache_key()
+                card = _ClipCard(self, clip)
+                self._cards_by_key[key] = card
+                cached = self._meta_cache.get(key)
+                if cached is not None:
+                    card.set_meta(cached[0], cached[1])
+                else:
+                    self._schedule_meta_job(clip, key)
+                flow.insert(card.child, -1)
+                if key in previous_keys:
+                    card.reveal()
+                else:
+                    delay_ms = (
+                        min(delay_index * 45, 270)
+                        if _animations_enabled()
+                        else 0
+                    )
+                    GLib.timeout_add(delay_ms, self._reveal_card, card)
+                delay_index += 1
+            section.append(flow)
+            self._sections_box.append(section)
+            self._section_headers[category] = header
+            self._section_flows[category] = flow
 
     def _reveal_card(self, card: _ClipCard) -> bool:
-        if not self._closed and card.child.get_parent() is self._flow:
+        if not self._closed and self._cards_by_key.get(card.clip.cache_key()) is card:
             card.reveal()
         return GLib.SOURCE_REMOVE
 
@@ -2696,27 +2780,27 @@ class GalleryWindow(Adw.ApplicationWindow):
         return Gdk.ContentProvider.new_for_value(GObject.Value(str, payload))
 
     def _attach_category_drop_target(
-        self, button: Gtk.Button, category: str
+        self, widget: Gtk.Widget, category: str
     ) -> None:
         target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
 
         def on_enter(_target: Gtk.DropTarget, _x: float, _y: float) -> Gdk.DragAction:
-            button.add_css_class("category-chip-drop")
+            widget.add_css_class("category-section-drop")
             return Gdk.DragAction.MOVE
 
         def on_leave(_target: Gtk.DropTarget) -> None:
-            button.remove_css_class("category-chip-drop")
+            widget.remove_css_class("category-section-drop")
 
         def on_drop(
             _target: Gtk.DropTarget, value: str, _x: float, _y: float
         ) -> bool:
-            button.remove_css_class("category-chip-drop")
+            widget.remove_css_class("category-section-drop")
             return self._handle_clip_drop(category, value)
 
         target.connect("enter", on_enter)
         target.connect("leave", on_leave)
         target.connect("drop", on_drop)
-        button.add_controller(target)
+        widget.add_controller(target)
 
     def _handle_clip_drop(self, category: str, payload: object) -> bool:
         if not isinstance(payload, str) or "\x00" in payload or len(payload) > 200000:
