@@ -20,7 +20,17 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, config, gsr, niri, paths, sounds, window_capture
+from . import (
+    __version__,
+    app_intelligence,
+    config,
+    gsr,
+    maintenance,
+    niri,
+    paths,
+    sounds,
+    window_capture,
+)
 
 log = logging.getLogger("clippiz.daemon")
 
@@ -39,6 +49,36 @@ _STARTUP_ERROR_MARKERS = (
 )
 
 
+def _clip_notification_args(
+    notify: str, path: Path, *, size: str = "", error: str | None = None
+) -> list[str]:
+    if error:
+        return [
+            notify,
+            "-a",
+            "Clippiz",
+            "-u",
+            "critical",
+            "-i",
+            "dialog-error",
+            "Clippiz — clip not saved",
+            error[:400],
+        ]
+    return [
+        notify,
+        "-a",
+        "Clippiz",
+        "-i",
+        "video-x-generic",
+        "-t",
+        "6000",
+        "-A",
+        "default=Open clip",
+        "Clip saved",
+        f"{path.name}{size}",
+    ]
+
+
 def notify_clip(path: str | Path, *, error: str | None = None) -> None:
     """Desktop notification via notify-send (best effort, never raises)."""
     notify = shutil.which("notify-send")
@@ -46,22 +86,105 @@ def notify_clip(path: str | Path, *, error: str | None = None) -> None:
         return
     path = Path(path)
     if error:
-        args = [notify, "-a", "Clippiz", "-u", "critical", "-i", "dialog-error",
-                "Clippiz — clip not saved", error[:400]]
-    else:
-        size = ""
+        args = _clip_notification_args(notify, path, error=error)
         try:
-            bytes_size = path.stat().st_size
-            size = f" · {bytes_size / (1024 * 1024):.1f} MB"
-        except OSError:
+            subprocess.run(
+                args,
+                timeout=3,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
             pass
-        args = [notify, "-a", "Clippiz", "-i", "video-x-generic",
-                "Clip saved", f"{path.name}{size}"]
+        return
+    size = ""
     try:
-        subprocess.run(args, timeout=3, check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        bytes_size = path.stat().st_size
+        size = f" · {bytes_size / (1024 * 1024):.1f} MB"
+    except OSError:
         pass
+    args = _clip_notification_args(notify, path, size=size)
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except OSError:
+        return
+
+    def waiter() -> None:
+        action = ""
+        try:
+            action, _stderr = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if str(action or "").strip() == "default":
+            opener = shutil.which("xdg-open")
+            if not opener:
+                return
+            try:
+                child = subprocess.Popen(
+                    [opener, str(path)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+                threading.Thread(
+                    target=child.wait, daemon=True, name="bm-notify-open-wait"
+                ).start()
+            except OSError:
+                pass
+
+    threading.Thread(target=waiter, daemon=True, name="bm-notify-wait").start()
+
+
+def gallery_process_matches(
+    args: list[str],
+    proc_cwd: str | None,
+    proc_root: str | None,
+    entry: str,
+    root: str,
+    package_root: str,
+) -> bool:
+    """Return True when a /proc entry is a gallery process for this install."""
+    if not args:
+        return False
+    entry_idx = None
+    for idx, arg in enumerate(args):
+        try:
+            candidate = arg
+            if not os.path.isabs(candidate) and proc_cwd:
+                candidate = os.path.join(proc_cwd, candidate)
+            if os.path.realpath(candidate) == entry:
+                entry_idx = idx
+                break
+        except (OSError, ValueError):
+            continue
+    if entry_idx is None:
+        return False
+    rest = args[entry_idx + 1 :]
+    if rest and rest[0] != "gui":
+        return False
+    if proc_root:
+        try:
+            return os.path.realpath(proc_root) == root
+        except (OSError, ValueError):
+            return False
+    # No CLIPPIZ_ROOT override: only accept the default install root where the
+    # package's code root and writable data root are the same directory.
+    return package_root == root
 
 
 class CaptureDaemon:
@@ -98,8 +221,117 @@ class CaptureDaemon:
         self._window_bound_generation: int | None = None
         self._window_bind_pending_generation: int | None = None
         self._window_check_at = 0.0
+        self._active_profile: dict | None = None
+        self._active_profile_key = ""
+        self._profile_candidate_key = ""
+        self._profile_candidate_since = 0.0
+        self._profile_check_at = 0.0
+        self._effective_cfg: dict = self.cfg
+        self._last_context_window: window_capture.WindowInfo | None = None
+        self._run_storage_maintenance("startup")
 
     # ---------- helpers ----------
+
+    def _profiles_enabled(self) -> bool:
+        return bool(self.cfg.get("app_profiles_enabled", True)) and bool(
+            self.cfg.get("app_profiles")
+        )
+
+    def _context_tracking_enabled(self) -> bool:
+        return (
+            self._profiles_enabled()
+            or bool(self.cfg.get("auto_categorize"))
+            or bool(self.cfg.get("clip_name_template"))
+        )
+
+    def _query_context_window(
+        self, timeout: float = 1.0
+    ) -> tuple[window_capture.WindowInfo | None, bool]:
+        """Return (context_window, query_ok).
+
+        ``query_ok`` is False when niri failed, so callers can avoid treating a
+        transient lookup failure as "no matching app" (which would restart
+        capture back to global settings). Specific App/Game capture always uses
+        its stable captured target.
+        """
+        with self._state_lock:
+            mode = self.cfg.get("capture_mode", "fullscreen")
+            target = self._window_target if mode == "window" else None
+            if target is not None:
+                return target, True
+        try:
+            window, ok = window_capture.query_focused_window(timeout=timeout)
+        except Exception:  # noqa: BLE001 - context lookup is best effort
+            return None, False
+        if not ok:
+            return None, False
+        if window is None:
+            return None, True
+        if app_intelligence.is_self_window(window):
+            with self._state_lock:
+                last = self._last_context_window
+            if last is not None:
+                return last, True
+            try:
+                windows = window_capture.list_windows(timeout=timeout)
+            except Exception:  # noqa: BLE001
+                return None, True
+            other = [
+                candidate
+                for candidate in windows
+                if not app_intelligence.is_self_window(candidate)
+            ]
+            if not other:
+                return None, True
+            recent = max(
+                other, key=lambda item: (item.focus_timestamp, item.id)
+            )
+            with self._state_lock:
+                self._last_context_window = recent
+            return recent, True
+        with self._state_lock:
+            self._last_context_window = window
+        return window, True
+
+    def _current_context_window(
+        self, timeout: float = 1.0
+    ) -> window_capture.WindowInfo | None:
+        """Window used for profiles/naming/categories at this moment."""
+        window, ok = self._query_context_window(timeout=timeout)
+        if ok:
+            return window
+        with self._state_lock:
+            return self._last_context_window
+
+    def _match_app_profile(
+        self, window: window_capture.WindowInfo | None
+    ) -> dict | None:
+        if not self._profiles_enabled():
+            return None
+        return app_intelligence.find_profile(
+            window,
+            self.cfg.get("app_profiles") or [],
+            enabled=bool(self.cfg.get("app_profiles_enabled", True)),
+        )
+
+    def _run_storage_maintenance(self, reason: str) -> list[Path]:
+        """Apply clip retention and log low-disk warnings (best effort)."""
+        try:
+            removed = maintenance.enforce_retention(self.cfg)
+        except Exception:  # noqa: BLE001 - cleanup must never break capture
+            log.exception("Storage retention failed (%s)", reason)
+            removed = []
+        if removed:
+            log.info(
+                "Retention (%s) deleted %d clip(s): %s",
+                reason,
+                len(removed),
+                ", ".join(p.name for p in removed[:5]),
+            )
+        warning = maintenance.disk_space_warning(self.cfg)
+        if warning:
+            log.warning("Storage (%s): %s", reason, warning)
+        return removed
 
     def _set_state(self, state: str, message: str, last_error: str | None = None) -> None:
         with self._state_lock:
@@ -126,6 +358,10 @@ class CaptureDaemon:
             tray = TrayService(
                 on_activate=self._open_gallery,
                 on_quit=self._quit_from_tray,
+                on_save=self._save_from_tray,
+                on_toggle_capture=self._toggle_capture_from_tray,
+                on_save_seconds=self._save_seconds_from_tray,
+                on_open_folder=self._open_clips_folder_from_tray,
             )
             with self._state_lock:
                 state = self._state
@@ -153,7 +389,11 @@ class CaptureDaemon:
                     message = (
                         f"Capturing {window_capture.window_label(self._window_target)}"
                     )
+                last_name = ""
+                if self._last_clip and self._last_clip.get("path"):
+                    last_name = Path(str(self._last_clip["path"])).name
             tray.set_capture_state(state, message)
+            tray.set_last_clip(last_name)
         except Exception:  # noqa: BLE001 - never break capture
             pass
 
@@ -184,6 +424,76 @@ class CaptureDaemon:
         except OSError as exc:
             log.warning("Could not open gallery from tray: %s", exc)
 
+    def _save_from_tray(self) -> None:
+        """Tray menu Save Clip: save on a worker thread so D-Bus stays responsive."""
+        self._save_seconds_from_tray(None)
+
+    def _save_seconds_from_tray(self, seconds: int | None) -> None:
+        if self._shutdown_called:
+            return
+        threading.Thread(
+            target=self._save_from_tray_worker,
+            args=(seconds,),
+            daemon=True,
+            name="bm-tray-save",
+        ).start()
+
+    def _save_from_tray_worker(self, seconds: int | None = None) -> None:
+        try:
+            clip = self.save(seconds=seconds)
+            log.info(
+                "Clip saved from tray%s: %s",
+                f" (last {seconds}s)" if seconds else "",
+                clip.get("filename", "?"),
+            )
+        except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
+            log.warning("Tray save failed: %s", exc)
+            notify_clip("", error=str(exc))
+
+    def _open_clips_folder_from_tray(self) -> None:
+        if self._shutdown_called:
+            return
+        def worker() -> None:
+            try:
+                paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+                opener = shutil.which("xdg-open")
+                if not opener:
+                    raise RuntimeError("xdg-open is not installed")
+                subprocess.Popen(
+                    [opener, str(paths.CLIPS_DIR)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
+                log.warning("Could not open clips folder from tray: %s", exc)
+                notify_clip("", error=f"Could not open clips folder: {exc}")
+        threading.Thread(target=worker, daemon=True, name="bm-tray-folder").start()
+
+    def _toggle_capture_from_tray(self) -> None:
+        """Tray menu Start/Stop Capture: toggle capture on a worker thread."""
+        if self._shutdown_called:
+            return
+        threading.Thread(
+            target=self._toggle_capture_from_tray_worker,
+            daemon=True,
+            name="bm-tray-capture",
+        ).start()
+
+    def _toggle_capture_from_tray_worker(self) -> None:
+        with self._state_lock:
+            state = self._state
+        try:
+            if state in ("running", "starting"):
+                self.stop_capture("tray")
+            else:
+                self.restart_capture("tray")
+        except Exception as exc:  # noqa: BLE001 - notify, never kill tray loop
+            log.warning("Tray capture toggle failed: %s", exc)
+            notify_clip("", error=str(exc))
+
     def _quit_from_tray(self) -> None:
         """Tray menu Quit: close gallery windows, stop capture, exit daemon."""
         if self._shutdown_called:
@@ -206,7 +516,7 @@ class CaptureDaemon:
         """SIGTERM gallery processes belonging to this exact app root."""
         entry = os.path.realpath(str(paths.ENTRYPOINT))
         root = os.path.realpath(str(paths.ROOT))
-        package_root = os.path.realpath(str(Path(__file__).resolve().parent.parent))
+        package_root = os.path.realpath(str(paths.PACKAGE_ROOT))
         my_pid = os.getpid()
         try:
             proc_entries = list(Path("/proc").iterdir())
@@ -233,22 +543,6 @@ class CaptureDaemon:
                 proc_cwd = os.readlink(pid_dir / "cwd")
             except OSError:
                 proc_cwd = None
-            entry_idx = None
-            for idx, arg in enumerate(args):
-                try:
-                    candidate = arg
-                    if not os.path.isabs(candidate) and proc_cwd:
-                        candidate = os.path.join(proc_cwd, candidate)
-                    if os.path.realpath(candidate) == entry:
-                        entry_idx = idx
-                        break
-                except (OSError, ValueError):
-                    continue
-            if entry_idx is None:
-                continue
-            rest = args[entry_idx + 1 :]
-            if rest and rest[0] != "gui":
-                continue
             try:
                 env_raw = (pid_dir / "environ").read_bytes()
             except OSError:
@@ -260,14 +554,14 @@ class CaptureDaemon:
                     env_map[key.decode("utf-8", "replace")] = value.decode(
                         "utf-8", "replace"
                     )
-            proc_root = env_map.get("CLIPPIZ_ROOT")
-            if proc_root:
-                try:
-                    if os.path.realpath(proc_root) != root:
-                        continue
-                except (OSError, ValueError):
-                    continue
-            elif package_root != root:
+            if not gallery_process_matches(
+                args,
+                proc_cwd,
+                env_map.get("CLIPPIZ_ROOT"),
+                entry,
+                root,
+                package_root,
+            ):
                 continue
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -319,13 +613,33 @@ class CaptureDaemon:
 
     # ---------- capture process ----------
 
-    def start_capture(self, *, expected_generation: int | None = None) -> None:
+    def start_capture(
+        self,
+        *,
+        expected_generation: int | None = None,
+        expected_proc: subprocess.Popen | None = None,
+    ) -> None:
         """Start gsr according to current config (stopping any old instance)."""
         with self._state_lock:
             if self._shutting_down:
                 log.info("Not starting capture: daemon is shutting down")
                 return
-            if expected_generation is not None:
+            if expected_proc is not None:
+                # A deferred profile switch is valid only if the exact capture
+                # instance is still current and no save started in between.
+                if (
+                    self._proc is not expected_proc
+                    or (
+                        expected_generation is not None
+                        and self._capture_generation != expected_generation
+                    )
+                    or self._save_in_progress
+                ):
+                    log.info(
+                        "Skipping capture restart: capture changed or save in progress"
+                    )
+                    return
+            elif expected_generation is not None:
                 # A watcher recovery is valid only if no newer manual start
                 # request superseded the crashed process while it was waiting.
                 if self._capture_generation != expected_generation or self._proc is not None:
@@ -383,6 +697,34 @@ class CaptureDaemon:
                     log.error("Selected window unavailable: %s", message)
                     return
 
+            profile = None
+            context_window: window_capture.WindowInfo | None = None
+            if mode == "window" and target is not None:
+                context_window = target
+            if self._context_tracking_enabled():
+                if context_window is None:
+                    context_window = self._current_context_window(timeout=1.0)
+                profile = self._match_app_profile(context_window)
+            cfg = app_intelligence.effective_config(self.cfg, profile)
+            with self._state_lock:
+                self._active_profile = profile
+                self._active_profile_key = app_intelligence.profile_key(profile)
+                self._profile_candidate_key = self._active_profile_key
+                self._profile_candidate_since = 0.0
+                self._profile_check_at = 0.0
+                self._effective_cfg = cfg
+                if context_window is not None:
+                    self._last_context_window = context_window
+            if profile is not None:
+                log.info(
+                    "Using app profile %s for capture",
+                    profile.get("name") or profile.get("match_app_id") or "profile",
+                )
+
+            # Invalid/empty/oversized leftover tokens would make gsr log a
+            # useless restored-token attempt; drop them before each start so a
+            # successful picker can save a fresh token.
+            paths.prepare_portal_tokens()
             cmd = gsr.build_command(cfg)
             portal = mode == "window" or cfg["capture_source"] == "portal"
             if mode == "window" and target is not None:
@@ -425,6 +767,10 @@ class CaptureDaemon:
                         start_new_session=True,
                     )
             except OSError as exc:
+                with self._state_lock:
+                    self._active_profile = None
+                    self._active_profile_key = ""
+                    self._effective_cfg = self.cfg
                 self._set_state("error", "Could not start capture engine", str(exc))
                 log.exception("Failed to spawn gsr")
                 return
@@ -441,9 +787,18 @@ class CaptureDaemon:
                 return
             log.info("gsr started with pid %s", proc.pid)
 
-    def restart_capture(self, reason: str = "manual") -> None:
+    def restart_capture(
+        self,
+        reason: str = "manual",
+        *,
+        expected_proc: subprocess.Popen | None = None,
+        expected_generation: int | None = None,
+    ) -> None:
         log.info("Restarting capture (%s)", reason)
-        self.start_capture()
+        self.start_capture(
+            expected_generation=expected_generation,
+            expected_proc=expected_proc,
+        )
 
     def stop_capture(self, reason: str = "requested") -> None:
         """Stop recording/replay buffer but keep the daemon alive.
@@ -476,6 +831,11 @@ class CaptureDaemon:
                 self._window_target = None
                 self._window_bound_generation = None
                 self._window_bind_pending_generation = None
+                self._active_profile = None
+                self._active_profile_key = ""
+                self._profile_candidate_key = ""
+                self._profile_candidate_since = 0.0
+                self._effective_cfg = self.cfg
             self._stop_proc(old)
             self._remove_gsr_socket()
         self._sync_tray()
@@ -506,6 +866,11 @@ class CaptureDaemon:
                 self._window_target = None
                 self._window_bound_generation = None
                 self._window_bind_pending_generation = None
+                self._active_profile = None
+                self._active_profile_key = ""
+                self._profile_candidate_key = ""
+                self._profile_candidate_since = 0.0
+                self._effective_cfg = self.cfg
             self._stop_proc(proc)
             self._remove_gsr_socket()
             self._set_state("error", title, message or "Capture engine stopped")
@@ -556,6 +921,66 @@ class CaptureDaemon:
             target=worker, daemon=True, name="bm-window-bind"
         ).start()
 
+    def _check_profile_switch(
+        self,
+        proc: subprocess.Popen,
+        generation: int,
+    ) -> None:
+        window, ok = self._query_context_window(timeout=0.75)
+        if not ok:
+            # Transient niri failure: keep the current capture/profile as-is.
+            with self._state_lock:
+                self._profile_candidate_key = ""
+                self._profile_candidate_since = 0.0
+            return
+        profile = self._match_app_profile(window)
+        key = app_intelligence.profile_key(profile)
+        now = time.monotonic()
+        trigger = False
+        profile_name = ""
+        with self._state_lock:
+            if (
+                self._shutting_down
+                or self._proc is not proc
+                or self._capture_generation != generation
+                or self._state != "running"
+            ):
+                return
+            if key == self._active_profile_key:
+                if profile != self._active_profile:
+                    self._active_profile = profile
+                self._profile_candidate_key = key
+                self._profile_candidate_since = 0.0
+                return
+            if self._save_in_progress or self._save_lock.locked():
+                # Never restart capture while a save is waiting on gsr.
+                self._profile_candidate_key = key
+                self._profile_candidate_since = now
+                return
+            if (
+                key != self._profile_candidate_key
+                or not self._profile_candidate_since
+            ):
+                self._profile_candidate_key = key
+                self._profile_candidate_since = now
+                return
+            if now - self._profile_candidate_since < 1.0:
+                return
+            trigger = True
+            self._profile_candidate_since = 0.0
+            profile_name = str((profile or {}).get("name") or "Default")
+        if not trigger:
+            return
+        log.info("App profile changed to %s; restarting capture", profile_name)
+        try:
+            self.restart_capture(
+                f"app profile: {profile_name}",
+                expected_proc=proc,
+                expected_generation=generation,
+            )
+        except Exception as exc:  # noqa: BLE001 - watcher must keep running
+            log.warning("Could not switch app profile: %s", exc)
+
     def _watcher(self) -> None:
         while not self._stop_event.wait(0.25):
             auto_restart = False
@@ -569,6 +994,7 @@ class CaptureDaemon:
             window_probe: (
                 tuple[window_capture.WindowInfo, subprocess.Popen, int] | None
             ) = None
+            profile_probe: tuple[subprocess.Popen, int] | None = None
             with self._state_lock:
                 proc = self._proc
                 proc_generation = self._proc_generation
@@ -604,6 +1030,10 @@ class CaptureDaemon:
                     if self._state == "starting":
                         text = self._log_buf
                         if any(marker in text for marker in _PORTAL_READY_MARKERS):
+                            # gsr has written the restore token by this point.
+                            # Tighten it immediately even if an old daemon
+                            # version was running with a permissive umask.
+                            paths.tighten_private_files()
                             if self.cfg.get("capture_mode") == "window":
                                 target = self._window_target
                                 if target is None:
@@ -670,6 +1100,15 @@ class CaptureDaemon:
                                 proc,
                                 proc_generation,
                             )
+                    if (
+                        self._state == "running"
+                        and self._profiles_enabled()
+                        and proc_generation is not None
+                    ):
+                        now_mono = time.monotonic()
+                        if now_mono - self._profile_check_at >= 0.75:
+                            self._profile_check_at = now_mono
+                            profile_probe = (proc, proc_generation)
             self._sync_tray()
 
             if window_probe is not None:
@@ -700,6 +1139,9 @@ class CaptureDaemon:
             if bind_request is not None:
                 self._start_window_binding(*bind_request)
 
+            if profile_probe is not None:
+                self._check_profile_switch(*profile_probe)
+
             if auto_restart:
                 if not self._stop_event.wait(1.5):
                     self.start_capture(expected_generation=auto_restart_generation)
@@ -715,6 +1157,7 @@ class CaptureDaemon:
             uptime = 0.0
             if self._state == "running" and self._capture_started_at:
                 uptime = max(0.0, time.time() - self._capture_started_at)
+            cfg_view = self._effective_cfg
             return {
                 "version": __version__,
                 "state": self._state,
@@ -725,8 +1168,8 @@ class CaptureDaemon:
                 "uptime": round(uptime, 1),
                 "save_in_progress": self._save_in_progress,
                 "hotkey": self.cfg.get("hotkey"),
-                "capture_source": self.cfg.get("capture_source"),
-                "capture_mode": self.cfg.get("capture_mode", "fullscreen"),
+                "capture_source": cfg_view.get("capture_source"),
+                "capture_mode": cfg_view.get("capture_mode", "fullscreen"),
                 "capture_window_id": (
                     self._window_target.id
                     if self._window_target is not None
@@ -742,10 +1185,18 @@ class CaptureDaemon:
                     if self._window_target is not None
                     else self.cfg.get("capture_window_title", "")
                 ),
-                "buffer_seconds": self.cfg.get("buffer_seconds"),
-                "fps": self.cfg.get("fps"),
-                "encoder": self.cfg.get("encoder"),
-                "codec": self.cfg.get("codec"),
+                "buffer_seconds": cfg_view.get("buffer_seconds"),
+                "fps": cfg_view.get("fps"),
+                "encoder": cfg_view.get("encoder"),
+                "codec": cfg_view.get("codec"),
+                "portal_token_saved": paths.portal_token_ready(
+                    self.cfg.get("capture_mode", "fullscreen")
+                ),
+                "active_profile": (
+                    str(self._active_profile.get("name") or "")
+                    if isinstance(self._active_profile, dict)
+                    else None
+                ),
                 "failures_recent": len(self._crash_times),
                 "shutting_down": self._shutting_down,
             }
@@ -769,6 +1220,11 @@ class CaptureDaemon:
                     raise ValueError("seconds must be an integer") from exc
                 if seconds <= 0:
                     raise ValueError("seconds must be greater than 0")
+            save_window: window_capture.WindowInfo | None = None
+            save_profile: dict | None = None
+            if self._context_tracking_enabled():
+                save_window = self._current_context_window(timeout=1.0)
+                save_profile = self._match_app_profile(save_window)
             try:
                 saved_path = gsr.save_replay(seconds=seconds, restart_replay=restart_replay)
             except Exception as exc:
@@ -777,7 +1233,6 @@ class CaptureDaemon:
                 # gallery toast); notifying here too would double-notify.
                 raise RuntimeError(str(exc)) from exc
             path = Path(saved_path)
-            filename = path.name
             if not path.exists():
                 # The reply is supposed to arrive after the file is fully saved,
                 # but give slow filesystems a brief moment.
@@ -785,13 +1240,44 @@ class CaptureDaemon:
                     if path.exists():
                         break
                     time.sleep(0.1)
+            if save_window is not None or save_profile is not None or (
+                self.cfg.get("auto_categorize")
+                or self.cfg.get("clip_name_template")
+            ):
+                try:
+                    organized = app_intelligence.organize_saved_clip(
+                        path,
+                        window=save_window,
+                        profile=save_profile,
+                        cfg=self.cfg,
+                    )
+                    if organized != path:
+                        log.info("Organized clip as %s", organized)
+                        path = organized
+                except Exception:  # noqa: BLE001 - organizing must not lose a clip
+                    log.warning("Could not rename/categorize saved clip", exc_info=True)
+            paths.tighten_file(path, 0o600)
+            filename = path.name
             try:
                 size = path.stat().st_size
             except OSError:
                 size = 0
-            clip = {"path": str(path), "filename": filename, "size": size, "saved_at": time.time()}
+            profile_name = (
+                str(save_profile.get("name") or "")
+                if isinstance(save_profile, dict)
+                else ""
+            )
+            clip = {
+                "path": str(path),
+                "filename": filename,
+                "size": size,
+                "saved_at": time.time(),
+                "app_id": save_window.app_id if save_window is not None else "",
+                "profile": profile_name,
+            }
             with self._state_lock:
                 self._last_clip = clip
+            self._sync_tray()
             log.info("Saved clip %s (%d bytes)", path, size)
             notify_clip(path)
             try:
@@ -801,6 +1287,7 @@ class CaptureDaemon:
                 )
             except Exception:  # noqa: BLE001 - sound is best effort
                 log.debug("Could not play clip-saved sound")
+            self._run_storage_maintenance("save")
             return clip
         finally:
             with self._state_lock:
@@ -816,6 +1303,8 @@ class CaptureDaemon:
             changed = sorted(k for k in config.RESTART_KEYS if old_cfg.get(k) != new_cfg.get(k))
             hotkey_changed = old_cfg.get("hotkey") != new_cfg.get("hotkey")
             stopped = self._state == "stopped"
+            if stopped or (not changed and self._active_profile is None):
+                self._effective_cfg = new_cfg
         result = {
             "changed": changed,
             "hotkey_changed": hotkey_changed,
@@ -827,6 +1316,7 @@ class CaptureDaemon:
         if changed and not stopped:
             self.restart_capture("config changed: " + ", ".join(changed))
             result["restarted"] = True
+        self._run_storage_maintenance("reload")
         log.info("Config reloaded: %s", result)
         return result
 
@@ -925,7 +1415,13 @@ class CaptureDaemon:
                 self._last_error = ""
         self._start_tray()
 
-        log.info("Clippiz daemon %s started (pid %s); config: %s", __version__, os.getpid(), self.cfg)
+        log.info(
+            "Clippiz daemon %s started (pid %s); capture_mode=%s source=%s",
+            __version__,
+            os.getpid(),
+            self.cfg.get("capture_mode", "fullscreen"),
+            self.cfg.get("capture_source", "portal"),
+        )
         if auto_start:
             self.start_capture()
         else:

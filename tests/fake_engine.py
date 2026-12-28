@@ -20,6 +20,12 @@ if "--version" in args:
 if "--list-monitors" in args:
     print("HDMI-A-1|1920x1080")
     sys.exit(0)
+if "--list-audio-devices" in args:
+    print("default_output|Default output")
+    print("default_input|Default input")
+    print("alsa_output.pci.monitor|Monitor of Built-in Audio")
+    print("alsa_input.pci|Built-in Microphone")
+    sys.exit(0)
 if "--info" in args:
     print("section=video_codecs")
     for codec in ("h264", "hevc", "av1", "h264_software"):
@@ -72,6 +78,15 @@ signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 
 print("gsr info: gsr_capture_portal_start: pipewire negotiation finished", flush=True)
+if os.environ.get("FAKE_GSR_WRITE_PORTAL_TOKEN") == "1":
+    token_path = opt("-portal-session-token-filepath")
+    if token_path:
+        try:
+            os.makedirs(os.path.dirname(token_path), exist_ok=True)
+            with open(token_path, "wb") as fh:
+                fh.write(b"fake-portal-restore-token")
+        except OSError:
+            pass
 counter = 0
 while running:
     if crash_after is not None and time.monotonic() >= crash_after:

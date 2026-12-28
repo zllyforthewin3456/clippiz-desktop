@@ -87,9 +87,9 @@ def build_command(cfg: dict) -> list[str]:
     # Audio: desktop output and/or microphone. AAC in MP4 is broadly compatible
     # (gsr's default Opus-in-MP4 is not supported by every player/editor).
     if cfg["audio_output"]:
-        cmd += ["-a", "default_output"]
+        cmd += ["-a", str(cfg.get("audio_output_device") or "default_output")]
     if cfg["audio_mic"]:
-        cmd += ["-a", "default_input"]
+        cmd += ["-a", str(cfg.get("audio_input_device") or "default_input")]
     if cfg["audio_output"] or cfg["audio_mic"]:
         cmd += ["-ac", "aac", "-ab", "160"]
 
@@ -102,6 +102,79 @@ def build_command(cfg: dict) -> list[str]:
         "-v", "no",
     ]
     return cmd
+
+
+
+def parse_audio_devices(text: str) -> list[tuple[str, str]]:
+    """Parse `gpu-screen-recorder --list-audio-devices` output."""
+    devices: list[tuple[str, str]] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or "|" not in line:
+            continue
+        name, _, description = line.partition("|")
+        name = name.strip()
+        if not name:
+            continue
+        devices.append((name, description.strip() or name))
+    return devices
+
+
+def list_audio_devices() -> list[tuple[str, str]]:
+    """Return [(device_name, description), ...]. Never raises."""
+    if not paths.GSR_BIN.exists():
+        return []
+    try:
+        result = subprocess.run(
+            [str(paths.GSR_BIN), "--list-audio-devices"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=paths.child_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("--list-audio-devices failed: %s", exc)
+        return []
+    return parse_audio_devices(result.stdout or "")
+
+
+def audio_device_options(
+    devices: list[tuple[str, str]], kind: str, current: str = ""
+) -> list[tuple[str, str]]:
+    """Build [(device_id, label)] choices for output or input selection.
+
+    gsr lists the default pseudo-devices plus PulseAudio/PipeWire sources;
+    monitor sources (``*.monitor``) are output choices, the rest are inputs.
+    """
+    if kind == "output":
+        default_id, default_label, want_monitor = (
+            "default_output",
+            "Default output",
+            True,
+        )
+    else:
+        default_id, default_label, want_monitor = (
+            "default_input",
+            "Default input",
+            False,
+        )
+    options: list[tuple[str, str]] = [(default_id, default_label)]
+    for name, description in devices:
+        if name in ("default_output", "default_input"):
+            continue
+        is_monitor = name.endswith(".monitor")
+        if is_monitor != want_monitor:
+            continue
+        label = (
+            f"{description} ({name})"
+            if description and description != name
+            else name
+        )
+        if not any(existing == name for existing, _ in options):
+            options.append((name, label))
+    if current and not any(existing == current for existing, _ in options):
+        options.append((current, f"{current} (saved / custom)"))
+    return options
 
 
 def kms_server_has_capability(path: Path | None = None) -> bool:

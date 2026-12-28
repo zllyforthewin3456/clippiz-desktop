@@ -70,6 +70,8 @@ class ConfigTests(IsolatedCase):
         self.assertEqual(cfg["bitrate_kbps"], 20000)
         self.assertEqual(cfg["audio_output"], True)
         self.assertEqual(cfg["audio_mic"], False)
+        self.assertEqual(cfg["audio_output_device"], "default_output")
+        self.assertEqual(cfg["audio_input_device"], "default_input")
 
     def test_private_runtime_paths_get_restricted_modes(self) -> None:
         paths.ensure_dirs()
@@ -97,6 +99,112 @@ class ConfigTests(IsolatedCase):
         ):
             with self.subTest(file_path=file_path):
                 self.assertEqual(file_path.stat().st_mode & 0o777, 0o600)
+
+    def test_clip_cache_and_thumbnail_data_is_private(self) -> None:
+        paths.ensure_dirs()
+        private_dirs = (
+            paths.CLIPS_DIR,
+            paths.CACHE_DIR,
+            paths.THUMB_DIR,
+            paths.XDG_CACHE_DIR,
+            paths.INTEGRATIONS_DIR,
+        )
+        for directory in private_dirs:
+            directory.chmod(0o755)
+        category = paths.CLIPS_DIR / "Funny"
+        category.mkdir()
+        clip_root = paths.CLIPS_DIR / "clip.mp4"
+        clip_root.write_bytes(b"root")
+        clip_category = category / "cat.mkv"
+        clip_category.write_bytes(b"category")
+        note = paths.CLIPS_DIR / "note.txt"
+        note.write_text("unrelated", encoding="utf-8")
+        thumb = paths.THUMB_DIR / "thumb.jpg"
+        thumb.write_bytes(b"jpg")
+        share_dir = paths.CACHE_DIR / "share"
+        share_dir.mkdir()
+        shared = share_dir / "shared.mp4"
+        shared.write_bytes(b"mp4")
+        for file_path in (clip_root, clip_category, note, thumb, shared):
+            file_path.chmod(0o644)
+
+        outside = self.tmp_root / "outside.mp4"
+        outside.write_bytes(b"outside")
+        outside.chmod(0o644)
+        link = paths.CLIPS_DIR / "link.mp4"
+        link.symlink_to(outside)
+
+        paths.ensure_dirs()
+
+        for directory in private_dirs:
+            with self.subTest(directory=directory):
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        for file_path in (clip_root, clip_category, thumb, shared):
+            with self.subTest(file_path=file_path):
+                self.assertEqual(file_path.stat().st_mode & 0o777, 0o600)
+        # Unrelated files and symlink targets are not touched.
+        self.assertEqual(note.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
+        self.assertTrue(link.is_symlink())
+
+    def test_portal_token_prepare_and_ready(self) -> None:
+        paths.ensure_dirs()
+        self.assertFalse(paths.portal_token_ready("fullscreen"))
+        self.assertFalse(paths.portal_token_ready("window"))
+
+        paths.PORTAL_TOKEN_FILE.write_bytes(b"portal-token-for-monitor")
+        self.assertTrue(paths.portal_token_ready("fullscreen"))
+        self.assertFalse(paths.portal_token_ready("window"))
+        paths.WINDOW_PORTAL_TOKEN_FILE.write_bytes(b"portal-token-for-window")
+        self.assertTrue(paths.portal_token_ready("window"))
+
+        # Empty and oversized leftovers are invalid and cleaned up.
+        paths.PORTAL_TOKEN_FILE.write_bytes(b"")
+        paths.WINDOW_PORTAL_TOKEN_FILE.write_bytes(b"x" * 1024)
+        removed = paths.prepare_portal_tokens()
+        self.assertEqual(set(removed), {paths.PORTAL_TOKEN_FILE, paths.WINDOW_PORTAL_TOKEN_FILE})
+        self.assertFalse(paths.PORTAL_TOKEN_FILE.exists())
+        self.assertFalse(paths.WINDOW_PORTAL_TOKEN_FILE.exists())
+
+        # A user-provided symlink must never be followed or leftover.
+        outside = self.tmp_root / "outside-token"
+        outside.write_bytes(b"do-not-touch")
+        paths.PORTAL_TOKEN_FILE.symlink_to(outside)
+        removed = paths.prepare_portal_tokens()
+        self.assertIn(paths.PORTAL_TOKEN_FILE, removed)
+        self.assertFalse(paths.PORTAL_TOKEN_FILE.exists())
+        self.assertEqual(outside.read_bytes(), b"do-not-touch")
+
+        # ensure_dirs() invokes the cleanup too, while keeping valid tokens.
+        paths.WINDOW_PORTAL_TOKEN_FILE.write_bytes(b"valid-token")
+        empty = paths.PORTAL_TOKEN_FILE
+        empty.write_bytes(b"")
+        paths.ensure_dirs()
+        self.assertFalse(empty.exists())
+        self.assertTrue(paths.portal_token_ready("window"))
+
+    def test_system_package_paths_override(self) -> None:
+        old_entry = os.environ.get("CLIPPIZ_ENTRYPOINT")
+        old_vendor = os.environ.get("CLIPPIZ_VENDOR_PACKAGE")
+        try:
+            os.environ["CLIPPIZ_ENTRYPOINT"] = "/usr/bin/clippiz"
+            os.environ["CLIPPIZ_VENDOR_PACKAGE"] = "1"
+            importlib.reload(paths)
+            self.assertEqual(str(paths.ENTRYPOINT), "/usr/bin/clippiz")
+            self.assertTrue(
+                str(paths.GSR_BIN).endswith("vendor/usr/bin/gpu-screen-recorder")
+            )
+            self.assertFalse(str(paths.GSR_BIN).startswith(str(self.tmp_root)))
+        finally:
+            if old_entry is None:
+                os.environ.pop("CLIPPIZ_ENTRYPOINT", None)
+            else:
+                os.environ["CLIPPIZ_ENTRYPOINT"] = old_entry
+            if old_vendor is None:
+                os.environ.pop("CLIPPIZ_VENDOR_PACKAGE", None)
+            else:
+                os.environ["CLIPPIZ_VENDOR_PACKAGE"] = old_vendor
+            importlib.reload(paths)
 
     def test_save_load_roundtrip_and_normalization(self) -> None:
         cfg = config.load_config()
@@ -208,6 +316,24 @@ class ConfigTests(IsolatedCase):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 config.validate_hotkey(bad)
 
+    def test_audio_device_config_validation(self) -> None:
+        cfg = config.normalize_config(
+            {
+                "audio_output_device": "  alsa_output.pci.monitor  ",
+                "audio_input_device": "alsa_input.usb",
+            }
+        )
+        self.assertEqual(cfg["audio_output_device"], "alsa_output.pci.monitor")
+        self.assertEqual(cfg["audio_input_device"], "alsa_input.usb")
+        for bad in ("", "   ", "\n", "bad\x00name", "-flag", 123, None):
+            normalized = config.normalize_config(
+                {"audio_output_device": bad, "audio_input_device": bad}
+            )
+            self.assertEqual(normalized["audio_output_device"], "default_output")
+            self.assertEqual(normalized["audio_input_device"], "default_input")
+        self.assertIn("audio_output_device", config.RESTART_KEYS)
+        self.assertIn("audio_input_device", config.RESTART_KEYS)
+
     def test_encoder_choice_id(self) -> None:
         self.assertEqual(config.encoder_choice_id({"encoder": "cpu", "codec": "h264"}), "cpu-h264")
         self.assertEqual(config.encoder_choice_id({"encoder": "gpu", "codec": "hevc"}), "gpu-hevc")
@@ -281,6 +407,51 @@ class GsrCommandTests(IsolatedCase):
     def test_screen_source(self) -> None:
         cmd = self._cmd(capture_source="screen")
         self.assertIn("-w screen", " ".join(cmd))
+
+    def test_custom_audio_devices(self) -> None:
+        cmd = self._cmd(
+            audio_mic=True,
+            audio_output_device="alsa_output.pci.monitor",
+            audio_input_device="alsa_input.usb.mic",
+        )
+        joined = " ".join(cmd)
+        self.assertIn("-a alsa_output.pci.monitor", joined)
+        self.assertIn("-a alsa_input.usb.mic", joined)
+        self.assertNotIn("-a default_output", joined)
+        self.assertNotIn("-a default_input", joined)
+
+    def test_audio_device_parsing_and_options(self) -> None:
+        devices = gsr.parse_audio_devices(
+            "default_output|Default output\n"
+            "default_input|Default input\n"
+            "alsa_output.pci.monitor|Monitor of Built-in Audio\n"
+            "alsa_input.pci|Built-in Microphone\n"
+            "bad line without separator\n"
+            " | Empty\n"
+        )
+        self.assertEqual(
+            devices,
+            [
+                ("default_output", "Default output"),
+                ("default_input", "Default input"),
+                ("alsa_output.pci.monitor", "Monitor of Built-in Audio"),
+                ("alsa_input.pci", "Built-in Microphone"),
+            ],
+        )
+        outputs = gsr.audio_device_options(devices, "output", "custom.out.monitor")
+        self.assertEqual(outputs[0][0], "default_output")
+        self.assertIn("alsa_output.pci.monitor", [item[0] for item in outputs])
+        self.assertNotIn("alsa_input.pci", [item[0] for item in outputs])
+        self.assertEqual(outputs[-1], ("custom.out.monitor", "custom.out.monitor (saved / custom)"))
+        inputs = gsr.audio_device_options(devices, "input", "default_input")
+        self.assertEqual(inputs[0][0], "default_input")
+        self.assertIn("alsa_input.pci", [item[0] for item in inputs])
+        self.assertNotIn("alsa_output.pci.monitor", [item[0] for item in inputs])
+        # Saved device appears once even if listed by gsr.
+        listed_inputs = gsr.audio_device_options(devices, "input", "alsa_input.pci")
+        self.assertEqual(
+            [item[0] for item in listed_inputs].count("alsa_input.pci"), 1
+        )
 
 
 class NiriTests(IsolatedCase):

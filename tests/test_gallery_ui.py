@@ -119,6 +119,59 @@ class GalleryNonGuiTests(unittest.TestCase):
         self.assertEqual([c.name for c in clips], ["new.MP4", "old.mkv", "old.mp4"])
         self.assertEqual(clips[0].size, 20)
 
+    def test_filter_sort_clips(self) -> None:
+        clips_dir = paths.CLIPS_DIR
+        now = 1_700_000_000
+        for name, size, mtime, in_category in (
+            ("Beta.MP4", 30, now + 10, False),
+            ("alpha.mkv", 10, now + 20, False),
+            ("Gamma.mov", 20, now + 30, True),
+        ):
+            folder = clips_dir / "Funny" if in_category else clips_dir
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / name
+            path.write_bytes(b"x" * size)
+            os.utime(path, (mtime, mtime))
+        clips = gallery.scan_clips()
+
+        def names(items):
+            return [clip.name for clip in items]
+
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "newest")),
+            ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "oldest")),
+            ["Beta.MP4", "alpha.mkv", "Gamma.mov"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "name_asc")),
+            ["alpha.mkv", "Beta.MP4", "Gamma.mov"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "name_desc")),
+            ["Gamma.mov", "Beta.MP4", "alpha.mkv"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "largest")),
+            ["Beta.MP4", "Gamma.mov", "alpha.mkv"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "smallest")),
+            ["alpha.mkv", "Gamma.mov", "Beta.MP4"],
+        )
+        # Search matches clip name or category name, case-insensitively.
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "ALPHA", "newest")),
+            ["alpha.mkv"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "funny", "newest")),
+            ["Gamma.mov"],
+        )
+        self.assertEqual(gallery.filter_sort_clips(clips, "missing", "newest"), [])
+
     def test_probe_duration_and_thumbnail(self) -> None:
         if not make_test_clip(paths.CLIPS_DIR / "sample.mp4"):
             self.skipTest("ffmpeg/libx264 not available")
@@ -135,6 +188,7 @@ class GalleryNonGuiTests(unittest.TestCase):
         thumb = gallery.generate_thumbnail(clip.path, dest, duration)
         self.assertEqual(thumb, dest)
         self.assertTrue(dest.exists())
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         data = dest.read_bytes()
         self.assertGreater(len(data), 500)
         self.assertTrue(data[:2] == b"\xff\xd8", "thumbnail should be a JPEG")
@@ -198,12 +252,87 @@ def after_boot():
         assert first_card.picture is not None
         if first_card.picture.get_opacity() < 0.98:
             fail("thumbnail fade-in should complete after the card appears")
+        # Search filters the grid and shows an empty state; clearing restores it.
+        win._search_entry.set_text("no-such-clip")
+        win._on_search_changed(win._search_entry)
+        if len(win._clips) != 0 or win._stack.get_visible_child_name() != "empty":
+            fail("search did not filter the clip grid")
+        if win._clip_count_label.get_label() != "0 of 1 clip":
+            fail("unexpected filtered count: " + win._clip_count_label.get_label())
+        win._search_entry.set_text("smoke")
+        win._on_search_changed(win._search_entry)
+        if len(win._clips) != 1:
+            fail("search did not match the clip by name")
+        win._search_entry.set_text("")
+        win._on_search_changed(win._search_entry)
+        if len(win._clips) != 1:
+            fail("clearing search did not restore clips")
+        # Multi-select toggle and clear.
+        first_card = next(iter(win._cards_by_key.values()))
+        first_card.select_check.set_active(True)
+        if len(win._selected_paths) != 1:
+            fail("clip selection did not register")
+        if not win._selection_bar.get_reveal_child():
+            fail("selection action bar should be visible")
+        win._clear_selection()
+        if win._selected_paths or first_card.select_check.get_active():
+            fail("clearing selection failed")
+        if win._selection_bar.get_reveal_child():
+            fail("selection action bar should hide after clearing")
         print("status_label=", win._status_label.get_label(), flush=True)
+        # Quick wins: favorites, rename, context menu, and persisted view state.
+        first_card = next(iter(win._cards_by_key.values()))
+        first_card.star_btn.set_active(True)
+        if not win._favorites or not (paths.CONFIG_DIR / "favorites.json").is_file():
+            fail("favorite toggle did not persist")
+        win._select_category("__favorites__")
+        if len(win._clips) != 1 or win._active_category != "__favorites__":
+            fail("Favorites filter did not show the starred clip")
+        win._select_category("__all__")
+        ok_rename, err_rename = win._rename_clip(win._all_clips[0], "Renamed_Smoke.mp4")
+        if not ok_rename:
+            fail("clip rename failed: %s" % err_rename)
+        if not (paths.CLIPS_DIR / "Renamed_Smoke.mp4").exists():
+            fail("renamed clip file missing")
+        if not win._is_favorite(win._all_clips[0]):
+            fail("favorite marker was lost on rename")
+        card = next(iter(win._cards_by_key.values()))
+        win._show_clip_context_menu(win._all_clips[0], card.card)
+        if win._context_popover is None:
+            fail("clip context menu did not open")
+        else:
+            win._context_popover.popdown()
+        win._sort_dropdown.set_selected(2)  # Name A-Z
+        win._search_entry.set_text("renamed")
+        win._on_search_changed(win._search_entry)
+        if win._sort_mode != "name_asc" or win._search_text != "renamed":
+            fail("gallery view state did not update")
+        win._save_gallery_state()
         # NO_AUTOSTART must also block the Save Clip button from spawning a daemon.
         win._on_save()
         win._open_settings()
         sw = win._settings_win
         assert sw is not None, "settings window did not open"
+        if sw._view_stack.get_pages().get_n_items() != 9:
+            fail("settings should have 9 top tabs")
+        if sw._view_stack.get_visible_child_name() != "capture":
+            fail("settings should open on the Capture tab")
+        first_page = sw._view_stack.get_pages().get_item(0)
+        if first_page.get_icon_name() != "media-record-symbolic":
+            fail("settings tabs should use the dark blue dot symbol")
+        if not sw._view_switcher.has_css_class("clippiz-settings-tabs"):
+            fail("settings tab switcher style class missing")
+        sw._view_stack.set_visible_child_name("apps")
+        if sw._view_stack.get_visible_child_name() != "apps":
+            fail("could not switch to the Apps tab")
+        sw._open_profile_dialog()
+        if sw._profile_dialog is None:
+            fail("app profile dialog did not open")
+        else:
+            sw._profile_dialog.close()
+        sw._view_stack.set_visible_child_name("storage")
+        if sw._view_stack.get_visible_child_name() != "storage":
+            fail("could not switch to the Storage tab")
         state["sw"] = sw
         # Invalid hotkey must be rejected by validation.
         sw._hotkey_row.set_text("Mod+Shift")
@@ -219,6 +348,24 @@ def after_boot():
         sw._buffer_row.set_value(45)
         sw._fps_row.set_value(30)
         sw._audio_mic_row.set_active(True)
+        sw._retention_row.set_value(30)
+        sw._max_clips_row.set_value(500)
+        sw._free_space_row.set_value(2)
+        sw._autostart_row.set_active(True)
+        sw._auto_categorize_row.set_active(True)
+        sw._name_template_row.set_text("{app} {date}")
+        sw._profiles_enabled_row.set_active(True)
+        sw._profiles.append(
+            config.normalize_app_profile(
+                {
+                    "name": "Game",
+                    "match_app_id": "game*",
+                    "category": "Gameplay",
+                    "fps": 30,
+                }
+            )
+        )
+        sw._rebuild_profile_rows()
         custom_sound = paths.ROOT / "custom_sound.mp3"
         custom_sound.write_bytes(b"ID3 fake mp3 sample")
         if not sw._set_custom_sound_path(str(custom_sound)):
@@ -252,6 +399,15 @@ def check_done():
         assert cfg["player_hotkey_skip_forward"] == "X", cfg["player_hotkey_skip_forward"]
         assert cfg["player_hotkey_mute"] == "None", cfg["player_hotkey_mute"]
         assert cfg["player_hotkey_play_pause"] == "Space"
+        assert cfg["retention_days"] == 30, cfg["retention_days"]
+        assert cfg["max_clips"] == 500, cfg["max_clips"]
+        assert cfg["min_free_space_gb"] == 2, cfg["min_free_space_gb"]
+        assert cfg["auto_categorize"] is True, cfg["auto_categorize"]
+        assert cfg["clip_name_template"] == "{app} {date}", cfg["clip_name_template"]
+        assert cfg["app_profiles_enabled"] is True
+        assert len(cfg["app_profiles"]) == 1, cfg["app_profiles"]
+        assert cfg["app_profiles"][0]["name"] == "Game", cfg["app_profiles"][0]
+        assert cfg["app_profiles"][0]["fps"] == 30, cfg["app_profiles"][0]
         binds = paths.NIRI_BINDS_FILE.read_text(encoding="utf-8")
         assert "Ctrl+Alt+F10 {" in binds, binds
         assert str(paths.ENTRYPOINT) in binds, binds
@@ -322,6 +478,18 @@ sys.exit(1 if failed["v"] else 0)
         self.assertEqual(
             saved["save_sound_file"], str((self.root / "custom_sound.mp3").resolve())
         )
+        self.assertEqual(saved["retention_days"], 30)
+        self.assertEqual(saved["max_clips"], 500)
+        self.assertEqual(saved["min_free_space_gb"], 2)
+        self.assertTrue(saved["autostart_tray"])
+        self.assertEqual(saved["gallery_search"], "renamed")
+        self.assertEqual(saved["gallery_sort"], "name_asc")
+        self.assertEqual(saved["gallery_filter"], "__all__")
+        autostart_file = self.root / "xdg-config" / "autostart" / "clippiz.desktop"
+        self.assertTrue(autostart_file.is_file())
+        self.assertIn("--minimized", autostart_file.read_text(encoding="utf-8"))
+        self.assertTrue((self.root / "config" / "favorites.json").is_file())
+        self.assertTrue((self.root / "clips" / "Renamed_Smoke.mp4").is_file())
         self.assertTrue(saved["player_hotkeys_enabled"])
         self.assertEqual(saved["player_hotkey_skip_forward"], "X")
         self.assertEqual(saved["player_hotkey_mute"], "None")
@@ -344,6 +512,16 @@ class GalleryOnlineGuiTest(unittest.TestCase):
         notify.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         notify.chmod(0o755)
         install_fake_gsr(self.root)
+        # Keep these online GUI tests deterministic: disable auto-categories
+        # so the test clip stays in clips/ and does not depend on whatever
+        # real desktop window happens to be focused on the host.
+        cfg = dict(config.DEFAULTS)
+        cfg["auto_categorize"] = False
+        config_dir = self.root / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "config.json").write_text(
+            json.dumps(cfg, indent=2), encoding="utf-8"
+        )
         self.env = {
             **os.environ,
             "CLIPPIZ_ROOT": str(self.root),

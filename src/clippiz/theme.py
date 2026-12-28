@@ -131,6 +131,9 @@ window.app-window switch:checked {
     background-color: #1f4b80;
     border-color: #2b5f9b;
 }
+window.app-window .clippiz-settings-tabs image {
+    color: #2f69ad;
+}
 """
 
 _theme_installed = False

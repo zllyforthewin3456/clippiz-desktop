@@ -9,12 +9,14 @@ import json
 import os
 import re
 import shutil
+import string
 import tempfile
 import time
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, Optional
 
-from . import paths
+from . import categories, paths
 
 APP_NAME = "Clippiz"
 HOTKEY_DEFAULT = "Mod+Shift+S"
@@ -117,7 +119,38 @@ PLAYER_HOTKEY_CONFIG_KEYS = {
     *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
 }
 
+# Player window preferences (volume/mute and remembered window geometry).
+# These only affect the local player window, never capture.
+PLAYER_DEFAULT_WIDTH = 1000
+PLAYER_DEFAULT_HEIGHT = 680
+PLAYER_MIN_WIDTH = 620
+PLAYER_MIN_HEIGHT = 420
+PLAYER_MAX_WIDTH = 7680
+PLAYER_MAX_HEIGHT = 4320
+PLAYER_STATE_CONFIG_KEYS = {
+    "player_volume",
+    "player_muted",
+    "player_width",
+    "player_height",
+    "player_fullscreen",
+}
+
 SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
+
+# Per-app intelligence: clip naming placeholders and profile overrides.
+CLIP_NAME_TEMPLATE_FIELDS = ("app", "title", "date", "time", "profile")
+APP_PROFILE_MAX_COUNT = 40
+APP_PROFILE_OVERRIDE_KEYS = (
+    "fps",
+    "buffer_seconds",
+    "bitrate_kbps",
+    "encoder",
+    "codec",
+    "audio_output",
+    "audio_mic",
+    "audio_output_device",
+    "audio_input_device",
+)
 
 DEFAULTS: dict = {
     # niri keybinding that triggers a replay save (niri syntax).
@@ -140,19 +173,47 @@ DEFAULTS: dict = {
     "quality": "very_high",  # "medium" | "high" | "very_high" | "ultra"
     "rate_mode": "cbr",     # "cbr" (recommended for replay buffer) | "auto" (QP)
     "bitrate_kbps": 20000,
-    # Audio: desktop output and/or microphone.
+    # Audio: desktop output and/or microphone. Device IDs come from
+    # `gpu-screen-recorder --list-audio-devices`; defaults follow the system
+    # default output/input automatically.
     "audio_output": True,
     "audio_mic": False,
+    "audio_output_device": "default_output",
+    "audio_input_device": "default_input",
     # Built-in player keyboard shortcuts (optional and editable in Settings).
     "player_hotkeys_enabled": True,
     **{
         f"player_hotkey_{action}": key
         for action, key in PLAYER_HOTKEY_DEFAULTS.items()
     },
+    # Player window preferences: audio volume/mute and remembered geometry.
+    "player_volume": 100,
+    "player_muted": False,
+    "player_width": PLAYER_DEFAULT_WIDTH,
+    "player_height": PLAYER_DEFAULT_HEIGHT,
+    "player_fullscreen": False,
     # Sound played after each successful clip save (or "off" to silence).
     "save_sound": "chime",
     # Absolute path to a user-chosen audio file when save_sound == "custom".
     "save_sound_file": "",
+    # Storage management: 0 means unlimited/disabled.
+    "retention_days": 0,
+    "max_clips": 0,
+    "min_free_space_gb": 1,
+    # Gallery view state and optional XDG login autostart.
+    "gallery_search": "",
+    "gallery_sort": "newest",
+    "gallery_filter": "__all__",
+    "autostart_tray": False,
+    # Per-app intelligence based on the focused niri window. Categories are
+    # created automatically per game/app by default; can be turned off in
+    # Settings → Apps.
+    "auto_categorize": True,
+    # Empty keeps gpu-screen-recorder's own filename. Placeholders:
+    # {app}, {title}, {date}, {time}, {profile}.
+    "clip_name_template": "",
+    "app_profiles_enabled": True,
+    "app_profiles": [],
 }
 
 QUALITY_PRESETS = ["medium", "high", "very_high", "ultra"]
@@ -180,11 +241,25 @@ def encoder_choice_id(cfg: dict) -> str:
 
 
 # Fields that require gpu-screen-recorder to be restarted when changed.
-# Player shortcuts only affect the clip player window, not capture.
+# Player shortcuts/window state only affect the clip player window, not capture.
 RESTART_KEYS = (
     set(DEFAULTS)
-    - {"hotkey", "save_sound", "save_sound_file"}
+    - {
+        "hotkey",
+        "save_sound",
+        "save_sound_file",
+        "retention_days",
+        "max_clips",
+        "min_free_space_gb",
+        "gallery_search",
+        "gallery_sort",
+        "gallery_filter",
+        "autostart_tray",
+        "auto_categorize",
+        "clip_name_template",
+    }
     - PLAYER_HOTKEY_CONFIG_KEYS
+    - PLAYER_STATE_CONFIG_KEYS
 )
 
 _MODIFIER_KEYS = {
@@ -226,6 +301,20 @@ def _int_in(value: object, low: int, high: int, default: int) -> int:
     return max(low, min(high, number))
 
 
+def _audio_device(value: object, default: str) -> str:
+    if not isinstance(value, str):
+        return default
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > 256
+        or cleaned.startswith("-")
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+    ):
+        return default
+    return cleaned
+
+
 def _bool(value: object, default: bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -238,6 +327,179 @@ def _bool(value: object, default: bool) -> bool:
         if lowered in ("0", "false", "no", "off"):
             return False
     return default
+
+
+def _bool_or_none(value: object) -> Optional[bool]:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    return None
+
+
+def _int_or_none(value: object, low: int, high: int) -> Optional[int]:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(low, min(high, number))
+
+
+def _audio_device_or_none(value: object) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = _audio_device(value, "")
+    return cleaned or None
+
+
+def _is_unsafe_text_codepoint(codepoint: int) -> bool:
+    return (
+        codepoint < 32
+        or 127 <= codepoint <= 159
+        or codepoint in (0x061C, 0x200E, 0x200F)
+        or 0x202A <= codepoint <= 0x202E
+        or 0x2066 <= codepoint <= 0x2069
+    )
+
+
+def _clean_match_text(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    # Bound work on malformed/oversized config strings before filtering.
+    sample = value[: limit * 4]
+    if "\x00" in sample:
+        return ""
+    cleaned = "".join(
+        ch for ch in sample if not _is_unsafe_text_codepoint(ord(ch))
+    )
+    return cleaned.strip()[:limit].strip()
+
+
+def validate_clip_name_template(value: object) -> str:
+    """Validate a clip filename template, returning its trimmed text."""
+    if not isinstance(value, str):
+        raise ValueError("Clip filename template must be text")
+    if len(value) > 400:
+        raise ValueError(
+            "Clip filename template is too long (maximum 160 characters)"
+        )
+    text = value.strip()
+    if not text:
+        return ""
+    if len(text) > 160:
+        raise ValueError(
+            "Clip filename template is too long (maximum 160 characters)"
+        )
+    if "/" in text or "\\" in text or "\x00" in text or any(
+        ord(ch) < 32 for ch in text
+    ):
+        raise ValueError(
+            "Clip filename template cannot contain /, \\ or control characters"
+        )
+    try:
+        parsed = list(string.Formatter().parse(text))
+    except ValueError as exc:
+        raise ValueError(
+            "Clip filename template has unbalanced or invalid braces"
+        ) from exc
+    for literal, field, spec, conversion in parsed:
+        if literal and ("{" in literal or "}" in literal):
+            raise ValueError(
+                "Clip filename template braces must wrap a placeholder name"
+            )
+        if field is None:
+            continue
+        if not field:
+            raise ValueError("Clip filename template placeholder needs a name")
+        if field not in CLIP_NAME_TEMPLATE_FIELDS:
+            choices = ", ".join(
+                "{" + name + "}" for name in CLIP_NAME_TEMPLATE_FIELDS
+            )
+            raise ValueError(
+                f"Unknown clip filename placeholder {{{field}}}; use {choices}"
+            )
+        if spec or conversion:
+            raise ValueError(
+                "Clip filename template placeholders cannot use format specs"
+            )
+    return text
+
+
+def normalize_app_profile(raw: object) -> Optional[dict[str, Any]]:
+    """Validate one per-app profile; return a normalized dict or None."""
+    if not isinstance(raw, dict):
+        return None
+    match_app_id = _clean_match_text(raw.get("match_app_id"), 128)
+    match_title = _clean_match_text(raw.get("match_title"), 256)
+    if not match_app_id and not match_title:
+        return None
+    name = (
+        _clean_match_text(raw.get("name"), 64)
+        or match_app_id[:64].strip()
+        or match_title[:64].strip()
+    )
+    category = _clean_match_text(raw.get("category"), 64)
+    if category:
+        try:
+            category = categories.validate_category_name(category)
+        except ValueError:
+            category = ""
+
+    encoder = raw.get("encoder")
+    if encoder not in ("gpu", "cpu"):
+        encoder = None
+    codec = raw.get("codec")
+    if codec not in ("h264", "hevc", "av1"):
+        codec = None
+    if encoder is None and codec is not None:
+        # A codec alone is ambiguous about hardware vs software; only keep it
+        # when an encoder override accompanies it.
+        codec = None
+    if encoder == "cpu":
+        codec = "h264"
+
+    return {
+        "name": name,
+        "match_app_id": match_app_id,
+        "match_title": match_title,
+        "category": category,
+        "fps": _int_or_none(raw.get("fps"), 15, 240),
+        "buffer_seconds": _int_or_none(raw.get("buffer_seconds"), 2, 86400),
+        "bitrate_kbps": _int_or_none(raw.get("bitrate_kbps"), 500, 200000),
+        "encoder": encoder,
+        "codec": codec,
+        "audio_output": _bool_or_none(raw.get("audio_output")),
+        "audio_mic": _bool_or_none(raw.get("audio_mic")),
+        "audio_output_device": _audio_device_or_none(
+            raw.get("audio_output_device")
+        ),
+        "audio_input_device": _audio_device_or_none(
+            raw.get("audio_input_device")
+        ),
+    }
+
+
+def normalize_app_profiles(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    profiles: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        if index >= APP_PROFILE_MAX_COUNT * 4:
+            break
+        profile = normalize_app_profile(item)
+        if profile is not None:
+            profiles.append(profile)
+        if len(profiles) >= APP_PROFILE_MAX_COUNT:
+            break
+    return profiles
 
 
 def normalize_config(raw: object) -> dict:
@@ -259,6 +521,12 @@ def normalize_config(raw: object) -> dict:
     cfg["cursor"] = _bool(cfg.get("cursor"), True)
     cfg["audio_output"] = _bool(cfg.get("audio_output"), True)
     cfg["audio_mic"] = _bool(cfg.get("audio_mic"), False)
+    cfg["audio_output_device"] = _audio_device(
+        cfg.get("audio_output_device"), "default_output"
+    )
+    cfg["audio_input_device"] = _audio_device(
+        cfg.get("audio_input_device"), "default_input"
+    )
 
     source = cfg.get("capture_source")
     if not isinstance(source, str) or not (
@@ -316,6 +584,22 @@ def normalize_config(raw: object) -> dict:
         except ValueError:
             cfg[key_name] = PLAYER_HOTKEY_DEFAULTS[action]
 
+    cfg["player_volume"] = _int_in(cfg.get("player_volume"), 0, 100, 100)
+    cfg["player_muted"] = _bool(cfg.get("player_muted"), False)
+    cfg["player_width"] = _int_in(
+        cfg.get("player_width"),
+        PLAYER_MIN_WIDTH,
+        PLAYER_MAX_WIDTH,
+        PLAYER_DEFAULT_WIDTH,
+    )
+    cfg["player_height"] = _int_in(
+        cfg.get("player_height"),
+        PLAYER_MIN_HEIGHT,
+        PLAYER_MAX_HEIGHT,
+        PLAYER_DEFAULT_HEIGHT,
+    )
+    cfg["player_fullscreen"] = _bool(cfg.get("player_fullscreen"), False)
+
     sound = cfg.get("save_sound")
     if sound not in SAVE_SOUND_CHOICES:
         sound = "chime"
@@ -324,6 +608,41 @@ def normalize_config(raw: object) -> dict:
     if not isinstance(sound_file, str) or "\x00" in sound_file:
         sound_file = ""
     cfg["save_sound_file"] = sound_file.strip()
+
+    cfg["retention_days"] = _int_in(cfg.get("retention_days"), 0, 3650, 0)
+    cfg["max_clips"] = _int_in(cfg.get("max_clips"), 0, 100000, 0)
+    cfg["min_free_space_gb"] = _int_in(cfg.get("min_free_space_gb"), 0, 100000, 1)
+
+    search = cfg.get("gallery_search")
+    if not isinstance(search, str) or "\x00" in search:
+        search = ""
+    cfg["gallery_search"] = search.strip()[:200]
+    sort_mode = cfg.get("gallery_sort")
+    if sort_mode not in ("newest", "oldest", "name_asc", "name_desc", "largest", "smallest"):
+        sort_mode = "newest"
+    cfg["gallery_sort"] = sort_mode
+    filt = cfg.get("gallery_filter")
+    if (
+        not isinstance(filt, str)
+        or "\x00" in filt
+        or len(filt) > 64
+        or filt.startswith("__") and filt not in ("__all__", "__favorites__")
+    ):
+        filt = "__all__"
+    cfg["gallery_filter"] = filt.strip() if filt not in ("__all__", "__favorites__", "") else filt
+    cfg["autostart_tray"] = _bool(cfg.get("autostart_tray"), False)
+
+    cfg["auto_categorize"] = _bool(cfg.get("auto_categorize"), True)
+    try:
+        cfg["clip_name_template"] = validate_clip_name_template(
+            cfg.get("clip_name_template")
+        )
+    except ValueError:
+        cfg["clip_name_template"] = ""
+    cfg["app_profiles_enabled"] = _bool(
+        cfg.get("app_profiles_enabled"), True
+    )
+    cfg["app_profiles"] = normalize_app_profiles(cfg.get("app_profiles"))
 
     return cfg
 

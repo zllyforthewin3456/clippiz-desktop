@@ -52,6 +52,72 @@ class TrayIconTests(unittest.TestCase):
         self.assertLess(plain_badge[2], 100)
 
 
+class GalleryProcessMatchTests(unittest.TestCase):
+    def test_matches_default_install_without_root_env(self) -> None:
+        from clippiz import daemon
+
+        entry = str((PROJECT / "clippiz").resolve())
+        root = str(PROJECT.resolve())
+        self.assertTrue(
+            daemon.gallery_process_matches(
+                ["python3", entry], None, None, entry, root, root
+            )
+        )
+        # Regression: package code lives in src/, while the data/install root is
+        # its parent. Without CLIPPIZ_ROOT the installed desktop launcher must
+        # still be matched and closed on tray Quit.
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", entry],
+                None,
+                None,
+                entry,
+                root,
+                str((PROJECT / "src").resolve()),
+            )
+        )
+        self.assertTrue(
+            daemon.gallery_process_matches(
+                ["python3", "clippiz", "gui"],
+                root,
+                None,
+                entry,
+                root,
+                root,
+            )
+        )
+        self.assertTrue(
+            daemon.gallery_process_matches(
+                ["python3", entry],
+                None,
+                root,
+                entry,
+                root,
+                str((PROJECT / "src").resolve()),
+            )
+        )
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", entry],
+                None,
+                "/tmp/other-clippiz-root",
+                entry,
+                root,
+                root,
+            )
+        )
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", entry, "save"], None, None, entry, root, root
+            )
+        )
+        self.assertFalse(
+            daemon.gallery_process_matches(
+                ["python3", "not-clippiz"], root, None, entry, root, root
+            )
+        )
+
+
 @unittest.skipUnless(shutil.which("dbus-run-session"), "dbus-run-session is required")
 class TrayServiceTests(unittest.TestCase):
     def test_sni_registers_and_updates_green_dot(self) -> None:
@@ -62,7 +128,10 @@ import gi
 gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib
-from clippiz.tray import TrayService, IFACE, OBJECT_PATH
+from clippiz.tray import (
+    TrayService, IFACE, OBJECT_PATH, MENU_ITEM_SAVE, MENU_ITEM_CAPTURE,
+    MENU_ITEM_OPEN_FOLDER, MENU_ITEM_SAVE_30, MENU_ITEM_SAVE_60,
+)
 
 WATCHER_XML = '''
 <node>
@@ -190,6 +259,10 @@ def fail(msg):
 tray = TrayService(
     on_activate=lambda: activated.append("activate"),
     on_quit=lambda: activated.append("quit"),
+    on_save=lambda: activated.append("save"),
+    on_toggle_capture=lambda: activated.append("capture"),
+    on_save_seconds=lambda seconds: activated.append("save:%d" % seconds),
+    on_open_folder=lambda: activated.append("open-folder"),
 )
 try:
     tray.set_capture_state("stopped", "Capture stopped")
@@ -261,6 +334,12 @@ try:
     print("menu_labels=", labels, flush=True)
     if "Open Clippiz" not in labels or "Quit Clippiz" not in labels:
         fail("DBusMenu layout missing actions: %r" % (labels,))
+    if "Save Clip" not in labels or "Start Capture" not in labels:
+        fail("DBusMenu layout missing quick actions: %r" % (labels,))
+    if "Save last 30 seconds" not in labels or "Save last 60 seconds" not in labels:
+        fail("DBusMenu layout missing save-duration submenu: %r" % (labels,))
+    if "Open clips folder" not in labels:
+        fail("DBusMenu layout missing open-folder action: %r" % (labels,))
     menu_call(service, "Event", GLib.Variant("(isvu)", (3, "clicked", GLib.Variant("s", ""), 0)))
     deadline = time.monotonic() + 2.0
     while "quit" not in activated and time.monotonic() < deadline:
@@ -273,6 +352,49 @@ try:
         time.sleep(0.05)
     if "activate" not in activated:
         fail("Open menu action did not call on_activate: %r" % (activated,))
+
+    # Quick actions: Save Clip and Start/Stop Capture; capture label follows state.
+    tray.set_capture_state("running", "Capturing")
+    layout = menu_call(
+        service, "GetLayout", GLib.Variant("(iias)", (0, -1, [])), "(u(ia{sv}av))"
+    )
+    labels = menu_labels(layout.unpack())
+    if "Stop Capture" not in labels:
+        fail("capture menu label did not switch to Stop Capture: %r" % (labels,))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_SAVE, "clicked", GLib.Variant("s", ""), 0)))
+    deadline = time.monotonic() + 2.0
+    while "save" not in activated and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if "save" not in activated:
+        fail("Save Clip menu action did not call on_save: %r" % (activated,))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_CAPTURE, "clicked", GLib.Variant("s", ""), 0)))
+    deadline = time.monotonic() + 2.0
+    while "capture" not in activated and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if "capture" not in activated:
+        fail("Capture menu action did not call on_toggle_capture: %r" % (activated,))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_SAVE_30, "clicked", GLib.Variant("s", ""), 0)))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_SAVE_60, "clicked", GLib.Variant("s", ""), 0)))
+    menu_call(service, "Event", GLib.Variant("(isvu)", (MENU_ITEM_OPEN_FOLDER, "clicked", GLib.Variant("s", ""), 0)))
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if all(x in activated for x in ("save:30", "save:60", "open-folder")):
+            break
+        time.sleep(0.05)
+    if "save:30" not in activated or "save:60" not in activated:
+        fail("save-duration actions did not call on_save_seconds: %r" % (activated,))
+    if "open-folder" not in activated:
+        fail("Open clips folder action did not call on_open_folder: %r" % (activated,))
+    tray.set_last_clip("Replay_2026-12-28.mp4")
+    deadline = time.monotonic() + 2.0
+    tooltip = ""
+    while time.monotonic() < deadline:
+        tooltip = str(get_prop(service, "ToolTip"))
+        if "Replay_2026-12-28.mp4" in tooltip:
+            break
+        time.sleep(0.05)
+    if "Replay_2026-12-28.mp4" not in tooltip:
+        fail("recent clip name missing from tray tooltip: %r" % tooltip)
 finally:
     tray.stop()
     try:
@@ -412,13 +534,103 @@ try:
     title = prop(name, "Title")
     assert "Recording" in title.stdout, title.stdout
 
-    # Right-click menu "Quit Clippiz" must shut the daemon down.
+    # Right-click menu quick actions must control the real daemon.
     conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    conn.call_sync(
-        name, "/MenuBar", "com.canonical.dbusmenu", "Event",
-        GLib.Variant("(isvu)", (3, "clicked", GLib.Variant("s", ""), 0)),
-        GLib.VariantType.new("()"), Gio.DBusCallFlags.NONE, 3000, None,
-    )
+
+    def menu_event(item_id):
+        conn.call_sync(
+            name, "/MenuBar", "com.canonical.dbusmenu", "Event",
+            GLib.Variant("(isvu)", (item_id, "clicked", GLib.Variant("s", ""), 0)),
+            GLib.VariantType.new("()"), Gio.DBusCallFlags.NONE, 3000, None,
+        )
+
+    def menu_text():
+        raw = conn.call_sync(
+            name, "/MenuBar", "com.canonical.dbusmenu", "GetLayout",
+            GLib.Variant("(iias)", (0, -1, [])),
+            GLib.VariantType.new("(u(ia{sv}av))"),
+            Gio.DBusCallFlags.NONE, 3000, None,
+        )
+        def unwrap(value):
+            return value.unpack() if hasattr(value, "unpack") else value
+        def collect(raw_node):
+            node = unwrap(raw_node)
+            if isinstance(node, tuple) and len(node) == 2 and isinstance(node[1], tuple):
+                node = node[1]
+            _id, props, children = node
+            out = []
+            if isinstance(props, dict) and "label" in props:
+                label = unwrap(props["label"])
+                out.append(label if isinstance(label, str) else str(label))
+            for child in children:
+                out.extend(collect(child))
+            return out
+        return " ".join(collect(raw))
+
+    def wait_state(wanted, timeout=10.0):
+        deadline = time.monotonic() + timeout
+        current = {}
+        while time.monotonic() < deadline:
+            res = cli("status", "--json")
+            try:
+                current = json.loads(res.stdout)
+            except ValueError:
+                current = {}
+            if current.get("state") == wanted:
+                return current
+            time.sleep(0.15)
+        raise AssertionError("daemon did not reach %s: %r" % (wanted, current))
+
+    def wait_label(label, timeout=8.0):
+        deadline = time.monotonic() + timeout
+        text = ""
+        while time.monotonic() < deadline:
+            text = menu_text()
+            if label in text:
+                return text
+            time.sleep(0.15)
+        raise AssertionError("menu label %r missing: %s" % (label, text))
+
+    labels = wait_label("Stop Capture")
+    assert "Save Clip" in labels, labels
+    menu_event(5)  # Stop Capture
+    wait_state("stopped")
+    wait_label("Start Capture")
+    menu_event(5)  # Start Capture
+    wait_state("running")
+    wait_label("Stop Capture")
+    menu_event(4)  # Save Clip
+    clips_dir = os.path.join(root, "clips")
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline and not os.listdir(clips_dir):
+        time.sleep(0.1)
+    assert os.listdir(clips_dir), "tray Save Clip did not create a clip"
+    menu_event(9)  # Save last 30 seconds
+    req_log = os.path.join(root, "gsr-requests.log")
+    deadline = time.monotonic() + 8.0
+    found_30 = False
+    while time.monotonic() < deadline:
+        try:
+            lines = open(req_log, encoding="utf-8").read().splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                req = json.loads(line)
+            except ValueError:
+                continue
+            if req.get("name") == "save-replay" and (req.get("data") or {}).get("seconds") == 30:
+                found_30 = True
+                break
+        if found_30:
+            break
+        time.sleep(0.1)
+    assert found_30, "tray Save last 30 seconds did not send seconds=30"
+    labels = menu_text()
+    assert "Replay_" in (prop(name, "ToolTip").stdout or ""), prop(name, "ToolTip").stdout
+
+    # Right-click menu "Quit Clippiz" must shut the daemon down.
+    menu_event(3)
     sock = os.path.join(root, "run", "daemon.sock")
     deadline = time.monotonic() + 10.0
     while os.path.exists(sock) and time.monotonic() < deadline:

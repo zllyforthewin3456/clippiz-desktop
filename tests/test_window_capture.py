@@ -368,6 +368,163 @@ class WindowCaptureDaemonTests(WindowTestBase):
         self.assertFalse((self.root / "niri_actions.log").exists())
 
 
+class AppIntelligenceDaemonTests(WindowTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        install_fake_gsr(self.root)
+
+    def _launches(self) -> list[list[str]]:
+        log = self.root / "gsr-args.log"
+        if not log.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def test_profiles_auto_categorize_naming_and_focus_switch(self) -> None:
+        game = {
+            "id": 42,
+            "app_id": "Minecraft",
+            "title": "Minecraft 1.21",
+            "pid": 111,
+            "is_focused": True,
+        }
+        notes = {
+            "id": 43,
+            "app_id": "notes",
+            "title": "Notes",
+            "pid": 112,
+            "is_focused": False,
+        }
+        write_windows(self.root, [game, notes])
+        self.write_config(
+            auto_categorize=True,
+            clip_name_template="{profile} {app} {date} {time}",
+            app_profiles_enabled=True,
+            app_profiles=[
+                {
+                    "name": "Minecraft",
+                    "match_app_id": "minecraft*",
+                    "category": "Blocks",
+                    "fps": 30,
+                    "buffer_seconds": 20,
+                    "bitrate_kbps": 5000,
+                    "encoder": "cpu",
+                    "codec": "h264",
+                    "audio_output": False,
+                    "audio_mic": False,
+                }
+            ],
+        )
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        running = self.wait_state(("running",), timeout=10.0)
+        first_pid = running.get("gsr_pid")
+        self.assertTrue(first_pid)
+        self.assertEqual(running.get("active_profile"), "Minecraft")
+        self.assertEqual(running.get("fps"), 30)
+        self.assertEqual(running.get("buffer_seconds"), 20)
+        self.assertEqual(running.get("encoder"), "cpu")
+        self.assertEqual(running.get("codec"), "h264")
+
+        launches = self._launches()
+        self.assertEqual(len(launches), 1)
+        first_joined = " ".join(launches[0])
+        self.assertIn("-f 30", first_joined)
+        self.assertIn("-r 20", first_joined)
+        self.assertIn("-bm cbr -q 5000", first_joined)
+        self.assertIn("-encoder cpu -k h264", first_joined)
+        self.assertNotIn(" -a ", first_joined)
+        self.assertNotIn("-ac aac", first_joined)
+
+        saved = self.run_cli("save", "--quiet", timeout=40.0)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        blocks = sorted((self.root / "clips" / "Blocks").glob("*.mp4"))
+        self.assertEqual(len(blocks), 1, blocks)
+        today = time.strftime("%Y-%m-%d")
+        self.assertTrue(
+            blocks[0].name.startswith("Minecraft Minecraft " + today + " "),
+            blocks[0].name,
+        )
+        status = self.status_json()
+        self.assertEqual(status.get("last_clip", {}).get("path"), str(blocks[0]))
+        self.assertEqual(status.get("last_clip", {}).get("app_id"), "Minecraft")
+        self.assertEqual(status.get("last_clip", {}).get("profile"), "Minecraft")
+
+        # A transient niri failure must not switch to the default profile or
+        # restart capture (only a successful query with no match does that).
+        niri_path = self.stub / "niri"
+        niri_text = niri_path.read_text(encoding="utf-8")
+        niri_path.unlink()
+        try:
+            time.sleep(2.2)
+            still = self.status_json()
+            self.assertEqual(still.get("active_profile"), "Minecraft")
+            self.assertEqual(still.get("gsr_pid"), first_pid)
+            self.assertEqual(len(self._launches()), 1)
+        finally:
+            niri_path.write_text(niri_text, encoding="utf-8")
+            niri_path.chmod(0o755)
+
+        # Focus a non-matching app: capture restarts with global settings.
+        notes["is_focused"] = True
+        game["is_focused"] = False
+        write_windows(self.root, [game, notes])
+        deadline = time.monotonic() + 12.0
+        switched: dict = {}
+        launches = self._launches()
+        while time.monotonic() < deadline:
+            switched = self.status_json()
+            launches = self._launches()
+            if (
+                switched.get("state") == "running"
+                and switched.get("active_profile") is None
+                and switched.get("gsr_pid") not in (None, first_pid)
+                and len(launches) >= 2
+            ):
+                break
+            time.sleep(0.2)
+        self.assertEqual(switched.get("state"), "running", switched)
+        self.assertIsNone(switched.get("active_profile"))
+        self.assertNotEqual(switched.get("gsr_pid"), first_pid)
+        self.assertEqual(switched.get("fps"), 60)
+        self.assertEqual(switched.get("buffer_seconds"), 60)
+        self.assertEqual(switched.get("encoder"), "gpu")
+        self.assertEqual(switched.get("codec"), "h264")
+        second_joined = " ".join(launches[1])
+        self.assertIn("-f 60", second_joined)
+        self.assertIn("-r 60", second_joined)
+        self.assertIn("-bm cbr -q 20000", second_joined)
+        self.assertIn("-encoder gpu -k h264", second_joined)
+        self.assertIn("-a default_output", second_joined)
+        self.assertIn("-ac aac", second_joined)
+
+        # Focus the game again: the profile is applied again.
+        game["is_focused"] = True
+        notes["is_focused"] = False
+        write_windows(self.root, [game, notes])
+        second_pid = switched.get("gsr_pid")
+        deadline = time.monotonic() + 12.0
+        switched_back: dict = {}
+        while time.monotonic() < deadline:
+            switched_back = self.status_json()
+            launches = self._launches()
+            if (
+                switched_back.get("state") == "running"
+                and switched_back.get("active_profile") == "Minecraft"
+                and switched_back.get("gsr_pid") not in (None, second_pid)
+                and len(launches) >= 3
+            ):
+                break
+            time.sleep(0.2)
+        self.assertEqual(switched_back.get("active_profile"), "Minecraft")
+        self.assertGreaterEqual(len(launches), 3)
+        self.assertIn("-r 20", " ".join(launches[2]))
+        self.assertIn("-f 30", " ".join(launches[2]))
+
+
 @unittest.skipUnless(shutil.which("xvfb-run"), "xvfb-run is required")
 class WindowCaptureSettingsGuiTests(WindowTestBase):
     def test_settings_source_selector_refresh_select_unavailable_and_persist(self) -> None:

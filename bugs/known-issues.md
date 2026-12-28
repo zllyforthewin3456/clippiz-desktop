@@ -1,6 +1,6 @@
 # Known issues & limitations
 
-Last updated: 2026-12-27 (Clippiz 0.1.0)
+Last updated: 2026-12-27 (Clippiz 0.1.1)
 
 The app is local-only and everything it creates stays inside its writable
 bundle/source folder. Below are the current known limitations,
@@ -27,10 +27,17 @@ what causes them, and practical workarounds.
   - If you cancel the dialog, the status becomes an error; click **Retry
     capture** in the gallery (or run `./clippiz restart`) to open it
     again.
-  - `-restore-portal-session yes` with `config/portal_token` is passed so a
-    later start can restore the session without a dialog, but a full
-    restore-token round-trip has not been verified end-to-end yet (needs one
-    successful manual picker selection first).
+  - Clippiz passes `-restore-portal-session yes` with a per-mode token file
+    (`config/portal_token` or `config/portal_token_window`), cleans invalid
+    leftover tokens and keeps valid ones owner-only. gsr writes a new token
+    after each successful picker session. Portal restore support depends on
+    the portal backend: niri's `xdg-desktop-portal-gnome` currently does not
+    persist sessions across fresh recorder starts, so the picker still appears
+    whenever a new portal capture session starts. For Full Screen clipping on
+    niri, use **First monitor (automatic)** / a specific monitor with the
+    one-time direct-monitor permission instead of Portal picker to avoid the
+    repeated dialog; Specific App/Game still needs the portal. See issue 2 for
+    granting direct-monitor permission once.
   - The niri hotkey (`./clippiz save`) auto-starts the daemon if it is not
     running. On a fresh start this opens the same picker; the command waits up
     to 40 s for capture to become live, then saves the clip. If the picker is
@@ -72,7 +79,9 @@ what causes them, and practical workarounds.
   only hotkey-only changes reload without restarting capture.
 - **Workaround**: pick the screen if prompted; if the dialog is canceled, use
   **Retry capture**. Consider finalizing capture/encoder settings while the
-  desktop is attended. Hotkey-only changes never interrupt capture.
+  desktop is attended. Hotkey-only changes never interrupt capture. Direct
+  monitor capture (with the one-time permission from issue 2) does not use the
+  portal picker.
 
 ## 4. HEVC / AV1 on AMD may show black bars in some players
 
@@ -179,32 +188,36 @@ what causes them, and practical workarounds.
 
 ## 11. First launch behavior
 
-- `./clippiz` starts the capture daemon automatically unless
-  `CLIPPIZ_NO_AUTOSTART=1` is set. On a headless/remote session, this
-  opens the portal picker; use `CLIPPIZ_ROOT=<temp>` for tests, and
-  `./clippiz stop-daemon` to stop. Running a second gallery process
-  forwards to the existing one (single-instance `Gtk.Application` id
-  `app.clippiz.Clippiz`).
+- Opening the gallery (`./clippiz`) starts the background daemon/tray in the
+  **Capture stopped** state unless `CLIPPIZ_NO_AUTOSTART=1` is set; it does
+  not start gsr or open the portal picker until **Start capture** or an
+  explicit `start-daemon` / cold `save` hotkey requests capture. Use
+  `CLIPPIZ_ROOT=<temp>` for tests and `./clippiz stop-daemon` to stop
+  everything. Running a second gallery process forwards to the existing one
+  (single-instance `Gtk.Application` id `app.clippiz.Clippiz`).
 
 ## 12. Recorder diagnostics can contain portal-session details
 
 - gpu-screen-recorder 6.2.4 writes the portal restore token in a diagnostic
   message. Clippiz restricts `config/`, `logs/`, and `run/` to owner-only
-  access (directories `0700`, sensitive config/token/log files `0600`), and
-  tightens permissions on existing files when the app starts.
+  access (directories `0700`, sensitive config/token/log files `0600`), tightens
+  permissions when the app starts and after a portal session becomes ready,
+  removes empty/oversized/symlinked token leftovers, and reports whether a
+  usable token is saved in `status` and `doctor`.
 - **Workaround**: avoid sharing `logs/gsr.log` or the portal token file
-  unredacted. The actual portal-picker and token-restore round trip still needs
-  one attended desktop session to verify.
+  unredacted. Portal restore token reuse depends on the portal backend (see
+  issue 1).
 
 ## 13. System tray icon needs a StatusNotifierWatcher host
 
 - The background daemon registers a StatusNotifierItem (`tray.py`) so the icon
   stays visible after closing the gallery and while capture is stopped; a
   green dot on the icon means recording is active. Left-clicking the icon
-  opens the gallery. Right-clicking opens a DBusMenu with **Open Clippiz**
-  and **Quit Clippiz**; Quit closes any gallery windows, stops
-  capture/recording, shuts down the daemon, and removes the tray icon (a full
-  app quit, not just Stop capture).
+  opens the gallery. Right-clicking opens a DBusMenu with **Open Clippiz**,
+  **Save Clip**, **Start/Stop Capture**, and **Quit Clippiz**; Save Clip works
+  without opening the window, Start/Stop Capture toggles the replay buffer,
+  and Quit closes any gallery windows, stops capture/recording, shuts down the
+  daemon, and removes the tray icon (a full app quit, not just Stop capture).
 - A tray host implementing `org.kde.StatusNotifierWatcher` must be running
   (such as Quickshell, KDE Plasma, or Waybar with a tray module).
   Without one, capture still works and the icon simply has nowhere to appear;
@@ -262,3 +275,29 @@ what causes them, and practical workarounds.
   exists (`config/portal_token_window`). All niri dynamic casts share one
   target, so switching target affects other dynamic-cast consumers. Capture
   uses the existing video/audio encoder settings unchanged.
+
+## 16. Storage retention and low-disk warnings
+
+- **Retention** is configured in **Settings → Storage**: delete clips older
+  than N days (`retention_days`, 0 = keep forever) and/or keep at most N clips
+  (`max_clips`, 0 = unlimited). Oldest clips beyond the limits are removed by
+  the daemon on startup, on config reload, and after saving a clip.
+- Only regular clip files (`mp4`, `mkv`, `mov`, `webm`) directly in `clips/` or
+  in one-level category folders are considered. Category folders, non-video
+  files, symlinks and other paths are never removed.
+- **Low disk space warning** (`min_free_space_gb`, default 1; 0 = off) shows a
+  warning in the gallery and logs a warning when the clips filesystem has less
+  free space than the configured threshold. It does not automatically delete
+  clips unless retention/max-clips rules are configured.
+
+## 17. Trimmed clips are re-encoded to H.264/AAC MP4
+
+- **Symptom**: trimming a clip takes a few seconds and creates a new
+  `*-trimmed.mp4` file instead of editing the original in place.
+- **Cause**: trimming uses `ffmpeg` to re-encode the selected range
+  (`libx264` video + AAC audio) for frame-accurate cuts and broad player
+  compatibility; the original clip is always kept and collisions get ` (2)`
+  suffixes. No GPU encoder is assumed for trimming.
+- **Workaround / what to expect**: keep trims short and wait for the toast
+  confirming the new filename. `ffmpeg` with libx264 is required; if it is
+  missing, the trim fails with a clear message.

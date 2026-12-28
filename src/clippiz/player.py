@@ -10,8 +10,10 @@ Clippiz already requires:
   the video process.
 
 The window provides a YouTube-style control bar: play/pause, 10-second skip
-buttons, a clickable/draggable progress bar, time display, mute, fullscreen,
-and keyboard shortcuts (Space/K, Left/J, Right/L, Home, End, M, F/F11).
+buttons, frame stepping, playback speed, loop, a clickable/draggable progress
+bar, time display, volume slider, mute, fullscreen, media info, and keyboard
+shortcuts (Space/K, Left/J, Right/L, Home, End, M, F/F11). Volume/mute, window
+size/fullscreen and per-clip resume positions are remembered between launches.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import config, paths, theme  # noqa: E402
+from . import config, paths, player_state, theme  # noqa: E402
 
 log = logging.getLogger("clippiz.player")
 
@@ -44,6 +46,31 @@ AUDIO_ENABLED = os.environ.get("CLIPPIZ_PLAYER_AUDIO", "1") != "0"
 MAX_VIDEO_WIDTH = 960
 MAX_VIDEO_HEIGHT = 540
 SKIP_SECONDS = 10.0
+FALLBACK_FPS = 30.0
+PLAYBACK_SPEEDS = (0.25, 0.5, 1.0, 1.5, 2.0)
+DEFAULT_PLAYBACK_SPEED = 1.0
+POSITION_SAVE_INTERVAL = 1.0
+
+_CODEC_LABELS = {
+    "h264": "H.264",
+    "hevc": "H.265",
+    "av1": "AV1",
+    "vp8": "VP8",
+    "vp9": "VP9",
+    "mpeg2video": "MPEG-2",
+    "mpeg4": "MPEG-4",
+    "theora": "Theora",
+    "aac": "AAC",
+    "opus": "Opus",
+    "vorbis": "Vorbis",
+    "mp3": "MP3",
+    "flac": "FLAC",
+    "ac3": "AC-3",
+    "eac3": "E-AC-3",
+    "alac": "ALAC",
+    "pcm_s16le": "PCM",
+    "pcm_s24le": "PCM",
+}
 
 _PLAYER_CSS = b"""
 .player-root {
@@ -101,6 +128,28 @@ _PLAYER_CSS = b"""
     font-size: 0.72em;
     font-weight: 700;
 }
+.player-frame-button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+}
+.player-speed-button {
+    font-weight: 700;
+    min-width: 46px;
+    padding-left: 6px;
+    padding-right: 6px;
+}
+.player-volume-scale {
+    padding: 0 4px;
+}
+.player-volume-scale trough {
+    min-height: 4px;
+}
+.player-info {
+    color: alpha(#dbe8f8, 0.64);
+    font-size: 0.78em;
+    margin-left: 6px;
+}
 .player-time {
     color: alpha(#dbe8f8, 0.82);
     font-size: 0.92em;
@@ -154,8 +203,74 @@ def format_clock(seconds: Any) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def _parse_frame_rate(value: Any) -> float:
+    """Parse an ffprobe frame-rate string like ``30000/1001`` into fps."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        rate = float(value)
+        return rate if math.isfinite(rate) and rate > 0 else 0.0
+    if not isinstance(value, str):
+        return 0.0
+    text = value.strip()
+    if not text:
+        return 0.0
+    try:
+        if "/" in text:
+            num_text, den_text = text.split("/", 1)
+            numerator = float(num_text)
+            denominator = float(den_text)
+            if denominator == 0 or not math.isfinite(numerator):
+                return 0.0
+            rate = numerator / denominator
+        else:
+            rate = float(text)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if not math.isfinite(rate) or rate <= 0:
+        return 0.0
+    return rate
+
+
+def _format_fps(fps: float) -> str:
+    if not math.isfinite(fps) or fps <= 0:
+        return ""
+    rounded = round(fps)
+    if abs(fps - rounded) < 0.02:
+        return str(int(rounded))
+    return f"{fps:.3f}".rstrip("0").rstrip(".")
+
+
+def format_codec_name(name: Any) -> str:
+    """Turn an ffprobe codec name into a compact display label."""
+    if not isinstance(name, str):
+        return ""
+    cleaned = name.strip()
+    if not cleaned:
+        return ""
+    return _CODEC_LABELS.get(cleaned.lower(), cleaned.upper() if len(cleaned) <= 4 else cleaned)
+
+
+def format_media_info(info: dict[str, Any]) -> str:
+    """Build the compact info line shown under the player controls."""
+    parts: list[str] = []
+    try:
+        width = int(info.get("width") or 0)
+        height = int(info.get("height") or 0)
+    except (TypeError, ValueError):
+        width = height = 0
+    if width > 0 and height > 0:
+        parts.append(f"{width}×{height}")
+    fps = _parse_frame_rate(info.get("fps"))
+    if fps > 0:
+        parts.append(f"{_format_fps(fps)} fps")
+    for key in ("video_codec", "audio_codec"):
+        label = format_codec_name(info.get(key))
+        if label:
+            parts.append(label)
+    return " · ".join(parts)
+
+
 def probe_media(path: Path) -> dict[str, Any]:
-    """Probe a clip with ffprobe for duration, audio, and scaled frame size."""
+    """Probe a clip with ffprobe for duration, audio, geometry, fps and codecs."""
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         raise RuntimeError("ffprobe is not installed")
@@ -164,7 +279,8 @@ def probe_media(path: Path) -> dict[str, Any]:
         "-v",
         "error",
         "-show_entries",
-        "stream=codec_type,width,height,duration:format=duration",
+        "stream=codec_type,codec_name,width,height,duration,avg_frame_rate,"
+        "r_frame_rate:format=duration",
         "-of",
         "json",
         str(path),
@@ -186,6 +302,9 @@ def probe_media(path: Path) -> dict[str, Any]:
     width = 0
     height = 0
     has_audio = False
+    fps = 0.0
+    video_codec = ""
+    audio_codec = ""
     stream_duration = 0.0
     for stream in data.get("streams") or []:
         if not isinstance(stream, dict):
@@ -197,6 +316,14 @@ def probe_media(path: Path) -> dict[str, Any]:
                 height = int(stream.get("height") or 0)
             except (TypeError, ValueError):
                 width = height = 0
+            if not video_codec:
+                raw_codec = stream.get("codec_name")
+                if isinstance(raw_codec, str):
+                    video_codec = raw_codec.strip()
+            if fps <= 0:
+                fps = _parse_frame_rate(stream.get("avg_frame_rate"))
+                if fps <= 0:
+                    fps = _parse_frame_rate(stream.get("r_frame_rate"))
             try:
                 stream_duration = max(
                     stream_duration, float(stream.get("duration") or 0.0)
@@ -205,6 +332,10 @@ def probe_media(path: Path) -> dict[str, Any]:
                 pass
         elif kind == "audio":
             has_audio = True
+            if not audio_codec:
+                raw_codec = stream.get("codec_name")
+                if isinstance(raw_codec, str):
+                    audio_codec = raw_codec.strip()
     if width <= 0 or height <= 0:
         raise RuntimeError("The clip has no video stream")
     duration = 0.0
@@ -226,7 +357,48 @@ def probe_media(path: Path) -> dict[str, Any]:
         "out_h": out_h,
         "duration": max(0.0, duration),
         "has_audio": has_audio,
+        "fps": fps,
+        "video_codec": video_codec,
+        "audio_codec": audio_codec,
     }
+
+
+def format_playback_speed(speed: float) -> str:
+    """Compact label for the speed button (e.g. ``1×``, ``0.25×``)."""
+    return f"{float(speed):g}×"
+
+
+def next_playback_speed(speed: float) -> float:
+    """Return the next speed in the cycle, wrapping around."""
+    try:
+        index = PLAYBACK_SPEEDS.index(float(speed))
+    except ValueError:
+        index = min(
+            range(len(PLAYBACK_SPEEDS)),
+            key=lambda idx: abs(PLAYBACK_SPEEDS[idx] - float(speed)),
+        )
+    return PLAYBACK_SPEEDS[(index + 1) % len(PLAYBACK_SPEEDS)]
+
+
+def atempo_filter(speed: float) -> str:
+    """Build an ffmpeg ``atempo`` chain supporting rates below 0.5x/above 2x."""
+    try:
+        rate = float(speed)
+    except (TypeError, ValueError, OverflowError):
+        rate = 1.0
+    if not math.isfinite(rate) or rate <= 0:
+        rate = 1.0
+    filters: list[str] = []
+    remaining = rate
+    while remaining < 0.5 - 1e-9:
+        filters.append("atempo=0.5")
+        remaining /= 0.5
+    while remaining > 2.0 + 1e-9:
+        filters.append("atempo=2")
+        remaining /= 2.0
+    if abs(remaining - 1.0) > 1e-6 or not filters:
+        filters.append(f"atempo={remaining:g}")
+    return ",".join(filters)
 
 
 def _terminate_proc(proc: Optional[subprocess.Popen]) -> None:
@@ -383,12 +555,25 @@ class PlayerWindow(Adw.Window):
         self._closing = False
         self._playing = False
         self._muted = False
+        self._volume = 100
+        self._speed = DEFAULT_PLAYBACK_SPEED
+        self._loop = False
         self._fullscreen = False
+        self._fullscreen_restored = False
         self._media_error: Optional[str] = None
         self._hotkeys_enabled = True
         self._hotkeys: dict[str, str] = {}
         self._hotkey_labels: dict[str, str] = {}
-        self._load_hotkey_config()
+        self._fps = FALLBACK_FPS
+        self._video_codec = ""
+        self._audio_codec = ""
+        self._info_text = ""
+        self._window_width = config.PLAYER_DEFAULT_WIDTH
+        self._window_height = config.PLAYER_DEFAULT_HEIGHT
+        self._windowed_size = (self._window_width, self._window_height)
+        cfg = self._read_config()
+        self._load_hotkey_config(cfg)
+        self._apply_player_preferences(cfg)
 
         self._duration = max(0.0, float(duration or 0.0))
         self._has_audio = False
@@ -404,6 +589,12 @@ class PlayerWindow(Adw.Window):
             self._out_h = int(info["out_h"])
             self._src_w = int(info["width"])
             self._src_h = int(info["height"])
+            probed_fps = _parse_frame_rate(info.get("fps"))
+            if probed_fps > 0:
+                self._fps = probed_fps
+            self._video_codec = str(info.get("video_codec") or "")
+            self._audio_codec = str(info.get("audio_codec") or "")
+            self._info_text = format_media_info(info)
         except Exception as exc:  # noqa: BLE001 - shown to the user
             self._media_error = str(exc) or exc.__class__.__name__
         if not shutil.which("ffmpeg"):
@@ -423,11 +614,17 @@ class PlayerWindow(Adw.Window):
         self._frame_lock = threading.Lock()
         self._frame_count = 0
         self._tick_id: Optional[int] = None
+        self._last_position_save = time.monotonic()
+        self._resume_start_pos = 0.0
+        if self._media_error is None and self._duration > 0:
+            self._resume_start_pos = player_state.resume_position_for(
+                self.path, self._duration
+            )
 
         self.set_title(f"Clippiz — {self.clip_name}")
         self.add_css_class("app-window")
-        self.set_default_size(1000, 680)
-        self.set_size_request(620, 420)
+        self.set_default_size(self._window_width, self._window_height)
+        self.set_size_request(config.PLAYER_MIN_WIDTH, config.PLAYER_MIN_HEIGHT)
         if parent is not None:
             self.set_transient_for(parent)
         self.set_modal(False)
@@ -443,7 +640,9 @@ class PlayerWindow(Adw.Window):
         if self._media_error:
             self._show_error(self._media_error)
         else:
-            self._play_from(0.0, playing=True)
+            self._play_from(self._resume_start_pos, playing=True)
+        if self._fullscreen:
+            GLib.timeout_add(50, self._apply_startup_fullscreen)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -563,6 +762,22 @@ class PlayerWindow(Adw.Window):
         )
         row.append(self._forward_btn)
 
+        self._frame_back_btn = self._make_frame_button(
+            "go-previous-symbolic", "Previous frame", -1
+        )
+        row.append(self._frame_back_btn)
+
+        self._frame_forward_btn = self._make_frame_button(
+            "go-next-symbolic", "Next frame", 1
+        )
+        row.append(self._frame_forward_btn)
+
+        self._speed_btn = Gtk.Button(label=format_playback_speed(self._speed))
+        self._speed_btn.add_css_class("player-control-button")
+        self._speed_btn.add_css_class("player-speed-button")
+        self._speed_btn.connect("clicked", lambda *_: self._cycle_speed())
+        row.append(self._speed_btn)
+
         self._time_label = Gtk.Label(label="0:00 / 0:00")
         self._time_label.add_css_class("player-time")
         self._time_label.set_xalign(0.0)
@@ -573,15 +788,42 @@ class PlayerWindow(Adw.Window):
         spacer.set_hexpand(True)
         row.append(spacer)
 
+        audio_available = self._has_audio and AUDIO_ENABLED
+        self._volume_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0, 100, 1
+        )
+        self._volume_scale.add_css_class("player-volume-scale")
+        self._volume_scale.set_draw_value(False)
+        self._volume_scale.set_hexpand(False)
+        self._volume_scale.set_size_request(84, -1)
+        self._volume_scale.set_round_digits(0)
+        self._volume_scale.set_value(self._volume)
+        self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
+        self._volume_scale.connect("value-changed", self._on_volume_changed)
+        self._volume_scale.set_visible(audio_available)
+        row.append(self._volume_scale)
+
         self._mute_btn = Gtk.Button()
         self._mute_btn.add_css_class("player-control-button")
         self._mute_btn.set_tooltip_text("Mute (M)")
-        self._mute_icon = Gtk.Image.new_from_icon_name("audio-volume-high-symbolic")
+        self._mute_icon = Gtk.Image.new_from_icon_name(
+            "audio-volume-muted-symbolic" if self._muted else "audio-volume-high-symbolic"
+        )
         self._mute_icon.set_pixel_size(20)
         self._mute_btn.set_child(self._mute_icon)
         self._mute_btn.connect("clicked", lambda *_: self._toggle_mute())
-        self._mute_btn.set_visible(self._has_audio and AUDIO_ENABLED)
+        self._mute_btn.set_visible(audio_available)
         row.append(self._mute_btn)
+
+        self._loop_btn = Gtk.ToggleButton()
+        self._loop_btn.add_css_class("player-control-button")
+        self._loop_icon = Gtk.Image.new_from_icon_name("media-playlist-repeat-symbolic")
+        self._loop_icon.set_pixel_size(20)
+        self._loop_btn.set_child(self._loop_icon)
+        self._loop_btn.set_active(self._loop)
+        self._loop_btn.connect("toggled", self._on_loop_toggled)
+        self._on_loop_toggled(self._loop_btn)
+        row.append(self._loop_btn)
 
         self._fullscreen_btn = Gtk.Button()
         self._fullscreen_btn.add_css_class("player-control-button")
@@ -593,17 +835,34 @@ class PlayerWindow(Adw.Window):
         row.append(self._fullscreen_btn)
 
         controls.append(row)
+
+        self._info_label = Gtk.Label(label=self._info_text)
+        self._info_label.add_css_class("player-info")
+        self._info_label.set_xalign(0.0)
+        self._info_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self._info_label.set_tooltip_text(self._info_text or None)
+        self._info_label.set_visible(bool(self._info_text))
+        controls.append(self._info_label)
+
         root.append(controls)
         toolbar.set_content(root)
         self.set_content(toolbar)
         self._update_shortcut_tooltips()
+        self._update_speed_ui()
+        self._update_mute_ui()
+        self._update_fullscreen_ui()
 
         if self._media_error is not None:
             for widget in (
                 self._back_btn,
                 self._play_btn,
                 self._forward_btn,
+                self._frame_back_btn,
+                self._frame_forward_btn,
+                self._speed_btn,
+                self._volume_scale,
                 self._mute_btn,
+                self._loop_btn,
                 self._fullscreen_btn,
                 self._progress,
             ):
@@ -627,13 +886,67 @@ class PlayerWindow(Adw.Window):
         button.connect("clicked", lambda *_: self._skip(delta))
         return button
 
+    def _make_frame_button(
+        self, icon_name: str, tooltip: str, direction: int
+    ) -> Gtk.Button:
+        button = Gtk.Button()
+        button.add_css_class("player-control-button")
+        button.add_css_class("player-frame-button")
+        button.set_tooltip_text(tooltip)
+        icon = Gtk.Image.new_from_icon_name(icon_name)
+        icon.set_pixel_size(16)
+        button.set_child(icon)
+        button.connect("clicked", lambda *_: self._step_frame(direction))
+        return button
+
     # ------------------------------------------------------------- helpers
+    def _read_config(self) -> dict:
+        try:
+            cfg = config.load_config()
+            if isinstance(cfg, dict):
+                return cfg
+        except Exception:  # noqa: BLE001 - player still works with defaults
+            pass
+        return config.normalize_config({})
+
+    def _update_config(self, **updates: Any) -> None:
+        try:
+            cfg = config.load_config()
+        except Exception:  # noqa: BLE001 - fall back to defaults, then apply
+            cfg = config.normalize_config({})
+        cfg.update(updates)
+        try:
+            config.save_config(cfg)
+        except Exception as exc:  # noqa: BLE001 - persistence must not break playback
+            log.warning("Could not save player preferences: %s", exc)
+
+    def _apply_player_preferences(self, cfg: dict) -> None:
+        try:
+            volume = int(cfg.get("player_volume", 100))
+        except (TypeError, ValueError, OverflowError):
+            volume = 100
+        self._volume = max(0, min(100, volume))
+        self._muted = bool(cfg.get("player_muted", False))
+        try:
+            width = int(cfg.get("player_width", config.PLAYER_DEFAULT_WIDTH))
+        except (TypeError, ValueError, OverflowError):
+            width = config.PLAYER_DEFAULT_WIDTH
+        try:
+            height = int(cfg.get("player_height", config.PLAYER_DEFAULT_HEIGHT))
+        except (TypeError, ValueError, OverflowError):
+            height = config.PLAYER_DEFAULT_HEIGHT
+        self._window_width = max(
+            config.PLAYER_MIN_WIDTH, min(config.PLAYER_MAX_WIDTH, width)
+        )
+        self._window_height = max(
+            config.PLAYER_MIN_HEIGHT, min(config.PLAYER_MAX_HEIGHT, height)
+        )
+        self._windowed_size = (self._window_width, self._window_height)
+        self._fullscreen = bool(cfg.get("player_fullscreen", False))
+
     def _load_hotkey_config(self, cfg: Optional[dict] = None) -> None:
         if cfg is None:
-            try:
-                cfg = config.load_config()
-            except Exception:  # noqa: BLE001 - player still works with defaults
-                cfg = config.DEFAULTS
+            cfg = self._read_config()
         self._hotkeys_enabled = bool(cfg.get("player_hotkeys_enabled", True))
         self._hotkeys = {}
         self._hotkey_labels = {}
@@ -666,10 +979,141 @@ class PlayerWindow(Adw.Window):
         self._forward_btn.set_tooltip_text(
             "Forward 10 seconds" + self._shortcut_hint("skip_forward")
         )
-        self._fullscreen_btn.set_tooltip_text(
-            "Fullscreen" + self._shortcut_hint("fullscreen")
-        )
+        self._update_fullscreen_ui()
+        self._update_mute_ui()
         self._update_play_controls()
+
+    def _update_speed_ui(self) -> None:
+        label = format_playback_speed(self._speed)
+        self._speed_btn.set_label(label)
+        self._speed_btn.set_tooltip_text(
+            f"Playback speed: {label} (click to cycle)"
+        )
+
+    def _update_mute_ui(self) -> None:
+        self._mute_icon.set_from_icon_name(
+            "audio-volume-muted-symbolic" if self._muted else "audio-volume-high-symbolic"
+        )
+        self._mute_btn.set_tooltip_text(
+            ("Unmute" if self._muted else "Mute") + self._shortcut_hint("mute")
+        )
+
+    def _update_fullscreen_ui(self) -> None:
+        self._fullscreen_icon.set_from_icon_name(
+            "view-restore-symbolic" if self._fullscreen else "view-fullscreen-symbolic"
+        )
+        self._fullscreen_btn.set_tooltip_text(
+            ("Exit fullscreen" if self._fullscreen else "Fullscreen")
+            + self._shortcut_hint("fullscreen")
+        )
+
+    def _on_loop_toggled(self, button: Any) -> None:
+        self._loop = bool(button.get_active())
+        self._loop_btn.set_tooltip_text(
+            "Loop playback: on" if self._loop else "Loop playback: off"
+        )
+
+    def _cycle_speed(self) -> None:
+        self._set_speed(next_playback_speed(self._speed))
+
+    def _set_speed(self, speed: float) -> None:
+        try:
+            new_speed = float(speed)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if new_speed not in PLAYBACK_SPEEDS:
+            return
+        if self._media_error is not None:
+            self._speed = new_speed
+            self._update_speed_ui()
+            return
+        if abs(new_speed - self._speed) < 1e-9:
+            self._update_speed_ui()
+            return
+        was_playing = self._playing
+        position = self.current_pos() if was_playing else self._pos_at_start
+        self._speed = new_speed
+        self._update_speed_ui()
+        if was_playing:
+            self._play_from(position, playing=True)
+        else:
+            self._seek_to(position, keep_playing=False)
+
+    def _step_frame(self, direction: int) -> None:
+        if self._media_error is not None:
+            return
+        step = 1 if direction >= 0 else -1
+        if self._playing:
+            self._pause()
+        frame_duration = 1.0 / self._fps if self._fps > 0 else 1.0 / FALLBACK_FPS
+        target = self._clamp(self.current_pos() + step * frame_duration)
+        self._seek_to(target, keep_playing=False)
+
+    def _on_volume_changed(self, scale: Any) -> None:
+        try:
+            value = int(round(float(scale.get_value())))
+        except (TypeError, ValueError, OverflowError):
+            return
+        value = max(0, min(100, value))
+        if value == self._volume:
+            self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
+            return
+        self._volume = value
+        self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
+        self._update_config(player_volume=value)
+        self._apply_volume_live()
+
+    def _apply_volume_live(self) -> None:
+        if self._media_error is not None:
+            return
+        if self._muted:
+            return
+        has_audio = (
+            self._playing
+            and not self._processes_paused
+            and self._has_audio
+            and AUDIO_ENABLED
+        )
+        self._stop_audio()
+        if has_audio:
+            self._start_audio(self.current_pos())
+
+    def _capture_windowed_size(self) -> None:
+        width = self.get_width()
+        height = self.get_height()
+        if width >= 100 and height >= 100:
+            self._windowed_size = (width, height)
+
+    def _save_geometry(self, capture_size: bool = True) -> None:
+        if capture_size and not self._fullscreen:
+            self._capture_windowed_size()
+        width, height = self._windowed_size
+        self._update_config(
+            player_width=width,
+            player_height=height,
+            player_fullscreen=bool(self._fullscreen),
+        )
+
+    def _remember_position(self) -> None:
+        if self._media_error is not None or self._duration <= 0:
+            return
+        position = self.current_pos()
+        if (
+            position <= player_state.RESUME_START_THRESHOLD
+            or position >= self._duration - player_state.RESUME_END_THRESHOLD
+        ):
+            player_state.clear_position(self.path)
+        else:
+            player_state.save_position(self.path, round(position, 3))
+
+    def _apply_startup_fullscreen(self) -> bool:
+        if self._closing or not self._fullscreen:
+            return False
+        if not self.get_mapped():
+            return True
+        self.fullscreen()
+        self._fullscreen_restored = True
+        return False
 
     def _clamp(self, position: float) -> float:
         pos = float(position or 0.0)
@@ -681,7 +1125,9 @@ class PlayerWindow(Adw.Window):
 
     def current_pos(self) -> float:
         if self._start_clock is not None:
-            pos = self._pos_at_start + (time.monotonic() - self._start_clock)
+            speed = self._speed if math.isfinite(self._speed) and self._speed > 0 else 1.0
+            elapsed = (time.monotonic() - self._start_clock) * speed
+            pos = self._pos_at_start + elapsed
         else:
             pos = self._pos_at_start
         return self._clamp(pos)
@@ -708,7 +1154,12 @@ class PlayerWindow(Adw.Window):
             self._back_btn,
             self._play_btn,
             self._forward_btn,
+            self._frame_back_btn,
+            self._frame_forward_btn,
+            self._speed_btn,
+            self._volume_scale,
             self._mute_btn,
+            self._loop_btn,
             self._fullscreen_btn,
             self._progress,
         ):
@@ -720,6 +1171,13 @@ class PlayerWindow(Adw.Window):
         self._time_label.set_label(
             f"{format_clock(pos)} / {format_clock(self._duration)}"
         )
+
+    def _update_progress(self, position: Optional[float] = None) -> None:
+        if self._duration <= 0:
+            self._progress.set_fraction(0.0)
+            return
+        pos = self.current_pos() if position is None else position
+        self._progress.set_fraction(min(1.0, max(0.0, pos / self._duration)))
 
     def _update_play_controls(self) -> None:
         playing = self._playing
@@ -746,12 +1204,14 @@ class PlayerWindow(Adw.Window):
         if playing:
             self._playing = True
             self._start_clock = time.monotonic()
+            self._last_position_save = time.monotonic()
             self._start_video(self._pos_at_start)
             self._start_audio(self._pos_at_start)
         else:
             self._show_preview_frame(self._pos_at_start)
         self._update_play_controls()
         self._update_time_label()
+        self._update_progress()
 
     def _pause(self) -> None:
         if not self._playing:
@@ -762,6 +1222,8 @@ class PlayerWindow(Adw.Window):
         self._pause_streams()
         self._update_play_controls()
         self._update_time_label()
+        self._update_progress()
+        self._remember_position()
 
     def _resume(self) -> None:
         if self._playing or self._media_error is not None:
@@ -811,12 +1273,15 @@ class PlayerWindow(Adw.Window):
         if was_playing:
             self._playing = True
             self._start_clock = time.monotonic()
+            self._last_position_save = time.monotonic()
             self._start_video(target)
             self._start_audio(target)
         else:
             self._show_preview_frame(target)
         self._update_play_controls()
         self._update_time_label()
+        self._update_progress()
+        self._remember_position()
 
     def _skip(self, delta: float) -> None:
         if self._media_error is not None:
@@ -848,7 +1313,8 @@ class PlayerWindow(Adw.Window):
             "error",
             "-ss",
             f"{position:.3f}",
-            "-re",
+            "-readrate",
+            f"{self._speed:g}",
             "-i",
             str(self.path),
             "-an",
@@ -974,6 +1440,12 @@ class PlayerWindow(Adw.Window):
             message = err.strip().splitlines()[-1]
             self._show_error(f"Playback error: {message[:220]}")
             return False
+        natural_end = rc in (0, None)
+        if natural_end:
+            player_state.clear_position(self.path)
+            if self._loop and self._duration > 0:
+                self._play_from(0.0, playing=True)
+                return False
         self._pos_at_start = self._duration if self._duration > 0 else self.current_pos()
         self._update_play_controls()
         self._update_time_label()
@@ -1081,6 +1553,10 @@ class PlayerWindow(Adw.Window):
             "-nodisp",
             "-autoexit",
             "-vn",
+            "-volume",
+            str(int(max(0, min(100, self._volume)))),
+            "-af",
+            atempo_filter(self._speed),
             "-ss",
             f"{position:.3f}",
             "-i",
@@ -1191,26 +1667,23 @@ class PlayerWindow(Adw.Window):
         if not (self._has_audio and AUDIO_ENABLED):
             return
         self._muted = not self._muted
-        self._mute_icon.set_from_icon_name(
-            "audio-volume-muted-symbolic" if self._muted else "audio-volume-high-symbolic"
-        )
-        self._mute_btn.set_tooltip_text(
-            ("Unmute" if self._muted else "Mute") + self._shortcut_hint("mute")
-        )
+        self._update_mute_ui()
+        self._update_config(player_muted=self._muted)
         if self._muted:
             self._stop_audio()
         elif self._playing and not self._processes_paused:
             self._start_audio(self.current_pos())
 
     def _toggle_fullscreen(self) -> None:
-        self._fullscreen = not self._fullscreen
-        if self._fullscreen:
+        if not self._fullscreen:
+            self._capture_windowed_size()
+            self._fullscreen = True
             self.fullscreen()
         else:
+            self._fullscreen = False
             self.unfullscreen()
-        self._fullscreen_icon.set_from_icon_name(
-            "view-restore-symbolic" if self._fullscreen else "view-fullscreen-symbolic"
-        )
+        self._update_fullscreen_ui()
+        self._save_geometry(capture_size=False)
 
     def _on_key_pressed(
         self,
@@ -1261,10 +1734,18 @@ class PlayerWindow(Adw.Window):
     def _tick(self) -> bool:
         if self._closing:
             return False
-        if self._media_error is None and not self._progress.pressed:
-            if self._duration > 0:
-                self._progress.set_fraction(self.current_pos() / self._duration)
-            self._update_time_label()
+        if self._media_error is None:
+            if not self._progress.pressed:
+                if self._duration > 0:
+                    self._progress.set_fraction(self.current_pos() / self._duration)
+                self._update_time_label()
+            if (
+                self._playing
+                and time.monotonic() - self._last_position_save
+                >= POSITION_SAVE_INTERVAL
+            ):
+                self._last_position_save = time.monotonic()
+                self._remember_position()
         return True
 
     def _on_close_request(self, *_args: Any) -> bool:
@@ -1274,6 +1755,8 @@ class PlayerWindow(Adw.Window):
     def _shutdown(self) -> None:
         if self._closing:
             return
+        self._remember_position()
+        self._save_geometry()
         self._closing = True
         if self._tick_id is not None:
             try:

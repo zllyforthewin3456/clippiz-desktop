@@ -40,7 +40,7 @@ class LibraryGuiTest(unittest.TestCase):
         script = r"""
 import os, sys, traceback
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
-from gi.repository import GLib
+from gi.repository import Gdk, GLib, Gtk
 from clippiz import categories, gallery, paths
 
 failed = {"v": False}
@@ -54,9 +54,18 @@ def chip_labels(win):
     labels = []
     child = win._category_chips.get_first_child()
     while child is not None:
-        labels.append(child.get_label())
+        label = getattr(child, "_chip_label", None)
+        labels.append(label.get_label() if label is not None else child.get_label())
         child = child.get_next_sibling()
     return labels
+
+def find_chip(win, category):
+    child = win._category_chips.get_first_child()
+    while child is not None:
+        if getattr(child, "_chip_category", None) == category:
+            return child
+        child = child.get_next_sibling()
+    return None
 
 def after_boot():
     try:
@@ -78,6 +87,34 @@ def after_boot():
         if "Funny" not in win._categories:
             fail("created category not detected")
 
+        # Category color/icon style persists and appears on chip + badge.
+        ok_style, err_style = win._save_category_style("Funny", "green", "game")
+        if not ok_style:
+            fail("category style failed: %s" % err_style)
+        win._refresh_clips(force=True)
+        if win._category_meta.get("Funny", {}).get("color") != "green":
+            fail("category style not loaded into gallery")
+        funny_chip = find_chip(win, "Funny")
+        if funny_chip is None:
+            fail("styled category chip missing")
+        else:
+            icon_box = funny_chip.get_child()
+            icon = icon_box.get_first_child() if icon_box is not None else None
+            if icon is None or not icon.has_css_class("cat-fg-green"):
+                fail("category chip icon color class missing")
+
+        # Share button copies the MP4 file URI payloads to the clipboard.
+        first_card = next(iter(win._cards_by_key.values()))
+        if getattr(first_card, "share_btn", None) is None:
+            fail("share button missing on clip card")
+        if not win._copy_mp4_to_clipboard(win._clips[0].path):
+            fail("could not copy MP4 to clipboard")
+        formats = Gdk.Display.get_default().get_clipboard().get_formats()
+        if not formats.contain_mime_type("text/uri-list"):
+            fail("clipboard is missing text/uri-list")
+        if not formats.contain_mime_type("x-special/gnome-copied-files"):
+            fail("clipboard is missing GNOME copied-files MIME data")
+
         clip = win._clips[0]
         if not win._move_clip_to(clip, "Funny"):
             fail("move clip to category failed")
@@ -89,6 +126,59 @@ def after_boot():
         card = next(iter(win._cards_by_key.values()))
         if card.category_badge is None or card.category_badge.get_label() != "Funny":
             fail("category badge missing on card")
+        elif not card.category_badge.has_css_class("cat-bg-green"):
+            fail("category badge style class missing")
+
+        # Style dialog opens for the selected category.
+        win._select_category("Funny")
+        win._prompt_style_category()
+        style_dialog = win._dialog_win
+        if style_dialog is None or style_dialog.get_title() != "Category style":
+            fail("category style dialog did not open")
+        else:
+            style_dialog.close()
+        win._select_category(gallery.ALL_CATEGORY)
+
+        # Drag-and-drop payload and drop handler move the clip to a chip.
+        categories.create_category("DropTarget", paths.CLIPS_DIR)
+        win._refresh_clips(force=True)
+        dropped_clip = win._all_clips[0]
+        payload = win._clip_drag_payload(dropped_clip)
+        try:
+            import json
+            parsed_payload = json.loads(payload)
+        except Exception as exc:
+            fail("invalid drag payload: %s" % exc)
+            parsed_payload = {}
+        if parsed_payload.get("paths") != [str(dropped_clip.path)]:
+            fail("drag payload did not contain the clip path")
+        if not win._handle_clip_drop("DropTarget", payload):
+            fail("drop handler rejected a valid internal drop")
+        if not win._all_clips or win._all_clips[0].category != "DropTarget":
+            fail("dropped clip was not moved to the target category")
+        if win._all_clips[0].path.parent.name != "DropTarget":
+            fail("dropped clip not on disk in target folder")
+        if win._handle_clip_drop("DropTarget", "not json"):
+            fail("drop handler accepted malformed payload")
+        if win._handle_clip_drop("../escape", payload):
+            fail("drop handler accepted an unknown category")
+        # Drop target controller is attached to category/Uncategorized chips.
+        target_category_chip = find_chip(win, "")
+        target_funny_chip = find_chip(win, "Funny")
+        if target_category_chip is None or target_funny_chip is None:
+            fail("drop-target chips missing")
+        else:
+            controllers = target_funny_chip.observe_controllers()
+            found_drop = False
+            n_controllers = controllers.get_n_items()
+            for idx in range(n_controllers):
+                if isinstance(controllers.get_item(idx), Gtk.DropTarget):
+                    found_drop = True
+                    break
+            if not found_drop:
+                fail("category chip is missing a drop target")
+        if not win._move_clip_to(win._all_clips[0], "Funny"):
+            fail("could not move clip back to Funny after drop test")
 
         win._select_category("Funny")
         if len(win._clips) != 1 or win._clips[0].category != "Funny":
@@ -123,16 +213,29 @@ def after_boot():
         if win._all_clips[0].path.parent != paths.CLIPS_DIR:
             fail("clip should be back in clips root")
 
-        # Rename/delete buttons only appear for a selected category.
-        if win._rename_category_btn.get_visible() or win._delete_category_btn.get_visible():
-            fail("rename/delete buttons should be hidden for All/Uncategorized")
+        # Rename/delete/style buttons only appear for a selected category.
+        if (
+            win._rename_category_btn.get_visible()
+            or win._delete_category_btn.get_visible()
+            or win._style_category_btn.get_visible()
+        ):
+            fail("category action buttons should be hidden for All/Uncategorized")
         categories.create_category("Temp", paths.CLIPS_DIR)
         win._refresh_clips(force=True)
         clip3 = win._all_clips[0]
         win._move_clip_to(clip3, "Temp")
         win._select_category("Temp")
-        if not (win._rename_category_btn.get_visible() and win._delete_category_btn.get_visible()):
-            fail("rename/delete buttons should show for a category")
+        if not (
+            win._rename_category_btn.get_visible()
+            and win._delete_category_btn.get_visible()
+            and win._style_category_btn.get_visible()
+        ):
+            fail("rename/delete/style buttons should show for a category")
+        ok_temp_style, err_temp_style = win._save_category_style(
+            "Temp", "purple", "star"
+        )
+        if not ok_temp_style:
+            fail("could not style Temp: %s" % err_temp_style)
 
         ok, err = win._rename_category("Temp", "Renamed")
         if not ok:
@@ -143,6 +246,9 @@ def after_boot():
             fail("clips not moved with renamed category")
         if (paths.CLIPS_DIR / "Temp").exists() or not (paths.CLIPS_DIR / "Renamed").is_dir():
             fail("category folder not renamed on disk")
+        renamed_meta = categories.load_category_meta()
+        if renamed_meta.get("Renamed", {}).get("color") != "purple":
+            fail("category style was not preserved on rename: %r" % renamed_meta)
         win._prompt_rename_category()
         rename_dialog = win._dialog_win
         if rename_dialog is None or rename_dialog.get_title() != "Rename category":
@@ -155,14 +261,20 @@ def after_boot():
             fail("delete category failed: %s" % err)
         if (paths.CLIPS_DIR / "Renamed").exists():
             fail("deleted category folder still exists")
+        if "Renamed" in categories.load_category_meta():
+            fail("category style was not removed on delete")
         if win._active_category != gallery.ALL_CATEGORY:
             fail("active category should reset to All after delete")
         if not win._all_clips or win._all_clips[0].category != "":
             fail("clip should be moved to Uncategorized after category delete")
         if win._all_clips[0].path.parent != paths.CLIPS_DIR:
             fail("clip from deleted category should be in clips root")
-        if win._rename_category_btn.get_visible() or win._delete_category_btn.get_visible():
-            fail("rename/delete buttons should hide after delete")
+        if (
+            win._rename_category_btn.get_visible()
+            or win._delete_category_btn.get_visible()
+            or win._style_category_btn.get_visible()
+        ):
+            fail("category action buttons should hide after delete")
         print("final chips:", chip_labels(win), flush=True)
         if not failed["v"]:
             print("LIBRARY_UI_OK", flush=True)

@@ -34,6 +34,13 @@ MENU_OBJECT_PATH = "/MenuBar"
 MENU_ITEM_OPEN = 1
 MENU_ITEM_SEPARATOR = 2
 MENU_ITEM_QUIT = 3
+MENU_ITEM_SAVE = 4
+MENU_ITEM_CAPTURE = 5
+MENU_ITEM_SEPARATOR2 = 6
+MENU_ITEM_OPEN_FOLDER = 7
+MENU_ITEM_SAVE_LAST = 8
+MENU_ITEM_SAVE_30 = 9
+MENU_ITEM_SAVE_60 = 10
 WATCHER_NAME = "org.kde.StatusNotifierWatcher"
 WATCHER_PATH = "/StatusNotifierWatcher"
 WATCHER_IFACE = "org.kde.StatusNotifierWatcher"
@@ -273,9 +280,17 @@ class TrayService:
         self,
         on_activate: Optional[Callable[[], None]] = None,
         on_quit: Optional[Callable[[], None]] = None,
+        on_save: Optional[Callable[[], None]] = None,
+        on_toggle_capture: Optional[Callable[[], None]] = None,
+        on_save_seconds: Optional[Callable[[int], None]] = None,
+        on_open_folder: Optional[Callable[[], None]] = None,
     ) -> None:
         self._on_activate = on_activate
         self._on_quit = on_quit
+        self._on_save = on_save
+        self._on_toggle_capture = on_toggle_capture
+        self._on_save_seconds = on_save_seconds
+        self._on_open_folder = on_open_folder
         self._service_name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
@@ -291,6 +306,7 @@ class TrayService:
         self._state = "stopped"
         self._title = "Clippiz"
         self._description = "Capture stopped"
+        self._last_clip = ""
         self._recording = False
         self._update_scheduled = False
         self._sni_info = Gio.DBusNodeInfo.new_for_xml(_SNI_XML).interfaces[0]
@@ -332,6 +348,17 @@ class TrayService:
             self._description = description
             thread = self._thread
         if changed and thread is not None and thread.is_alive() and not self._stopping:
+            self._schedule_update()
+
+    def set_last_clip(self, name: str) -> None:
+        """Show the most recent clip name in the tray tooltip."""
+        cleaned = str(name or "").strip()
+        with self._lock:
+            if cleaned == self._last_clip:
+                return
+            self._last_clip = cleaned
+            thread = self._thread
+        if thread is not None and thread.is_alive() and not self._stopping:
             self._schedule_update()
 
     def stop(self) -> None:
@@ -545,13 +572,34 @@ class TrayService:
                 "children-display": GLib.Variant("s", "submenu"),
                 "visible": GLib.Variant("b", True),
             }
-        if item_id == MENU_ITEM_SEPARATOR:
+        if item_id in (MENU_ITEM_SEPARATOR, MENU_ITEM_SEPARATOR2):
             return {
                 "type": GLib.Variant("s", "separator"),
                 "visible": GLib.Variant("b", True),
             }
+        if item_id == MENU_ITEM_SAVE_LAST:
+            return {
+                "children-display": GLib.Variant("s", "submenu"),
+                "visible": GLib.Variant("b", True),
+            }
+        with self._lock:
+            state = self._state
+        enabled = True
         if item_id == MENU_ITEM_OPEN:
             label = "Open Clippiz"
+        elif item_id == MENU_ITEM_SAVE:
+            label = "Save Clip"
+            enabled = state == "running"
+        elif item_id == MENU_ITEM_SAVE_30:
+            label = "Save last 30 seconds"
+            enabled = state == "running"
+        elif item_id == MENU_ITEM_SAVE_60:
+            label = "Save last 60 seconds"
+            enabled = state == "running"
+        elif item_id == MENU_ITEM_CAPTURE:
+            label = "Stop Capture" if state in ("running", "starting") else "Start Capture"
+        elif item_id == MENU_ITEM_OPEN_FOLDER:
+            label = "Open clips folder"
         elif item_id == MENU_ITEM_QUIT:
             label = "Quit Clippiz"
         else:
@@ -559,14 +607,25 @@ class TrayService:
         return {
             "type": GLib.Variant("s", "standard"),
             "label": GLib.Variant("s", label),
-            "enabled": GLib.Variant("b", True),
+            "enabled": GLib.Variant("b", enabled),
             "visible": GLib.Variant("b", True),
         }
 
     @staticmethod
     def _menu_children_for_item(item_id: int) -> list[int]:
         if item_id == 0:
-            return [MENU_ITEM_OPEN, MENU_ITEM_SEPARATOR, MENU_ITEM_QUIT]
+            return [
+                MENU_ITEM_OPEN,
+                MENU_ITEM_SEPARATOR,
+                MENU_ITEM_SAVE,
+                MENU_ITEM_SAVE_LAST,
+                MENU_ITEM_CAPTURE,
+                MENU_ITEM_OPEN_FOLDER,
+                MENU_ITEM_SEPARATOR2,
+                MENU_ITEM_QUIT,
+            ]
+        if item_id == MENU_ITEM_SAVE_LAST:
+            return [MENU_ITEM_SAVE_30, MENU_ITEM_SAVE_60]
         return []
 
     def _filter_menu_props(
@@ -686,8 +745,28 @@ class TrayService:
         callback: Optional[Callable[[], None]] = None
         if item_id == MENU_ITEM_OPEN:
             callback = self._on_activate
+        elif item_id == MENU_ITEM_SAVE:
+            callback = self._on_save
+        elif item_id == MENU_ITEM_SAVE_30:
+            callback = (
+                (lambda: self._on_save_seconds(30))
+                if self._on_save_seconds is not None
+                else None
+            )
+        elif item_id == MENU_ITEM_SAVE_60:
+            callback = (
+                (lambda: self._on_save_seconds(60))
+                if self._on_save_seconds is not None
+                else None
+            )
+        elif item_id == MENU_ITEM_CAPTURE:
+            callback = self._on_toggle_capture
+        elif item_id == MENU_ITEM_OPEN_FOLDER:
+            callback = self._on_open_folder
         elif item_id == MENU_ITEM_QUIT:
             callback = self._on_quit
+        else:
+            callback = None
         if callback is None:
             return
         try:
@@ -700,8 +779,11 @@ class TrayService:
             recording = self._recording
             title = self._title
             description = self._description
+            last_clip = self._last_clip
             registered = self._registered
             stopping = self._stopping
+        if last_clip:
+            description = f"{description} · Last clip: {last_clip}"
         pixmaps = tray_pixmaps(recording)
         status = "Active" if (registered and not stopping) else "Passive"
         return {
@@ -778,6 +860,56 @@ class TrayService:
                 IFACE,
                 "NewStatus",
                 GLib.Variant("(s)", (values["Status"].get_string(),)),
+            )
+            with self._lock:
+                self._menu_revision += 1
+                revision = self._menu_revision
+                state = self._state
+            conn.emit_signal(
+                None,
+                MENU_OBJECT_PATH,
+                MENU_IFACE,
+                "LayoutUpdated",
+                GLib.Variant("(ui)", (revision, 0)),
+            )
+            capture_label = (
+                "Stop Capture"
+                if state in ("running", "starting")
+                else "Start Capture"
+            )
+            conn.emit_signal(
+                None,
+                MENU_OBJECT_PATH,
+                MENU_IFACE,
+                "ItemsPropertiesUpdated",
+                GLib.Variant(
+                    "(a(ia{sv})a(ias))",
+                    (
+                        [
+                            (
+                                MENU_ITEM_SAVE,
+                                {"enabled": GLib.Variant("b", state == "running")},
+                            ),
+                            (
+                                MENU_ITEM_SAVE_LAST,
+                                {"enabled": GLib.Variant("b", state == "running")},
+                            ),
+                            (
+                                MENU_ITEM_SAVE_30,
+                                {"enabled": GLib.Variant("b", state == "running")},
+                            ),
+                            (
+                                MENU_ITEM_SAVE_60,
+                                {"enabled": GLib.Variant("b", state == "running")},
+                            ),
+                            (
+                                MENU_ITEM_CAPTURE,
+                                {"label": GLib.Variant("s", capture_label)},
+                            ),
+                        ],
+                        [],
+                    ),
+                ),
             )
         except (GLib.Error, Exception) as exc:  # noqa: BLE001
             log.debug("Could not emit tray update: %s", exc)

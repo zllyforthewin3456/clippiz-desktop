@@ -3,8 +3,8 @@
 The downloadable artifacts are built locally by `./packaging/portable/build.sh`
 and written to `dist/`:
 
-- `clippiz-0.1.0-archlinux-x86_64.run` — per-user installer
-- `clippiz-0.1.0-archlinux-x86_64.tar.gz` — portable archive
+- `clippiz-0.1.1-archlinux-x86_64.run` — per-user installer
+- `clippiz-0.1.1-archlinux-x86_64.tar.gz` — portable archive
 - `gpu-screen-recorder-6.2.4-source.tar.gz` — corresponding source for the
   bundled GPU Screen Recorder binaries (also under
   `third_party/gpu-screen-recorder/` in the repo and portable archive)
@@ -43,11 +43,11 @@ identity first if needed):
 ```bash
 git init
 git add .
-git commit -m "Clippiz 0.1.0"
+git commit -m "Clippiz 0.1.1"
 git remote add origin git@github.com:zllyforthewin3456/clippiz.git
 git push -u origin HEAD
-git tag -a v0.1.0 -m "Clippiz 0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.1 -m "Clippiz 0.1.1"
+git push origin v0.1.1
 ```
 
 The tag push triggers `.github/workflows/release.yml`, which checks that the
@@ -59,8 +59,8 @@ download URL shape:
 
 ```text
 https://github.com/zllyforthewin3456/clippiz/releases/latest/download/download.sh
-https://github.com/zllyforthewin3456/clippiz/releases/latest/download/clippiz-0.1.0-archlinux-x86_64.run
-https://github.com/zllyforthewin3456/clippiz/releases/latest/download/clippiz-0.1.0-archlinux-x86_64.tar.gz
+https://github.com/zllyforthewin3456/clippiz/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.run
+https://github.com/zllyforthewin3456/clippiz/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.tar.gz
 https://github.com/zllyforthewin3456/clippiz/releases/latest/download/gpu-screen-recorder-6.2.4-source.tar.gz
 ```
 
@@ -80,23 +80,29 @@ CLIPPIZ_REPO=zllyforthewin3456/clippiz ./packaging/portable/build.sh
 If GitHub Actions is not used, publish the built files manually:
 
 ```bash
-gh release create v0.1.0 \
-  dist/clippiz-0.1.0-archlinux-x86_64.run \
-  dist/clippiz-0.1.0-archlinux-x86_64.run.sha256 \
-  dist/clippiz-0.1.0-archlinux-x86_64.tar.gz \
-  dist/clippiz-0.1.0-archlinux-x86_64.tar.gz.sha256 \
+gh release create v0.1.1 \
+  dist/clippiz-0.1.1-archlinux-x86_64.run \
+  dist/clippiz-0.1.1-archlinux-x86_64.run.sha256 \
+  dist/clippiz-0.1.1-archlinux-x86_64.tar.gz \
+  dist/clippiz-0.1.1-archlinux-x86_64.tar.gz.sha256 \
   dist/gpu-screen-recorder-6.2.4-source.tar.gz \
   dist/gpu-screen-recorder-6.2.4-source.tar.gz.sha256 \
   dist/SHA256SUMS \
   dist/download.sh \
-  --title "Clippiz 0.1.0" \
+  --title "Clippiz 0.1.1" \
   --generate-notes
 ```
 
 Or upload the same files to any static file host / release page. Always publish
 `SHA256SUMS` (or the matching `.sha256` files) and
 `gpu-screen-recorder-6.2.4-source.tar.gz` next to the downloads. Pass
-`--repo zllyforthewin3456/clippiz --version 0.1.0` or `--base-url URL` to
+`--repo zllyforthewin3456/clippiz --version 0.1.1` or `--base-url URL` to
 `download.sh` if it is hosted somewhere other than GitHub Releases.
 `download.sh` reports checksum mismatches and refuses to keep a corrupted
 download.
+
+## Arch / AUR package
+
+Arch packaging files live in `packaging/aur/` (`clippiz-git` PKGBUILD, launcher
+wrapper and desktop entry). See `packaging/aur/README.md`; for a stable AUR
+release pin the next tagged source tarball and checksum there.
