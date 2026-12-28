@@ -38,7 +38,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import config, paths, player_state, theme  # noqa: E402
+from . import config, frame, paths, player_state, theme  # noqa: E402
 
 log = logging.getLogger("clippiz.player")
 
@@ -614,6 +614,7 @@ class PlayerWindow(Adw.Window):
         self._frame_lock = threading.Lock()
         self._frame_count = 0
         self._tick_id: Optional[int] = None
+        self._saving_frame = False
         self._last_position_save = time.monotonic()
         self._resume_start_pos = 0.0
         if self._media_error is None and self._duration > 0:
@@ -815,6 +816,17 @@ class PlayerWindow(Adw.Window):
         self._mute_btn.set_visible(audio_available)
         row.append(self._mute_btn)
 
+        self._frame_save_btn = Gtk.Button()
+        self._frame_save_btn.add_css_class("player-control-button")
+        self._frame_save_btn.set_tooltip_text("Save current frame as JPEG")
+        self._frame_save_icon = Gtk.Image.new_from_icon_name(
+            "camera-photo-symbolic"
+        )
+        self._frame_save_icon.set_pixel_size(20)
+        self._frame_save_btn.set_child(self._frame_save_icon)
+        self._frame_save_btn.connect("clicked", lambda *_: self._save_frame())
+        row.append(self._frame_save_btn)
+
         self._loop_btn = Gtk.ToggleButton()
         self._loop_btn.add_css_class("player-control-button")
         self._loop_icon = Gtk.Image.new_from_icon_name("media-playlist-repeat-symbolic")
@@ -845,7 +857,9 @@ class PlayerWindow(Adw.Window):
         controls.append(self._info_label)
 
         root.append(controls)
-        toolbar.set_content(root)
+        self._toasts = Adw.ToastOverlay()
+        self._toasts.set_child(root)
+        toolbar.set_content(self._toasts)
         self.set_content(toolbar)
         self._update_shortcut_tooltips()
         self._update_speed_ui()
@@ -862,6 +876,7 @@ class PlayerWindow(Adw.Window):
                 self._speed_btn,
                 self._volume_scale,
                 self._mute_btn,
+                self._frame_save_btn,
                 self._loop_btn,
                 self._fullscreen_btn,
                 self._progress,
@@ -1141,6 +1156,61 @@ class PlayerWindow(Adw.Window):
         except OSError:
             pass
 
+    def _toast(self, text: str, timeout: int = 3000) -> None:
+        try:
+            toast = Adw.Toast.new(text)
+            toast.set_timeout(timeout)
+            self._toasts.add_toast(toast)
+        except Exception as exc:  # noqa: BLE001 - feedback is best-effort
+            self._log(f"Player toast failed: {exc!r}")
+
+    def _save_frame(self) -> None:
+        if self._saving_frame or self._media_error is not None:
+            return
+        self._saving_frame = True
+        try:
+            self._frame_save_btn.set_sensitive(False)
+        except Exception:
+            pass
+        position = self.current_pos()
+
+        def worker() -> None:
+            result: Optional[Path] = None
+            error = ""
+            try:
+                result = frame.extract_frame(self.path, position)
+            except Exception as exc:  # noqa: BLE001 - report to the user
+                error = str(exc) or exc.__class__.__name__
+            GLib.idle_add(self._frame_saved, result, error)
+
+        try:
+            threading.Thread(
+                target=worker, daemon=True, name="clippiz-frame"
+            ).start()
+        except Exception as exc:  # noqa: BLE001
+            self._saving_frame = False
+            try:
+                self._frame_save_btn.set_sensitive(True)
+            except Exception:
+                pass
+            self._toast(f"Could not start frame export: {exc}", 5000)
+
+    def _frame_saved(self, result: Optional[Path], error: str) -> bool:
+        if self._closing:
+            return False
+        self._saving_frame = False
+        try:
+            self._frame_save_btn.set_sensitive(True)
+        except Exception:
+            pass
+        if error or result is None:
+            self._toast(
+                f"Could not save frame: {error or 'unknown error'}", 6000
+            )
+        else:
+            self._toast(f"Frame saved: {result.name}", 4000)
+        return False
+
     def _show_error(self, message: str) -> None:
         self._media_error = message
         self._playing = False
@@ -1159,6 +1229,7 @@ class PlayerWindow(Adw.Window):
             self._speed_btn,
             self._volume_scale,
             self._mute_btn,
+            self._frame_save_btn,
             self._loop_btn,
             self._fullscreen_btn,
             self._progress,

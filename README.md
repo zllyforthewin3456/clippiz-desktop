@@ -65,7 +65,8 @@ installation; the app itself makes no network calls.
   frame-by-frame stepping, clickable/draggable progress bar, time display,
   volume slider, mute, fullscreen, loop playback, playback speed
   (0.25×/0.5×/1×/1.5×/2×), per-clip resume position, remembered window
-  size/fullscreen, media info (resolution, fps, codecs), and
+  size/fullscreen, media info (resolution, fps, codecs), a **Save frame**
+  button that exports the current frame as a JPEG next to the clip, and
   optional/configurable keyboard shortcuts (defaults: `Space` play/pause,
   `←`/`→` skip 10 s, `M` mute, `F` fullscreen, `Home`/`End` jump). It uses
   FFmpeg for video frames and `ffplay` for audio; if FFmpeg is unavailable it
@@ -519,6 +520,7 @@ src/clippiz/              application package
   sounds.py               built-in clip-saved sounds and async playback
   share.py                clipboard MP4 sharing + private non-MP4 conversion
   trim.py                 frame-accurate clip trimming into new MP4 files
+  frame.py                extract still JPEG frames from clips
   maintenance.py          clip retention + low-disk-space warnings
   favorites.py            persistent favorite-clip markers (config/favorites.json)
   autostart.py            XDG login autostart entry (gui --minimized)
@@ -616,7 +618,11 @@ cd /path/to/clippiz-source-checkout
   checks trim range validation, safe/collision-free output naming, ffmpeg
   argument construction, temp-file cleanup, symlink/missing-source refusal,
   timeout/error handling, and real ffmpeg trimming; `test_trim_ui.py` opens
-  the Trim dialog under Xvfb and verifies the async trim refreshes the gallery.
+  the Trim dialog under Xvfb and verifies the async trim refreshes the gallery;
+  `test_frame.py` covers frame filename/collision handling, ffmpeg argument
+  construction, temp cleanup, validation/timeout errors, and real JPEG frame
+  extraction, while `test_frame_ui.py` clicks the player's Save frame button
+  under Xvfb and verifies the saved JPEG.
   Private runtime
   directory/file modes, `.desktop` control-character rejection, downloader
   symlink safety and HTTPS enforcement, and daemon log redaction are covered
