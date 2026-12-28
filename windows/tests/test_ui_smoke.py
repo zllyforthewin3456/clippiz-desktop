@@ -105,6 +105,21 @@ class UiSmokeTests(unittest.TestCase):
             controller.state = "running"
             window._apply_status(controller.status())
             self.assertEqual(window._capture_btn.text(), "Stop Capture")
+            self.assertFalse(window._copy_btn.isEnabled())
+            window._clip_list.setCurrentRow(0)
+            self.assertTrue(window._copy_btn.isEnabled())
+            from unittest import mock
+            from clippiz_win.ui import main_window as main_window_module
+
+            selected = window._selected_clip()
+            with mock.patch.object(
+                main_window_module.share,
+                "share_clip_to_clipboard",
+                return_value=selected.path,
+            ) as copy_mock:
+                window._on_copy_clip()
+            copy_mock.assert_called_once_with(selected.path)
+            self.assertIn("Copied clip to clipboard", window.statusBar().currentMessage())
             window._really_quit = True
             window.close()
             window.deleteLater()

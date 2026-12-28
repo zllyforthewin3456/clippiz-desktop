@@ -34,7 +34,7 @@ else:  # pragma: no cover - non-Windows import fallback
     def unregister_hotkey(*_args, **_kwargs):
         return None
 
-from .. import config, library, paths, sounds, winutil
+from .. import config, library, paths, share, sounds, winutil
 from ..backend import create_controller
 from ..obs import ObsError
 from . import theme
@@ -203,6 +203,8 @@ class MainWindow(QMainWindow):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self._clip_list.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
+        self._clip_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._clip_list.customContextMenuRequested.connect(self._on_clip_context_menu)
         self._clip_list.itemSelectionChanged.connect(self._update_clip_buttons)
         self._clip_list.itemDoubleClicked.connect(lambda _item: self._play_selected())
         layout.addWidget(self._clip_list, 1)
@@ -211,6 +213,13 @@ class MainWindow(QMainWindow):
         self._play_btn = QPushButton("Play", self)
         self._play_btn.clicked.connect(self._play_selected)
         actions.addWidget(self._play_btn)
+        self._copy_btn = QPushButton("Copy clip", self)
+        self._copy_btn.setToolTip(
+            "Copy the selected clip to the clipboard so you can paste it into "
+            "Discord, Slack, Explorer, or another app"
+        )
+        self._copy_btn.clicked.connect(self._on_copy_clip)
+        actions.addWidget(self._copy_btn)
         self._move_btn = QPushButton("Move to category…", self)
         self._move_btn.clicked.connect(self._move_selected_clip)
         actions.addWidget(self._move_btn)
@@ -274,6 +283,7 @@ class MainWindow(QMainWindow):
     def _update_clip_buttons(self) -> None:
         has_clip = self._clip_list.currentItem() is not None
         self._play_btn.setEnabled(has_clip)
+        self._copy_btn.setEnabled(has_clip)
         self._move_btn.setEnabled(has_clip)
         self._delete_btn.setEnabled(has_clip)
 
@@ -525,6 +535,42 @@ class MainWindow(QMainWindow):
         self._populate_categories()
         self._refresh_clips(force=True)
         self._poll_status()
+
+    def _on_clip_context_menu(self, pos) -> None:
+        item = self._clip_list.itemAt(pos)
+        if item is None:
+            return
+        self._clip_list.setCurrentItem(item)
+        menu = QMenu(self)
+        play_action = menu.addAction("Play")
+        play_action.triggered.connect(self._play_selected)
+        copy_action = menu.addAction("Copy clip to clipboard")
+        copy_action.triggered.connect(self._on_copy_clip)
+        menu.addSeparator()
+        move_action = menu.addAction("Move to category…")
+        move_action.triggered.connect(self._move_selected_clip)
+        delete_action = menu.addAction("Delete clip")
+        delete_action.triggered.connect(self._delete_selected_clip)
+        menu.exec(self._clip_list.viewport().mapToGlobal(pos))
+
+    def _on_copy_clip(self) -> None:
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        self._copy_btn.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()
+        try:
+            prepared = share.share_clip_to_clipboard(clip.path)
+        except share.ShareError as exc:
+            QMessageBox.warning(self, "Copy clip failed", str(exc))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._update_clip_buttons()
+        self.statusBar().showMessage(
+            f"Copied clip to clipboard: {prepared.name}", 5000
+        )
 
     def _play_selected(self) -> None:
         clip = self._selected_clip()

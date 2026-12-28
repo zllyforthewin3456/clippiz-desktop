@@ -208,7 +208,10 @@ for this MVP. Do not share that file.
   segment replay buffer; clips saved as timestamped MP4 files
 - Optional legacy OBS Studio backend (OBS WebSocket + Replay Buffer)
 - Clip gallery with thumbnails, duration/size/date, category filtering,
-  moving clips, and deleting clips/categories
+  moving clips, deleting clips/categories, and a right-click clip menu
+- Copy clip to clipboard as a file (`CF_HDROP`) so it can be pasted into
+  Discord, Slack, Explorer, or other Windows apps; non-MP4 clips are converted
+  to temporary MP4s in the private cache with bundled FFmpeg
 - **Automatic game/app categories (on by default):** when you save a clip
   from the app, tray, or global hotkey, Clippiz checks the foreground window
   and moves the saved clip into a category created for that game/app
