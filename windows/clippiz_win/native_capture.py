@@ -67,6 +67,27 @@ def _keep_segment_count(cfg: dict[str, Any], segment_seconds: float) -> int:
     return max(4, _max_buffer_segments(cfg, segment_seconds) + 3)
 
 
+def _window_id(cfg: dict[str, Any]) -> int:
+    try:
+        value = int(cfg.get("capture_window_id") or 0)
+    except (TypeError, ValueError, OverflowError):
+        value = 0
+    return max(0, value)
+
+
+def capture_input_spec(cfg: dict[str, Any]) -> str:
+    """Return the gdigrab input argument: ``desktop`` or ``title=<title>``."""
+    mode = str(cfg.get("capture_mode") or "fullscreen").strip().lower()
+    if mode == "window":
+        title = str(cfg.get("capture_window_title") or "").strip()
+        if not title:
+            raise ValueError(
+                "Specific-window capture requires a non-empty window title."
+            )
+        return f"title={title}"
+    return "desktop"
+
+
 def build_capture_command(
     cfg: dict[str, Any],
     ffmpeg_path: Path | str,
@@ -83,6 +104,7 @@ def build_capture_command(
     gop = max(1, int(round(fps * segment)))
     keep = _keep_segment_count(cfg, segment)
     session = Path(session_dir)
+    input_spec = capture_input_spec(cfg)
 
     cmd: list[str] = [
         str(ffmpeg_path),
@@ -96,7 +118,7 @@ def build_capture_command(
         "-framerate",
         str(fps),
         "-i",
-        "desktop",
+        input_spec,
     ]
     for spec in audio:
         cmd.extend(["-f", "dshow", "-i", spec])
@@ -226,6 +248,9 @@ def _capture_signature(cfg: dict[str, Any]) -> tuple[Any, ...]:
         int(cfg.get("capture_bitrate_kbps") or 12000),
         str(cfg.get("capture_audio_device") or ""),
         str(cfg.get("capture_mic_device") or ""),
+        str(cfg.get("capture_mode") or "fullscreen").strip().lower(),
+        _window_id(cfg),
+        str(cfg.get("capture_window_title") or "").strip(),
     )
 
 
@@ -241,6 +266,7 @@ class NativeController:
         clock: Callable[[], float] | None = None,
         sleep: Callable[[float], None] | None = None,
         ring_root_factory: Callable[[], Path] | None = None,
+        window_available: Callable[[int, str], bool] | None = None,
         segment_seconds: float = 2.0,
         startup_check_seconds: float = 0.15,
         save_timeout: float = 120.0,
@@ -248,6 +274,7 @@ class NativeController:
         self._find_ffmpeg = ffmpeg_finder or winutil.find_ffmpeg_executable
         self._popen = popen_factory or self._default_popen
         self._run = run_command or winutil.run_hidden
+        self._window_available = window_available or winutil.window_available
         self._clock = clock or time.time
         self._sleep = sleep or time.sleep
         self._ring_root = ring_root_factory or paths.ring_dir
@@ -365,6 +392,31 @@ class NativeController:
             except OSError:
                 pass
 
+    def _is_window_mode_locked(self) -> bool:
+        return (
+            str(self._cfg.get("capture_mode") or "fullscreen").strip().lower()
+            == "window"
+        )
+
+    def _window_source_lost_locked(self) -> bool:
+        if not self._is_window_mode_locked():
+            return False
+        title = str(self._cfg.get("capture_window_title") or "").strip()
+        if not title:
+            return True
+        try:
+            return not bool(
+                self._window_available(_window_id(self._cfg), title)
+            )
+        except Exception:
+            return True
+
+    def _set_source_error_locked(self, message: str) -> None:
+        self._state = "error"
+        self._message = message
+        self._last_error = message
+        self._cond.notify_all()
+
     def _mark_process_exited_locked(self, code: Any) -> None:
         self._process = None
         self._ffmpeg_path = ""
@@ -372,7 +424,16 @@ class NativeController:
         self._session_dir = None
         detail = _log_tail(session)
         self._remove_session(session)
-        message = f"Built-in capture stopped unexpectedly (FFmpeg exit code {code})."
+        if self._window_source_lost_locked():
+            title = str(self._cfg.get("capture_window_title") or "?").strip()
+            message = (
+                f"Selected capture window '{title}' is no longer open — "
+                "built-in capture stopped."
+            )
+        else:
+            message = (
+                f"Built-in capture stopped unexpectedly (FFmpeg exit code {code})."
+            )
         if detail:
             message = f"{message} {detail}"
         self._state = "error"
@@ -394,12 +455,28 @@ class NativeController:
             return False
         return True
 
+    def _stop_for_lost_window_locked(self) -> None:
+        proc = self._process
+        session = self._session_dir
+        self._process = None
+        self._session_dir = None
+        self._ffmpeg_path = ""
+        self._terminate_process(proc)
+        self._remove_session(session)
+        title = str(self._cfg.get("capture_window_title") or "?").strip()
+        self._set_source_error_locked(
+            f"Selected capture window '{title}' was closed — capture stopped."
+        )
+
     def refresh(self, cfg: dict[str, Any], *, allow_launch: bool = False) -> dict[str, Any]:
         del allow_launch  # Compatibility with ObsController's API.
         self.configure(cfg)
         with self._lock:
             if self._process is not None and self._process_alive_locked():
-                self._prune_locked()
+                if self._window_source_lost_locked():
+                    self._stop_for_lost_window_locked()
+                else:
+                    self._prune_locked()
             return self.status()
 
     def start(self, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -413,6 +490,28 @@ class NativeController:
                 old_session = self._session_dir
                 self._session_dir = None
                 self._remove_session(old_session)
+
+            try:
+                capture_input_spec(self._cfg)
+            except ValueError as exc:
+                message = str(exc)
+                self._set_source_error_locked(message)
+                raise ObsError(message) from exc
+            if self._is_window_mode_locked():
+                title = str(self._cfg.get("capture_window_title") or "").strip()
+                try:
+                    available = bool(
+                        self._window_available(_window_id(self._cfg), title)
+                    )
+                except Exception:
+                    available = False
+                if not available:
+                    message = (
+                        f"Selected capture window '{title}' is not open. "
+                        "Choose another window in Settings or switch to Full desktop."
+                    )
+                    self._set_source_error_locked(message)
+                    raise ObsError(message)
 
             ffmpeg = self._find_ffmpeg("")
             if ffmpeg is None:
@@ -489,7 +588,16 @@ class NativeController:
             self._session_dir = session
             self._ffmpeg_path = str(ffmpeg)
             self._state = "running"
-            self._message = "Built-in capture is recording (replay buffer rolling)."
+            if self._is_window_mode_locked():
+                title = str(self._cfg.get("capture_window_title") or "").strip()
+                self._message = (
+                    f"Built-in capture is recording window '{title}' "
+                    "(replay buffer rolling)."
+                )
+            else:
+                self._message = (
+                    "Built-in capture is recording (replay buffer rolling)."
+                )
             self._last_error = ""
             self._cond.notify_all()
             return self.status()
@@ -522,6 +630,9 @@ class NativeController:
             raise ObsError(
                 self._message or "Capture stopped unexpectedly. Click Start Capture first."
             )
+        if self._window_source_lost_locked():
+            self._stop_for_lost_window_locked()
+            raise ObsError(self._last_error)
 
     def _next_clip_path(self, clips_dir: Path, timestamp: float) -> Path:
         stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(timestamp))

@@ -564,6 +564,7 @@ try {
         (Join-Path $SourceRoot "src\clippiz\safe_fs.py"),
         (Join-Path $SourceRoot "src\clippiz\trim.py"),
         (Join-Path $SourceRoot "src\clippiz\frame.py"),
+        (Join-Path $SourceRoot "src\clippiz\merge.py"),
         (Join-Path $SourceRoot "src\clippiz\assets")
     )
     foreach ($path in $required) {
@@ -583,7 +584,7 @@ try {
     if (Test-Path -LiteralPath $winReadme) {
         Copy-Item -LiteralPath $winReadme -Destination (Join-Path $AppDir "windows\README.md") -Force
     }
-    foreach ($name in @("__init__.py", "categories.py", "paths.py", "safe_fs.py", "trim.py", "frame.py")) {
+    foreach ($name in @("__init__.py", "categories.py", "paths.py", "safe_fs.py", "trim.py", "frame.py", "merge.py")) {
         Copy-Item -LiteralPath (Join-Path $SourceRoot "src\clippiz\$name") -Destination (Join-Path $AppDir "src\clippiz\$name") -Force
     }
     Copy-Item -LiteralPath (Join-Path $SourceRoot "src\clippiz\assets") -Destination (Join-Path $AppDir "src\clippiz\assets") -Recurse -Force

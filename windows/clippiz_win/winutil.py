@@ -18,6 +18,23 @@ class ForegroundWindow:
     title: str
 
 
+@dataclass(frozen=True)
+class WindowInfo:
+    hwnd: int
+    title: str
+    process_name: str = ""
+    pid: int = 0
+
+
+_IGNORED_WINDOW_TITLES = frozenset(
+    {
+        "program manager",
+        "default ime",
+        "msctfime ui",
+    }
+)
+
+
 _IGNORED_FOREGROUND_PROCESSES = frozenset(
     {
         "explorer.exe",
@@ -104,6 +121,293 @@ def foreground_window() -> ForegroundWindow | None:
         )
     except Exception:
         return None
+
+
+def _process_name_for_pid(pid: int) -> str:
+    if not IS_WINDOWS or not pid:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            return ""
+        try:
+            capacity = 1024
+            buffer = ctypes.create_unicode_buffer(capacity)
+            size = wintypes.DWORD(capacity)
+            if kernel32.QueryFullProcessImageNameW(
+                handle, 0, buffer, ctypes.byref(size)
+            ):
+                return Path(buffer.value).name
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return ""
+    return ""
+
+
+def filter_windows(
+    windows: list[WindowInfo], *, self_pid: int | None = None
+) -> list[WindowInfo]:
+    """Remove empty/own/tool/duplicate windows and sort by title."""
+    own_pid = os.getpid() if self_pid is None else int(self_pid)
+    filtered: list[WindowInfo] = []
+    seen: set[int] = set()
+    for window in windows:
+        try:
+            hwnd = int(window.hwnd)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        title = str(getattr(window, "title", "") or "").strip()
+        if not hwnd or not title:
+            continue
+        if title.casefold() in _IGNORED_WINDOW_TITLES:
+            continue
+        try:
+            pid = int(getattr(window, "pid", 0) or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        if own_pid and pid == own_pid:
+            continue
+        process_name = str(getattr(window, "process_name", "") or "").strip()
+        if process_name.casefold() == "clippiz.exe":
+            continue
+        if hwnd in seen:
+            continue
+        seen.add(hwnd)
+        filtered.append(
+            WindowInfo(
+                hwnd=hwnd,
+                title=title[:512],
+                process_name=process_name,
+                pid=pid,
+            )
+        )
+    filtered.sort(key=lambda item: (item.title.casefold(), item.hwnd))
+    return filtered
+
+
+def _enumerate_windows_ctypes() -> list[WindowInfo]:
+    if not IS_WINDOWS:
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [
+            wintypes.HWND,
+            wintypes.LPWSTR,
+            ctypes.c_int,
+        ]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongW.restype = ctypes.c_long
+        enum_proc = ctypes.WINFUNCTYPE(
+            wintypes.BOOL, wintypes.HWND, wintypes.LPARAM
+        )
+        results: list[WindowInfo] = []
+        GWL_EXSTYLE = -20
+        WS_EX_TOOLWINDOW = 0x80
+
+        def callback(hwnd, _lparam):
+            try:
+                handle = int(hwnd or 0)
+                if not handle or not user32.IsWindowVisible(handle):
+                    return True
+                ex_style = int(user32.GetWindowLongW(handle, GWL_EXSTYLE))
+                if ex_style & WS_EX_TOOLWINDOW:
+                    return True
+                length = max(0, int(user32.GetWindowTextLengthW(handle)))
+                if length <= 0:
+                    return True
+                buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(handle, buffer, length + 1)
+                title = buffer.value.strip()
+                if not title:
+                    return True
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+                pid_value = int(pid.value)
+                process_name = _process_name_for_pid(pid_value)
+                results.append(
+                    WindowInfo(
+                        hwnd=handle,
+                        title=title,
+                        process_name=process_name,
+                        pid=pid_value,
+                    )
+                )
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows(enum_proc(callback), 0)
+        return results
+    except Exception:
+        return []
+
+
+def list_windows(
+    *,
+    enumerator=None,
+    self_pid: int | None = None,
+) -> list[WindowInfo]:
+    """Enumerate visible top-level windows with non-empty titles."""
+    if enumerator is not None:
+        try:
+            raw = list(enumerator() or [])
+        except Exception:
+            return []
+        return filter_windows(raw, self_pid=self_pid)
+    if not IS_WINDOWS:
+        return []
+    return filter_windows(
+        _enumerate_windows_ctypes(), self_pid=self_pid
+    )
+
+
+def is_window_open(hwnd: int, *, is_window=None) -> bool:
+    """Return True if *hwnd* still refers to an existing visible window."""
+    try:
+        handle = int(hwnd)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if is_window is not None:
+        try:
+            return bool(is_window(handle))
+        except Exception:
+            return False
+    if not IS_WINDOWS or handle <= 0:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.IsWindow.argtypes = [wintypes.HWND]
+        user32.IsWindow.restype = wintypes.BOOL
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        return bool(user32.IsWindow(handle) and user32.IsWindowVisible(handle))
+    except Exception:
+        return False
+
+
+def window_title_for_hwnd(hwnd: int, *, get_title=None) -> str:
+    try:
+        handle = int(hwnd)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    if get_title is not None:
+        try:
+            return str(get_title(handle) or "").strip()
+        except Exception:
+            return ""
+    if not IS_WINDOWS or handle <= 0:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [
+            wintypes.HWND,
+            wintypes.LPWSTR,
+            ctypes.c_int,
+        ]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        length = max(0, int(user32.GetWindowTextLengthW(handle)))
+        if length <= 0:
+            return ""
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        return buffer.value.strip()
+    except Exception:
+        return ""
+
+
+def window_available(
+    hwnd: int,
+    title: str,
+    *,
+    is_window=None,
+    get_title=None,
+    windows: list[WindowInfo] | None = None,
+) -> bool:
+    """Check that the configured capture window still exists with its title."""
+    expected = str(title or "").strip()
+    if not expected:
+        return False
+    try:
+        handle = int(hwnd or 0)
+    except (TypeError, ValueError, OverflowError):
+        handle = 0
+    if windows is not None:
+        return any(
+            str(item.title or "").strip() == expected
+            and (not handle or int(item.hwnd) == handle)
+            for item in windows
+        )
+    if is_window is not None or get_title is not None:
+        if handle:
+            if is_window is not None and not bool(is_window(handle)):
+                return False
+            if get_title is not None:
+                current = str(get_title(handle) or "").strip()
+                if current:
+                    return current == expected
+        return False
+    if not IS_WINDOWS:
+        return False
+    if handle and is_window_open(handle):
+        current = window_title_for_hwnd(handle)
+        if current:
+            return current == expected
+    if handle:
+        # If the saved hwnd is stale, still allow a visible window with the
+        # exact configured title (gdigrab selects by title).
+        try:
+            if any(
+                item.title.strip() == expected for item in list_windows()
+            ):
+                return True
+        except Exception:
+            return False
+        return False
+    try:
+        return any(item.title.strip() == expected for item in list_windows())
+    except Exception:
+        return False
 
 
 class ForegroundTracker:

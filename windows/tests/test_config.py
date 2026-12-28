@@ -172,6 +172,29 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(clamped["player_volume"], 0)
         self.assertEqual(clamped["player_width"], config.PLAYER_MIN_WIDTH)
         self.assertEqual(clamped["player_height"], config.PLAYER_MIN_HEIGHT)
+        self.assertEqual(cfg["capture_mode"], "fullscreen")
+        self.assertEqual(cfg["capture_window_id"], 0)
+        self.assertEqual(cfg["capture_window_title"], "")
+        capture_cfg = config.normalize_config(
+            {
+                "capture_mode": " Window ",
+                "capture_window_id": "12345",
+                "capture_window_title": "  " + "T" * 600 + "  ",
+            }
+        )
+        self.assertEqual(capture_cfg["capture_mode"], "window")
+        self.assertEqual(capture_cfg["capture_window_id"], 12345)
+        self.assertEqual(len(capture_cfg["capture_window_title"]), 512)
+        bad_capture = config.normalize_config(
+            {
+                "capture_mode": "monitor",
+                "capture_window_id": -5,
+                "capture_window_title": 42,
+            }
+        )
+        self.assertEqual(bad_capture["capture_mode"], "fullscreen")
+        self.assertEqual(bad_capture["capture_window_id"], 0)
+        self.assertEqual(bad_capture["capture_window_title"], "")
 
     def test_invalid_utf8_config_recovers_to_defaults(self) -> None:
         path = self.dir / "config.json"

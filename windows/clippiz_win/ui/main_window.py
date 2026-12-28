@@ -95,14 +95,20 @@ class _ClipCopySignals(QObject):
 
 
 class _ClipCopyJob(QRunnable):
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path | list[Path]) -> None:
         super().__init__()
-        self.path = path
+        if isinstance(path, (list, tuple)):
+            self.paths = [Path(item) for item in path]
+        else:
+            self.paths = [Path(path)]
+        self.path = self.paths[0] if self.paths else Path()
         self.signals = _ClipCopySignals()
 
     def run(self) -> None:
+        prepared: list[Path] = []
         try:
-            prepared = share.prepare_mp4_for_paste(self.path)
+            for path in self.paths:
+                prepared.append(share.prepare_mp4_for_paste(path))
         except (share.ShareError, OSError, ValueError) as exc:
             self.signals.finished.emit(None, str(exc))
         else:
@@ -135,6 +141,25 @@ class _SaveJob(QRunnable):
             self.signals.finished.emit("", str(exc) or type(exc).__name__)
         else:
             self.signals.finished.emit(str(saved_path or ""), "")
+
+
+class _MergeSignals(QObject):
+    finished = Signal(object, str)
+
+
+class _MergeJob(QRunnable):
+    def __init__(self, paths: list[Path]) -> None:
+        super().__init__()
+        self.paths = [Path(path) for path in paths]
+        self.signals = _MergeSignals()
+
+    def run(self) -> None:
+        try:
+            output = library.merge_clips(self.paths)
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc) or type(exc).__name__)
+        else:
+            self.signals.finished.emit(output, "")
 
 
 class _TrimSignals(QObject):
@@ -222,9 +247,12 @@ class MainWindow(QMainWindow):
         self._thumb_pending: set[str] = set()
         self._thumb_loaders: list[_ThumbnailLoader] = []
         self._copy_job: _ClipCopyJob | None = None
+        self._merging = False
+        self._merge_job: _MergeJob | None = None
         self._trimming_paths: set[str] = set()
         self._trim_jobs: list[_TrimJob] = []
         self._quit_after_copy = False
+        self._quit_after_merge = False
         self._saving = False
         self._save_job: _SaveJob | None = None
         self._quit_after_save = False
@@ -436,6 +464,19 @@ class MainWindow(QMainWindow):
         batch = QHBoxLayout()
         self._selection_label = QLabel("0 selected", self)
         batch.addWidget(self._selection_label)
+        self._batch_copy_btn = QPushButton("Copy selected", self)
+        self._batch_copy_btn.setToolTip(
+            "Copy all selected clips to the clipboard as files (non-MP4 "
+            "clips are converted asynchronously)"
+        )
+        self._batch_copy_btn.clicked.connect(self._on_copy_selected_clips)
+        batch.addWidget(self._batch_copy_btn)
+        self._batch_merge_btn = QPushButton("Merge selected", self)
+        self._batch_merge_btn.setToolTip(
+            "Merge two or more selected clips in gallery order into a new MP4"
+        )
+        self._batch_merge_btn.clicked.connect(self._on_merge_selected_clips)
+        batch.addWidget(self._batch_merge_btn)
         self._batch_move_btn = QPushButton("Move selected…", self)
         self._batch_move_btn.clicked.connect(self._move_selected_clips)
         batch.addWidget(self._batch_move_btn)
@@ -539,11 +580,14 @@ class MainWindow(QMainWindow):
         has_clip = focused is not None
         selected_count = len(self._selected_clips())
         self._play_btn.setEnabled(has_clip)
-        self._copy_btn.setEnabled(has_clip and self._copy_job is None)
+        self._copy_btn.setEnabled(
+            has_clip and self._copy_job is None and not self._merging
+        )
         self._trim_btn.setEnabled(
             has_clip
             and focused is not None
             and str(focused.path) not in self._trimming_paths
+            and not self._merging
         )
         self._favorite_btn.setEnabled(has_clip)
         if focused is not None:
@@ -556,6 +600,18 @@ class MainWindow(QMainWindow):
         self._rename_btn.setEnabled(has_clip)
         self._move_btn.setEnabled(has_clip)
         self._delete_btn.setEnabled(has_clip)
+        self._batch_copy_btn.setEnabled(
+            selected_count > 0
+            and self._copy_job is None
+            and not self._merging
+        )
+        self._batch_merge_btn.setEnabled(
+            selected_count >= 2
+            and not self._merging
+            and self._copy_job is None
+            and not self._saving
+            and not self._trimming_paths
+        )
         self._batch_move_btn.setEnabled(selected_count > 0)
         self._batch_delete_btn.setEnabled(selected_count > 0)
         self._selection_label.setText(
@@ -819,6 +875,14 @@ class MainWindow(QMainWindow):
             item.setIcon(icon)
 
     # ------------------------------------------------------- capture status
+    def _capture_source_description(self, cfg: dict | None = None) -> str:
+        active_cfg = cfg if cfg is not None else self._effective_cfg()
+        mode = str(active_cfg.get("capture_mode") or "fullscreen").strip().lower()
+        if mode == "window":
+            title = str(active_cfg.get("capture_window_title") or "").strip()
+            return f"Window: {title}" if title else "Window: (not selected)"
+        return "Full desktop"
+
     def _apply_status(self, status: dict) -> None:
         state = str(status.get("state") or "disconnected")
         message = str(status.get("message") or "")
@@ -829,8 +893,15 @@ class MainWindow(QMainWindow):
             "error": "#e06c75",
             "disconnected": "#8b98a8",
         }
+        source = self._capture_source_description()
+        running_label = (
+            f"● Capturing — {source}"
+            if str(self._effective_cfg().get("capture_mode") or "").lower()
+            == "window"
+            else "● Capturing — Replay Buffer active"
+        )
         labels = {
-            "running": "● Capturing — Replay Buffer active",
+            "running": running_label,
             "connected": "● Capture ready — Replay Buffer stopped",
             "error": "● Capture error",
             "disconnected": "○ Capture stopped",
@@ -839,10 +910,12 @@ class MainWindow(QMainWindow):
         self._status_label.setStyleSheet(f"color: {color}; font-weight: 600;")
         self._status_label.setText(labels.get(state, labels["disconnected"]))
         tooltip = message
+        if state in ("running", "connected"):
+            tooltip = f"{message}\nCapture source: {source}".strip()
         if isinstance(self._active_profile, dict):
             profile_name = str(self._active_profile.get("name") or "")
             if profile_name:
-                tooltip = f"{message}\nApp profile: {profile_name}".strip()
+                tooltip = f"{tooltip}\nApp profile: {profile_name}".strip()
         self._status_label.setToolTip(tooltip)
         if state == "running":
             self._capture_btn.setText("Stop Capture")
@@ -1002,6 +1075,8 @@ class MainWindow(QMainWindow):
                 "last_saved_path": "",
             }
         self._apply_status(status)
+        if str(status.get("state") or "") == "error" and status.get("message"):
+            self.statusBar().showMessage(str(status["message"]), 6000)
         self._consume_saved_events()
 
     def _consume_saved_events(
@@ -1263,9 +1338,12 @@ class MainWindow(QMainWindow):
                     status = self.controller.stop(self._effective_cfg())
                     self.statusBar().showMessage("Capture stopped.", 4000)
                 else:
-                    status = self.controller.start(self._effective_cfg())
+                    effective = self._effective_cfg()
+                    status = self.controller.start(effective)
                     self.statusBar().showMessage(
-                        "Capture started — replay buffer active.", 4000
+                        f"Capture started — "
+                        f"{self._capture_source_description(effective)}.",
+                        4000,
                     )
                 self._apply_status(status)
             except ObsError as exc:
@@ -1302,6 +1380,21 @@ class MainWindow(QMainWindow):
         copy_action = menu.addAction("Copy clip to clipboard")
         copy_action.setEnabled(self._copy_job is None)
         copy_action.triggered.connect(self._on_copy_clip)
+        selected_clips = self._selected_clips()
+        if len(selected_clips) > 1:
+            copy_selected_action = menu.addAction("Copy selected clips")
+            copy_selected_action.setEnabled(self._copy_job is None)
+            copy_selected_action.triggered.connect(
+                self._on_copy_selected_clips
+            )
+        if len(selected_clips) >= 2:
+            merge_selected_action = menu.addAction("Merge selected clips")
+            merge_selected_action.setEnabled(
+                not self._merging and self._copy_job is None
+            )
+            merge_selected_action.triggered.connect(
+                self._on_merge_selected_clips
+            )
         menu.addSeparator()
         folder_action = menu.addAction("Open in folder")
         folder_action.triggered.connect(lambda: self._open_clip_location(clip))
@@ -1326,19 +1419,66 @@ class MainWindow(QMainWindow):
         clip = self._selected_clip()
         if clip is None or self._copy_job is not None:
             return
-        job = _ClipCopyJob(clip.path)
+        self._start_copy_job([clip.path], label=clip.name)
+
+    def _on_copy_selected_clips(self) -> None:
+        clips = self._selected_clips()
+        if not clips:
+            self.statusBar().showMessage(
+                "Select one or more clips to copy.", 3000
+            )
+            return
+        if self._copy_job is not None:
+            self.statusBar().showMessage(
+                "Clips are already being prepared for the clipboard.", 3000
+            )
+            return
+        if self._merging:
+            self.statusBar().showMessage(
+                "Wait for the clip merge to finish before copying.", 4000
+            )
+            return
+        missing = [clip for clip in clips if not clip.path.is_file()]
+        if missing:
+            self.statusBar().showMessage(
+                "Some selected clips no longer exist.", 4000
+            )
+            self._refresh_clips(force=True)
+            return
+        self._start_copy_job(
+            [clip.path for clip in clips],
+            label=clips[0].name if len(clips) == 1 else f"{len(clips)} clips",
+        )
+
+    def _start_copy_job(self, paths: list[Path], *, label: str) -> None:
+        if not paths or self._copy_job is not None:
+            return
+        if self._merging:
+            self.statusBar().showMessage(
+                "Wait for the clip merge to finish before copying.", 4000
+            )
+            return
+        job = _ClipCopyJob(paths)
         job.signals.finished.connect(self._finish_copy_clip)
         self._copy_job = job
         self._update_clip_buttons()
-        self.statusBar().showMessage(f"Preparing {clip.name} for the clipboard…", 5000)
+        self.statusBar().showMessage(
+            f"Preparing {label} for the clipboard…", 5000
+        )
         self._pool.start(job, 1)
 
-    def _finish_copy_clip(self, prepared: Path | None, error: str) -> None:
+    def _finish_copy_clip(self, prepared: object, error: str) -> None:
         self._copy_job = None
         self._update_clip_buttons()
         quit_after = self._quit_after_copy
         self._quit_after_copy = False
-        if prepared is None:
+        if isinstance(prepared, (list, tuple)):
+            prepared_paths = [Path(item) for item in prepared]
+        elif isinstance(prepared, Path):
+            prepared_paths = [prepared]
+        else:
+            prepared_paths = []
+        if error or not prepared_paths:
             if not quit_after:
                 QMessageBox.warning(
                     self,
@@ -1349,16 +1489,24 @@ class MainWindow(QMainWindow):
                 self._quit_app()
             return
         try:
-            share.copy_files_to_clipboard([prepared], hwnd=int(self.winId()))
+            share.copy_files_to_clipboard(
+                prepared_paths, hwnd=int(self.winId())
+            )
         except share.ShareError as exc:
             if not quit_after:
                 QMessageBox.warning(self, "Copy clip failed", str(exc))
             if quit_after:
                 self._quit_app()
             return
-        self.statusBar().showMessage(
-            f"Copied clip to clipboard: {prepared.name}", 5000
-        )
+        if len(prepared_paths) == 1:
+            message = (
+                f"Copied clip to clipboard: {prepared_paths[0].name}"
+            )
+        else:
+            message = (
+                f"Copied {len(prepared_paths)} clips to clipboard"
+            )
+        self.statusBar().showMessage(message, 5000)
         if quit_after:
             self._quit_app()
 
@@ -1495,7 +1643,9 @@ class MainWindow(QMainWindow):
 
     def _update_trim_ui(self) -> None:
         if hasattr(self, "_trim_progress"):
-            self._trim_progress.setVisible(bool(self._trimming_paths))
+            self._trim_progress.setVisible(
+                bool(self._trimming_paths) or bool(self._merging)
+            )
 
     def _start_trim(
         self,
@@ -1505,6 +1655,11 @@ class MainWindow(QMainWindow):
         *,
         duration: float | None = None,
     ) -> bool:
+        if self._merging:
+            self.statusBar().showMessage(
+                "Wait for the clip merge to finish before trimming.", 4000
+            )
+            return False
         path_key = str(clip.path)
         if path_key in self._trimming_paths:
             self.statusBar().showMessage(
@@ -1554,6 +1709,72 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Trimmed clip saved: {Path(result).name}", 6000
         )
+
+    def _on_merge_selected_clips(self) -> None:
+        if self._merging:
+            self.statusBar().showMessage(
+                "A clip merge is already in progress.", 3000
+            )
+            return
+        if self._saving or self._copy_job is not None or self._trimming_paths:
+            self.statusBar().showMessage(
+                "Wait for the current save, copy, or trim to finish before merging.",
+                5000,
+            )
+            return
+        clips = self._selected_clips()
+        if len(clips) < 2:
+            self.statusBar().showMessage(
+                "Select at least two clips to merge.", 3000
+            )
+            return
+        missing = [clip for clip in clips if not clip.path.is_file()]
+        if missing:
+            self.statusBar().showMessage(
+                "Some selected clips no longer exist.", 4000
+            )
+            self._refresh_clips(force=True)
+            return
+        try:
+            for clip in clips:
+                library.validate_clip_path(clip.path, self.clips_dir)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            self.statusBar().showMessage(
+                f"Refusing to merge an unsafe path: {exc}", 5000
+            )
+            return
+        self._merging = True
+        job = _MergeJob([clip.path for clip in clips])
+        job.signals.finished.connect(self._finish_merge)
+        self._merge_job = job
+        self._update_trim_ui()
+        self._update_clip_buttons()
+        self.statusBar().showMessage(
+            f"Merging {len(clips)} clips… (this may take a moment)", 10000
+        )
+        self._pool.start(job)
+
+    def _finish_merge(self, result: Path | None, error: str) -> None:
+        self._merging = False
+        self._merge_job = None
+        quit_after = self._quit_after_merge
+        self._quit_after_merge = False
+        self._update_trim_ui()
+        self._update_clip_buttons()
+        if result is None or error:
+            message = error or "Could not merge clips."
+            self.statusBar().showMessage(f"Merge failed: {message}", 8000)
+            QMessageBox.warning(self, "Merge clips failed", message)
+            if quit_after:
+                self._quit_app()
+            return
+        self._last_clip_signature = None
+        self._refresh_clips(force=True)
+        self.statusBar().showMessage(
+            f"Merged clip saved: {Path(result).name}", 6000
+        )
+        if quit_after:
+            self._quit_app()
 
     # ------------------------------------------------- moves/delete
     def _move_clip_to(
@@ -2064,6 +2285,10 @@ class MainWindow(QMainWindow):
         if self._copy_job is not None:
             self._quit_after_copy = True
             self.statusBar().showMessage("Clippiz will quit once clip conversion finishes.")
+            return
+        if self._merging:
+            self._quit_after_merge = True
+            self.statusBar().showMessage("Clippiz will quit once the clip merge finishes.")
             return
         if self._saving:
             self._quit_after_save = True

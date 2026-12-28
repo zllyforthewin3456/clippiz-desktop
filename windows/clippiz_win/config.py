@@ -331,6 +331,9 @@ DEFAULTS: dict[str, Any] = {
     "capture_bitrate_kbps": 12000,
     "capture_audio_device": "",
     "capture_mic_device": "",
+    "capture_mode": "fullscreen",
+    "capture_window_id": 0,
+    "capture_window_title": "",
     "obs_host": "127.0.0.1",
     "obs_port": 4455,
     "obs_password": "",
@@ -437,6 +440,22 @@ def normalize_config(raw: Any) -> dict[str, Any]:
     )
     cfg["capture_audio_device"] = _clean_device(raw.get("capture_audio_device"))
     cfg["capture_mic_device"] = _clean_device(raw.get("capture_mic_device"))
+
+    mode = raw.get("capture_mode")
+    if isinstance(mode, str) and mode.strip().lower() in ("fullscreen", "window"):
+        cfg["capture_mode"] = mode.strip().lower()
+    else:
+        cfg["capture_mode"] = "fullscreen"
+    cfg["capture_window_id"] = _clamp_int(
+        raw.get("capture_window_id"),
+        0,
+        0,
+        2**63 - 1,
+    )
+    window_title = raw.get("capture_window_title")
+    if not isinstance(window_title, str) or "\x00" in window_title:
+        window_title = ""
+    cfg["capture_window_title"] = window_title.strip()[:512]
 
     host = raw.get("obs_host")
     if isinstance(host, str) and host.strip():

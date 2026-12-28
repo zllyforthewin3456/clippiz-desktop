@@ -50,6 +50,7 @@ class _Harness:
         run_command=None,
         clock=lambda: 1_700_000_000.0,
         returncode=None,
+        window_available=None,
     ) -> None:
         self.root = root
         self.ring = root / "ring"
@@ -68,6 +69,7 @@ class _Harness:
             clock=lambda: self._clock(),
             sleep=lambda _seconds: None,
             ring_root_factory=lambda: self.ring,
+            window_available=window_available,
             segment_seconds=2.0,
             startup_check_seconds=0.0,
         )
@@ -243,6 +245,131 @@ class NativeCaptureTests(unittest.TestCase):
         self.assertEqual(second.stem, saved_path.stem + "_2")
         self.assertEqual(harness.controller.status()["saved_counter"], 2)
         harness.controller.disconnect()
+
+    def test_window_capture_command_and_source_errors(self) -> None:
+        window_cfg = config.normalize_config(
+            {
+                "capture_mode": "window",
+                "capture_window_id": 123,
+                "capture_window_title": "My Game - Window",
+            }
+        )
+        cmd = build_capture_command(
+            window_cfg, "/ffmpeg", self.root / "win"
+        )
+        self.assertEqual(
+            cmd[cmd.index("-i") + 1], "title=My Game - Window"
+        )
+        self.assertNotIn("desktop", cmd)
+        missing_title = config.normalize_config(
+            {"capture_mode": "window", "capture_window_title": ""}
+        )
+        with self.assertRaises(ValueError):
+            build_capture_command(
+                missing_title, "/ffmpeg", self.root / "missing"
+            )
+
+        state = {"open": False}
+        calls: list[tuple[int, str]] = []
+
+        def available(hwnd, title):
+            calls.append((int(hwnd), str(title)))
+            return state["open"]
+
+        harness = _Harness(self.root, window_available=available)
+        cfg = harness.cfg(
+            capture_mode="window",
+            capture_window_id=123,
+            capture_window_title="My Game - Window",
+        )
+        with self.assertRaises(ObsError) as ctx:
+            harness.controller.start(cfg)
+        self.assertIn("not open", str(ctx.exception))
+        self.assertIn("My Game - Window", str(ctx.exception))
+        self.assertEqual(harness.popen_calls, [])
+        self.assertEqual(harness.controller.status()["state"], "error")
+        self.assertEqual(calls, [(123, "My Game - Window")])
+
+        state["open"] = True
+        status = harness.controller.start(cfg)
+        self.assertEqual(status["state"], "running")
+        self.assertIn("My Game - Window", status["message"])
+        first_cmd = harness.popen_calls[0][0]
+        self.assertEqual(
+            first_cmd[first_cmd.index("-i") + 1],
+            "title=My Game - Window",
+        )
+        session = Path(first_cmd[-1]).parent
+        # Closing the selected window stops built-in capture with a clear error.
+        state["open"] = False
+        status = harness.controller.refresh(cfg)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("was closed", status["message"])
+        self.assertIn("My Game - Window", status["message"])
+        self.assertFalse(status["connected"])
+        self.assertGreaterEqual(harness.processes[0].terminated, 1)
+        self.assertFalse(session.exists())
+
+    def test_capture_source_is_part_of_signature(self) -> None:
+        state = {"open": True}
+        harness = _Harness(
+            self.root,
+            window_available=lambda hwnd, title: state["open"],
+        )
+        cfg = harness.cfg(
+            capture_mode="window",
+            capture_window_id=55,
+            capture_window_title="Game",
+        )
+        harness.controller.start(cfg)
+        proc = harness.processes[0]
+        session = Path(harness.popen_calls[0][0][-1]).parent
+
+        harness.controller.configure(
+            {**cfg, "capture_mode": "fullscreen"}
+        )
+        self.assertGreaterEqual(proc.terminated, 1)
+        self.assertFalse(session.exists())
+        self.assertEqual(
+            harness.controller.status()["state"], "disconnected"
+        )
+
+        harness.controller.start(
+            {
+                **cfg,
+                "capture_mode": "window",
+                "capture_window_id": 55,
+                "capture_window_title": "Game",
+            }
+        )
+        proc2 = harness.processes[1]
+        session2 = Path(harness.popen_calls[1][0][-1]).parent
+        harness.controller.configure(
+            {**cfg, "capture_window_title": "Other Game"}
+        )
+        self.assertGreaterEqual(proc2.terminated, 1)
+        self.assertFalse(session2.exists())
+        self.assertEqual(
+            harness.controller.status()["state"], "disconnected"
+        )
+
+    def test_window_closed_at_process_exit_reports_source_error(self) -> None:
+        state = {"open": True}
+        harness = _Harness(
+            self.root, window_available=lambda hwnd, title: state["open"]
+        )
+        cfg = harness.cfg(
+            capture_mode="window",
+            capture_window_id=7,
+            capture_window_title="Game",
+        )
+        harness.controller.start(cfg)
+        harness.processes[0].returncode = 9
+        state["open"] = False
+        status = harness.controller.refresh(cfg)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("no longer open", status["message"])
+        self.assertNotIn("exit code 9", status["message"])
 
     def test_save_seconds_limits_to_recent_completed_segments(self) -> None:
         seen_concat: list[list[str]] = []

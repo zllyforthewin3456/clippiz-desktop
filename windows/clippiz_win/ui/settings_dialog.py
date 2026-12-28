@@ -76,6 +76,34 @@ class SettingsDialog(QDialog):
         self._engine.setCurrentIndex(engine_index if engine_index >= 0 else 0)
         capture_form.addRow("Capture engine:", self._engine)
 
+        self._capture_mode = QComboBox(capture_tab)
+        self._capture_mode.addItem("Full desktop", "fullscreen")
+        self._capture_mode.addItem("Specific window", "window")
+        current_mode = str(cfg.get("capture_mode") or "fullscreen")
+        mode_index = self._capture_mode.findData(current_mode)
+        self._capture_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+        self._capture_mode.currentIndexChanged.connect(
+            self._sync_capture_source_controls
+        )
+        capture_form.addRow("Capture source:", self._capture_mode)
+
+        self._saved_window_id = int(cfg.get("capture_window_id") or 0)
+        self._saved_window_title = str(cfg.get("capture_window_title") or "")
+        self._window_choices: list = [None]
+        self._missing_window_titles: set[str] = set()
+        self._window_combo = QComboBox(capture_tab)
+        self._window_combo.setMinimumWidth(340)
+        capture_form.addRow("Window:", self._window_combo)
+        self._refresh_windows_btn = QPushButton(
+            "Refresh windows", capture_tab
+        )
+        self._refresh_windows_btn.clicked.connect(self._refresh_windows)
+        capture_form.addRow("", self._refresh_windows_btn)
+        self._window_status_label = QLabel("", capture_tab)
+        self._window_status_label.setWordWrap(True)
+        capture_form.addRow("", self._window_status_label)
+        self._refresh_windows()
+
         self._buffer_seconds = QSpinBox(capture_tab)
         self._buffer_seconds.setRange(5, 600)
         self._buffer_seconds.setSuffix(" s")
@@ -132,8 +160,9 @@ class SettingsDialog(QDialog):
         self._detect_audio_btn.clicked.connect(self._detect_audio_devices)
         capture_form.addRow("", self._detect_audio_btn)
         self._capture_source_note = QLabel(
-            "Capture source: full desktop via FFmpeg gdigrab. A specific "
-            "window/game source selector is planned for a later batch.",
+            "Built-in capture records either the full desktop or one visible "
+            "window by its exact title. Keep the selected window open while "
+            "capturing; closing it stops capture with a clear error.",
             capture_tab,
         )
         self._capture_source_note.setWordWrap(True)
@@ -385,6 +414,9 @@ class SettingsDialog(QDialog):
         self._tabs.addTab(obs_tab, "OBS (Legacy)")
 
         self._native_widgets = [
+            self._capture_mode,
+            self._window_combo,
+            self._refresh_windows_btn,
             self._buffer_seconds,
             self._capture_fps,
             self._capture_bitrate,
@@ -591,6 +623,143 @@ class SettingsDialog(QDialog):
             widget.setEnabled(native)
         for widget in self._obs_widgets:
             widget.setEnabled(not native)
+        self._sync_capture_source_controls()
+
+    def _sync_capture_source_controls(self, *_args) -> None:
+        native = self._engine.currentData() == "builtin"
+        if not native:
+            self._capture_source_note.setText(
+                "Capture source selection is only used by the built-in FFmpeg "
+                "backend. Legacy OBS captures its own configured scene and "
+                "sources."
+            )
+        else:
+            self._capture_source_note.setText(
+                "Built-in capture records either the full desktop or one "
+                "visible window by its exact title. Keep the selected window "
+                "open while capturing; closing it stops capture with a clear "
+                "error."
+            )
+        if hasattr(self, "_window_status_label"):
+            self._update_window_status()
+
+    def _selected_window_info(self):
+        if not hasattr(self, "_window_combo") or self._window_combo.count() <= 0:
+            return None
+        data = self._window_combo.currentData()
+        if not isinstance(data, int) or data < 0 or data >= len(
+            self._window_choices
+        ):
+            return None
+        return self._window_choices[data]
+
+    def _update_window_status(self) -> None:
+        if not hasattr(self, "_window_status_label"):
+            return
+        if self._engine.currentData() != "builtin":
+            self._window_status_label.setText(
+                "Specific-window selection is disabled for legacy OBS capture."
+            )
+            return
+        selected = self._selected_window_info()
+        if not self._window_choices or len(self._window_choices) <= 1:
+            self._window_status_label.setText(
+                "No visible windows found. Open the app/game, then click "
+                "Refresh windows."
+            )
+            return
+        if selected is not None and selected.title in self._missing_window_titles:
+            self._window_status_label.setText(
+                f"Selected window “{selected.title}” is not currently open. "
+                "Open it again, click Refresh windows, or choose another "
+                "window."
+            )
+            return
+        count = len(self._window_choices) - 1
+        self._window_status_label.setText(
+            f"{count} visible window(s). Keep the selected window open while "
+            "capturing; closing it stops capture with a clear error."
+        )
+
+    def _refresh_windows(self) -> None:
+        current = self._selected_window_info()
+        if current is not None:
+            wanted_id = int(current.hwnd)
+            wanted_title = str(current.title)
+        else:
+            wanted_id = int(self._saved_window_id or 0)
+            wanted_title = str(self._saved_window_title or "")
+        try:
+            windows = winutil.list_windows()
+        except Exception:
+            windows = []
+        choices: list = [None]
+        missing: set[str] = set()
+        missing_id = 0
+        missing_title = ""
+        if wanted_title:
+            found = any(
+                window.title == wanted_title for window in windows
+            )
+            if not found:
+                fallback = winutil.WindowInfo(
+                    wanted_id, wanted_title, "", 0
+                )
+                choices.append(fallback)
+                missing.add(wanted_title)
+                missing_id = wanted_id
+                missing_title = wanted_title
+        for window in windows:
+            choices.append(window)
+        self._window_choices = choices
+        self._missing_window_titles = missing
+        self._window_combo.blockSignals(True)
+        self._window_combo.clear()
+        self._window_combo.addItem("Select a window…", 0)
+        for index, window in enumerate(choices):
+            if window is None:
+                continue
+            suffix = " — not currently open" if window.title in missing else ""
+            process = f" — {window.process_name}" if window.process_name else ""
+            self._window_combo.addItem(
+                f"{window.title}{process}{suffix}", index
+            )
+        selected_index = 0
+        if wanted_title:
+            for index, window in enumerate(choices):
+                if window is None:
+                    continue
+                if window.title == wanted_title and wanted_id and int(
+                    window.hwnd
+                ) == wanted_id:
+                    selected_index = index
+                    break
+            if selected_index == 0:
+                for index, window in enumerate(choices):
+                    if (
+                        window is not None
+                        and window.title == wanted_title
+                    ):
+                        selected_index = index
+                        break
+        self._window_combo.setCurrentIndex(
+            max(0, self._window_combo.findData(selected_index))
+        )
+        self._window_combo.blockSignals(False)
+        self._update_window_status()
+        if missing and missing_title:
+            # Keep the missing saved choice selected so _on_accept can report it.
+            missing_index = next(
+                (
+                    i
+                    for i, window in enumerate(choices)
+                    if window is not None and window.title == missing_title
+                ),
+                0,
+            )
+            position = self._window_combo.findData(missing_index)
+            if position >= 0:
+                self._window_combo.setCurrentIndex(position)
 
     def _on_accept(self) -> None:
         sound = str(self._sound.currentData() or "chime")
@@ -614,6 +783,38 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Clippiz", str(exc))
             self._validate_template_field()
             return
+        capture_mode = str(self._capture_mode.currentData() or "fullscreen")
+        selected_window = self._selected_window_info()
+        if (
+            self._engine.currentData() == "builtin"
+            and capture_mode == "window"
+        ):
+            if selected_window is None:
+                QMessageBox.warning(
+                    self,
+                    "Clippiz",
+                    "Select a window for Specific window capture, or switch "
+                    "Capture source to Full desktop.",
+                )
+                return
+            if selected_window.title in self._missing_window_titles:
+                QMessageBox.warning(
+                    self,
+                    "Clippiz",
+                    f"Selected capture window “{selected_window.title}” is not "
+                    "currently open. Open it, click Refresh windows, or choose "
+                    "another window.",
+                )
+                return
+        capture_window_id = int(
+            self._base_cfg.get("capture_window_id") or 0
+        )
+        capture_window_title = str(
+            self._base_cfg.get("capture_window_title") or ""
+        )
+        if selected_window is not None:
+            capture_window_id = int(selected_window.hwnd)
+            capture_window_title = str(selected_window.title)
         player_hotkeys: dict[str, str] = {}
         used_player_keys: dict[str, str] = {}
         for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
@@ -644,6 +845,9 @@ class SettingsDialog(QDialog):
                 "capture_bitrate_kbps": self._capture_bitrate.value(),
                 "capture_audio_device": self._audio_device.currentText(),
                 "capture_mic_device": self._mic_device.currentText(),
+                "capture_mode": capture_mode,
+                "capture_window_id": capture_window_id,
+                "capture_window_title": capture_window_title,
                 "obs_host": self._host.text(),
                 "obs_port": self._port.value(),
                 "obs_password": self._password.text(),

@@ -80,29 +80,44 @@ def _parse_positive_float(value: Any) -> float:
     return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
 
 
-def probe_clip(path: Path | str, *, timeout: float = 15.0) -> dict[str, Any]:
+def probe_clip(
+    path: Path | str,
+    *,
+    timeout: float = 15.0,
+    ffprobe_finder=None,
+    run_command=None,
+) -> dict[str, Any]:
     """Return video/audio parameters needed to normalize one input clip."""
     source = Path(path)
-    ffprobe = shutil.which(paths.FFPROBE)
+    if ffprobe_finder is not None:
+        found = ffprobe_finder("")
+        ffprobe = str(found) if found is not None else None
+    else:
+        ffprobe = shutil.which(paths.FFPROBE)
     if not ffprobe:
         raise MergeError("ffprobe is not installed; install ffmpeg to merge clips.")
+    cmd = [
+        ffprobe,
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_streams",
+        "-show_format",
+        str(source),
+    ]
     try:
-        result = subprocess.run(
-            [
-                ffprobe,
-                "-v",
-                "error",
-                "-print_format",
-                "json",
-                "-show_streams",
-                "-show_format",
-                str(source),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=max(1.0, float(timeout)),
-            check=False,
-        )
+        effective_timeout = max(1.0, float(timeout))
+        if run_command is not None:
+            result = run_command(cmd, timeout=effective_timeout)
+        else:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=effective_timeout,
+                check=False,
+            )
     except subprocess.TimeoutExpired as exc:
         raise MergeError(f"Reading {source.name} timed out.") from exc
     except OSError as exc:
@@ -255,6 +270,9 @@ def merge_clips(
     *,
     output_dir: Optional[Path | str] = None,
     timeout: float = DEFAULT_MERGE_TIMEOUT,
+    ffmpeg_finder=None,
+    ffprobe_finder=None,
+    run_command=None,
 ) -> Path:
     """Merge *clip_paths* in order into a new MP4 and return its path."""
     sources = [Path(item) for item in clip_paths]
@@ -267,12 +285,21 @@ def merge_clips(
     for source in sources:
         _validate_source(source)
 
-    ffmpeg = shutil.which(paths.FFMPEG)
+    if ffmpeg_finder is not None:
+        found = ffmpeg_finder("")
+        ffmpeg = str(found) if found is not None else None
+    else:
+        ffmpeg = shutil.which(paths.FFMPEG)
     if not ffmpeg:
         raise MergeError("ffmpeg is not installed; install it to merge clips.")
     probes: list[dict[str, Any]] = []
     for source in sources:
-        probe = probe_clip(source, timeout=min(30.0, max(1.0, float(timeout))))
+        probe = probe_clip(
+            source,
+            timeout=min(30.0, max(1.0, float(timeout))),
+            ffprobe_finder=ffprobe_finder,
+            run_command=run_command,
+        )
         if not isinstance(probe, dict):
             raise MergeError(f"Could not read media info for {source.name}")
         probes.append(probe)
@@ -294,13 +321,17 @@ def merge_clips(
     cmd = build_merge_command(ffmpeg, sources, probes, tmp_path)
     try:
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=max(1.0, float(timeout)),
-                check=False,
-            )
+            effective_timeout = max(1.0, float(timeout))
+            if run_command is not None:
+                result = run_command(cmd, timeout=effective_timeout)
+            else:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=effective_timeout,
+                    check=False,
+                )
         except subprocess.TimeoutExpired as exc:
             raise MergeError("Merging clips timed out.") from exc
         except OSError as exc:

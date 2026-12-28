@@ -62,6 +62,7 @@ python -m PyInstaller `
     --hidden-import "clippiz.safe_fs" `
     --hidden-import "clippiz.trim" `
     --hidden-import "clippiz.frame" `
+    --hidden-import "clippiz.merge" `
     --add-data "$(Join-Path $Root 'src\clippiz\assets');assets" `
     @FfmpegBinArgs `
     @IconArgs `

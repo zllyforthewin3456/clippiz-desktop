@@ -24,11 +24,13 @@ if not getattr(sys, "frozen", False) and _SRC.is_dir() and str(_SRC) not in sys.
 try:
     from clippiz import categories as _categories
     from clippiz import frame as _shared_frame
+    from clippiz import merge as _shared_merge
     from clippiz import safe_fs as _safe_fs
     from clippiz import trim as _shared_trim
 except ImportError:  # pragma: no cover - helpful error only in broken bundles
     _categories = None  # type: ignore[assignment]
     _shared_frame = None  # type: ignore[assignment]
+    _shared_merge = None  # type: ignore[assignment]
     _safe_fs = None  # type: ignore[assignment]
     _shared_trim = None  # type: ignore[assignment]
 
@@ -77,6 +79,41 @@ def _require_frame():
     if _shared_frame is None:
         raise RuntimeError("Shared Clippiz frame module is unavailable")
     return _shared_frame
+
+
+def _require_merge():
+    if _shared_merge is None:
+        raise RuntimeError("Shared Clippiz merge module is unavailable")
+    return _shared_merge
+
+
+def merge_output_name(first_clip: Path) -> str:
+    return _require_merge().output_name(first_clip)
+
+
+def merge_clips(
+    clip_paths: list[Path],
+    *,
+    output_dir: Optional[Path] = None,
+    timeout: float = 900.0,
+    run_command=None,
+) -> Path:
+    """Merge clips with the shared FFmpeg merge implementation."""
+    module = _require_merge()
+    runner = run_command or winutil.run_hidden
+
+    def ffprobe_finder(_configured: str):
+        ffmpeg = winutil.find_ffmpeg_executable()
+        return winutil.find_sibling_tool(ffmpeg, "ffprobe")
+
+    return module.merge_clips(
+        clip_paths,
+        output_dir=output_dir,
+        timeout=timeout,
+        ffmpeg_finder=winutil.find_ffmpeg_executable,
+        ffprobe_finder=ffprobe_finder,
+        run_command=runner,
+    )
 
 
 def load_category_meta(meta_path: Optional[Path] = None):

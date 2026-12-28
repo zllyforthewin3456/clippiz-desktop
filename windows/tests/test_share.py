@@ -168,6 +168,8 @@ class ShareTests(unittest.TestCase):
 
         clip = self.root / "clip with spaces.mp4"
         clip.write_bytes(b"mp4")
+        second = self.root / "clip two.mkv"
+        second.write_bytes(b"mkv")
         hwnd = user32.CreateWindowExW(
             0, "STATIC", "clippiz-test", 0, 0, 0, 0, 0, None, None, None, None
         )
@@ -190,6 +192,41 @@ class ShareTests(unittest.TestCase):
                 self.assertEqual(f_wide, 1)
                 copied = ctypes.wstring_at(pointer + offset)
                 self.assertEqual(Path(copied), clip.resolve())
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+
+        hwnd = user32.CreateWindowExW(
+            0, "STATIC", "clippiz-test", 0, 0, 0, 0, 0, None, None, None, None
+        )
+        self.assertTrue(hwnd)
+        try:
+            share.copy_files_to_clipboard([clip, second], hwnd=int(hwnd))
+        finally:
+            user32.DestroyWindow(hwnd)
+        self.assertTrue(user32.OpenClipboard(None))
+        try:
+            handle = user32.GetClipboardData(share.CF_HDROP)
+            self.assertTrue(handle)
+            pointer = kernel32.GlobalLock(handle)
+            self.assertTrue(pointer)
+            try:
+                expected_text = (
+                    f"{clip.resolve()}\0{second.resolve()}\0\0"
+                )
+                expected_bytes = expected_text.encode("utf-16-le")
+                raw_bytes = ctypes.string_at(pointer + 20, len(expected_bytes))
+                self.assertEqual(raw_bytes, expected_bytes)
+                names = [
+                    item
+                    for item in expected_text.split("\x00")
+                    if item
+                ]
+                self.assertEqual(
+                    [Path(item) for item in names],
+                    [clip.resolve(), second.resolve()],
+                )
             finally:
                 kernel32.GlobalUnlock(handle)
         finally:

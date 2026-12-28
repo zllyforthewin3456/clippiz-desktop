@@ -1825,6 +1825,394 @@ class UiSmokeTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_capture_source_settings_validation_and_status(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, winutil
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui import settings_dialog as settings_module
+        from clippiz_win.ui.main_window import MainWindow
+        from clippiz_win.ui.settings_dialog import SettingsDialog
+
+        windows = [
+            winutil.WindowInfo(111, "Game Window", "game.exe", 123),
+            winutil.WindowInfo(222, "Other App", "other.exe", 124),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips = root / "clips"
+            clips.mkdir()
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips)}, cfg_path)
+            controller = _FakeController()
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=controller,
+                start_timers=False,
+            )
+            with mock.patch.object(
+                settings_module.winutil, "list_windows", return_value=windows
+            ):
+                dialog = SettingsDialog(window.cfg, window)
+            self.assertEqual(dialog._capture_mode.currentData(), "fullscreen")
+            self.assertEqual(dialog._window_combo.count(), 3)
+            self.assertIn(
+                "Game Window", dialog._window_combo.itemText(1)
+            )
+            self.assertIn("game.exe", dialog._window_combo.itemText(1))
+            dialog._capture_mode.setCurrentIndex(
+                dialog._capture_mode.findData("window")
+            )
+            dialog._window_combo.setCurrentIndex(
+                self._combo_index(dialog._window_combo, 1)
+            )
+            dialog._on_accept()
+            result = dialog.result_config()
+            self.assertEqual(result["capture_mode"], "window")
+            self.assertEqual(result["capture_window_id"], 111)
+            self.assertEqual(result["capture_window_title"], "Game Window")
+            dialog.deleteLater()
+
+            # OBS legacy disables capture source controls with a note.
+            with mock.patch.object(
+                settings_module.winutil, "list_windows", return_value=windows
+            ):
+                obs_dialog = SettingsDialog(window.cfg, window)
+            obs_dialog._engine.setCurrentIndex(
+                obs_dialog._engine.findData("obs")
+            )
+            self.assertFalse(obs_dialog._capture_mode.isEnabled())
+            self.assertFalse(obs_dialog._window_combo.isEnabled())
+            self.assertFalse(obs_dialog._refresh_windows_btn.isEnabled())
+            self.assertIn("OBS", obs_dialog._window_status_label.text())
+            obs_dialog.deleteLater()
+
+            # Missing saved window is shown and rejected until changed.
+            config.save_config(
+                {
+                    "clips_dir": str(clips),
+                    "capture_mode": "window",
+                    "capture_window_id": 999,
+                    "capture_window_title": "Closed Window",
+                },
+                cfg_path,
+            )
+            window.cfg = config.load_config(cfg_path)
+            with mock.patch.object(
+                settings_module.winutil, "list_windows", return_value=windows
+            ):
+                missing_dialog = SettingsDialog(window.cfg, window)
+            missing_texts = [
+                missing_dialog._window_combo.itemText(i)
+                for i in range(missing_dialog._window_combo.count())
+            ]
+            self.assertTrue(
+                any(
+                    "Closed Window" in text and "not currently open" in text
+                    for text in missing_texts
+                )
+            )
+            with mock.patch.object(
+                main_window_module.QMessageBox, "warning"
+            ) as warning:
+                missing_dialog._on_accept()
+            warning.assert_called_once()
+            self.assertIn(
+                "not currently open", warning.call_args.args[2]
+            )
+            missing_dialog.deleteLater()
+
+            # Main window status/start use effective window source.
+            window.cfg = config.load_config(cfg_path)
+            window.cfg["capture_window_title"] = "Game Window"
+            self.assertEqual(
+                window._capture_source_description(),
+                "Window: Game Window",
+            )
+            running_status = controller.status()
+            running_status.update(
+                state="running", message="recording", connected=True
+            )
+            window._apply_status(running_status)
+            self.assertIn(
+                "Capturing — Window: Game Window",
+                window._status_label.text(),
+            )
+            self.assertIn(
+                "Capture source: Window: Game Window",
+                window._status_label.toolTip(),
+            )
+            controller.state = "disconnected"
+            controller.connected = False
+            window._apply_status(controller.status())
+            with mock.patch.object(
+                window._foreground, "poll", return_value=None
+            ):
+                window._on_toggle_capture()
+            self.assertEqual(
+                controller.start_calls[-1]["capture_mode"], "window"
+            )
+            self.assertEqual(
+                controller.start_calls[-1]["capture_window_title"],
+                "Game Window",
+            )
+            self.assertIn(
+                "Window: Game Window", window.statusBar().currentMessage()
+            )
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    @staticmethod
+    def _combo_index(combo, data):
+        for index in range(combo.count()):
+            if combo.itemData(index) == data:
+                return index
+        return -1
+
+    def test_copy_selected_clips_async_conversion_and_guards(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config, share
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips_dir = root / "clips"
+            clips_dir.mkdir()
+            first = clips_dir / "A.mp4"
+            second = clips_dir / "B.mkv"
+            third = clips_dir / "C.mov"
+            first.write_bytes(b"a")
+            second.write_bytes(b"b")
+            third.write_bytes(b"c")
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips_dir)}, cfg_path)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            self.assertEqual(window._clip_list.count(), 3)
+            # Select all clips; order should follow gallery order.
+            for index in range(window._clip_list.count()):
+                window._clip_list.item(index).setSelected(True)
+            selected = window._selected_clips()
+            self.assertEqual(len(selected), 3)
+            self.assertTrue(window._batch_copy_btn.isEnabled())
+            converted = [
+                root / "converted" / f"{clip.path.stem}.mp4"
+                for clip in selected
+            ]
+
+            def fake_prepare(path):
+                source = Path(path)
+                return converted[
+                    next(
+                        i
+                        for i, clip in enumerate(selected)
+                        if clip.path == source
+                    )
+                ]
+
+            with (
+                mock.patch.object(
+                    main_window_module.share,
+                    "prepare_mp4_for_paste",
+                    side_effect=fake_prepare,
+                ) as prepare_mock,
+                mock.patch.object(
+                    main_window_module.share,
+                    "copy_files_to_clipboard",
+                ) as copy_mock,
+                mock.patch.object(
+                    window._pool, "start", side_effect=lambda job, *args: job.run()
+                ),
+            ):
+                window._on_copy_selected_clips()
+            self.assertEqual(prepare_mock.call_count, 3)
+            self.assertEqual(
+                [call.args[0] for call in prepare_mock.call_args_list],
+                [clip.path for clip in selected],
+            )
+            copy_mock.assert_called_once_with(
+                converted, hwnd=int(window.winId())
+            )
+            self.assertIn(
+                "Copied 3 clips to clipboard",
+                window.statusBar().currentMessage(),
+            )
+            self.assertIsNone(window._copy_job)
+            self.assertTrue(window._batch_copy_btn.isEnabled())
+
+            # Any conversion failure must not touch the clipboard.
+            calls = {"n": 0}
+
+            def fail_second(path):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise share.ShareError("conversion failed")
+                return Path(path)
+
+            with (
+                mock.patch.object(
+                    main_window_module.share,
+                    "prepare_mp4_for_paste",
+                    side_effect=fail_second,
+                ),
+                mock.patch.object(
+                    main_window_module.share,
+                    "copy_files_to_clipboard",
+                ) as copy_mock,
+                mock.patch.object(
+                    main_window_module.QMessageBox, "warning"
+                ) as warning,
+                mock.patch.object(
+                    window._pool, "start", side_effect=lambda job, *args: job.run()
+                ),
+            ):
+                window._on_copy_selected_clips()
+            copy_mock.assert_not_called()
+            warning.assert_called_once()
+            self.assertIn("conversion failed", warning.call_args.args[2])
+
+            # In-progress guard prevents overlapping copy requests.
+            window._copy_job = object()
+            with mock.patch.object(
+                main_window_module.share, "prepare_mp4_for_paste"
+            ) as prepare_mock:
+                window._on_copy_selected_clips()
+            prepare_mock.assert_not_called()
+            self.assertIn(
+                "already being prepared", window.statusBar().currentMessage()
+            )
+            window._copy_job = None
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_merge_selected_ui_success_error_and_conflict_guards(self) -> None:
+        from unittest import mock
+
+        from clippiz_win import config
+        from clippiz_win.ui import main_window as main_window_module
+        from clippiz_win.ui.main_window import MainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clips_dir = root / "clips"
+            clips_dir.mkdir()
+            a = clips_dir / "A.mp4"
+            b = clips_dir / "B.mp4"
+            c = clips_dir / "C.mp4"
+            for path in (a, b, c):
+                path.write_bytes(path.stem.encode())
+            cfg_path = root / "config.json"
+            config.save_config({"clips_dir": str(clips_dir)}, cfg_path)
+            window = MainWindow(
+                config_path=cfg_path,
+                controller=_FakeController(),
+                start_timers=False,
+            )
+            self.assertFalse(window._batch_merge_btn.isEnabled())
+            for index in range(window._clip_list.count()):
+                item = window._clip_list.item(index)
+                path = str(item.data(Qt.ItemDataRole.UserRole))
+                if path in (str(a), str(b)):
+                    item.setSelected(True)
+            selected = window._selected_clips()
+            self.assertEqual(len(selected), 2)
+            self.assertTrue(window._batch_merge_btn.isEnabled())
+
+            started = threading.Event()
+            release = threading.Event()
+            merge_paths: list[list[Path]] = []
+
+            def fake_merge(paths, **kwargs):
+                merge_paths.append([Path(p) for p in paths])
+                started.set()
+                release.wait(3.0)
+                output = clips_dir / f"{Path(paths[0]).stem}-merged.mp4"
+                output.write_bytes(b"merged")
+                return output
+
+            with mock.patch.object(
+                main_window_module.library,
+                "merge_clips",
+                side_effect=fake_merge,
+            ):
+                window._on_merge_selected_clips()
+                self.assertTrue(window._merging)
+                self.assertFalse(window._batch_merge_btn.isEnabled())
+                self.assertFalse(window._trim_progress.isHidden())
+                self.assertTrue(started.wait(2.0))
+                # Duplicate request is rejected while merging.
+                window._on_merge_selected_clips()
+                self.assertIn(
+                    "already in progress",
+                    window.statusBar().currentMessage(),
+                )
+                release.set()
+                self.assertTrue(self._wait_for(lambda: not window._merging))
+            self.assertEqual(len(merge_paths), 1)
+            self.assertEqual(
+                merge_paths[0],
+                [clip.path for clip in selected],
+            )
+            merged = clips_dir / f"{Path(selected[0].path).stem}-merged.mp4"
+            self.assertTrue(merged.is_file())
+            self.assertTrue(a.is_file())
+            self.assertTrue(b.is_file())
+            self.assertEqual(window._clip_list.count(), 4)
+            self.assertTrue(window._trim_progress.isHidden())
+            self.assertIn(
+                "Merged clip saved", window.statusBar().currentMessage()
+            )
+
+            # Error path reports clearly and preserves clips.
+            for index in range(window._clip_list.count()):
+                item = window._clip_list.item(index)
+                path = str(item.data(Qt.ItemDataRole.UserRole))
+                if path in (str(a), str(b)):
+                    item.setSelected(True)
+            with (
+                mock.patch.object(
+                    main_window_module.library,
+                    "merge_clips",
+                    side_effect=RuntimeError("merge exploded"),
+                ),
+                mock.patch.object(
+                    main_window_module.QMessageBox, "warning"
+                ) as warning,
+            ):
+                window._on_merge_selected_clips()
+                self.assertTrue(
+                    self._wait_for(lambda: not window._merging)
+                )
+            warning.assert_called_once()
+            self.assertIn("Merge failed", window.statusBar().currentMessage())
+            self.assertTrue(a.is_file())
+            self.assertTrue(b.is_file())
+
+            # Conflict guard while saving/trimming.
+            window._saving = True
+            with mock.patch.object(
+                main_window_module.library, "merge_clips"
+            ) as merge_mock:
+                window._on_merge_selected_clips()
+            merge_mock.assert_not_called()
+            self.assertIn(
+                "Wait for the current", window.statusBar().currentMessage()
+            )
+            window._saving = False
+            window._really_quit = True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

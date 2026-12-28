@@ -44,6 +44,13 @@ Clippiz **Settings**:
   for desktop audio (default `""`, no desktop audio)
 - `capture_mic_device`: optional DirectShow microphone device name (default
   `""`, no microphone)
+- `capture_mode`: `fullscreen` (default, records the whole desktop via
+  gdigrab) or `window` (records one selected visible window)
+- `capture_window_id` / `capture_window_title`: saved HWND and exact title for
+  the selected window; Settings → Capture lists visible windows with
+  **Refresh windows**. Keep the window open while capturing — closing it
+  stops capture with a clear error and never falls back to the desktop. Legacy
+  OBS uses its own scene/sources and disables the built-in source controls.
 
 Audio devices are DirectShow names. List them on Windows with:
 
@@ -258,8 +265,11 @@ for this MVP. Do not share that file.
   saves are unsupported) and **Open clips folder**
 - Single-instance app: launching Clippiz again focuses the running window, and
   authenticated local IPC forwards CLI saves/launch requests between processes
-- Built-in FFmpeg capture backend: Start/Stop desktop capture with a rolling
-  segment replay buffer; clips saved as timestamped MP4 files
+- Built-in FFmpeg capture backend: Start/Stop capture with a rolling segment
+  replay buffer; clips saved as timestamped MP4 files. Capture source selector
+  supports **Full desktop** (default) or **Specific window** chosen from a
+  refreshable visible-window list in Settings → Capture; the active source is
+  shown in gallery status/tooltips
 - Optional legacy OBS Studio backend (OBS WebSocket + Replay Buffer)
 - Clip gallery with thumbnails, duration/size/date, category filtering,
   search by clip/category name, six sort modes, persisted search/sort/filter
@@ -269,8 +279,18 @@ for this MVP. Do not share that file.
 - Category styles: **Style category…** chooses colors/icons from the shared
   palette, shown in the category selector and clip items; styles persist in
   `category_meta.json` and follow category rename/delete
-- Clip actions/context menu: Play, Trim clip…, Copy clip to clipboard, Open in
-  folder, Copy path, Rename…, Add/Remove favorite, Move to category…, Delete
+- Clip actions/context menu: Play, Trim clip…, Copy clip to clipboard, Copy
+  selected clips, Merge selected clips, Open in folder, Copy path, Rename…,
+  Add/Remove favorite, Move to category…, Delete
+- Multi-clip **Copy selected**: all selected clips are converted to MP4
+  asynchronously as needed and placed on the clipboard together as a single
+  Windows `CF_HDROP` payload; a conversion failure never partially clobbers
+  the clipboard
+- **Merge selected**: merge two or more selected clips in gallery order into
+  `<first-stem>-merged.mp4` (collision-safe ` (2)` etc.) using bundled/
+  configured FFmpeg H.264/AAC normalization (first clip size/FPS, letterbox,
+  silent audio for muted clips, `+faststart`), asynchronously with busy/status
+  feedback; original clips stay untouched
 - Frame-accurate clip trimming with bundled/configured FFmpeg into a new
   `-trimmed.mp4` clip (collision-safe ` (2)` suffix, original untouched),
   running asynchronously with wait feedback and duplicate-trim protection
@@ -303,7 +323,8 @@ for this MVP. Do not share that file.
   keyboard shortcuts, per-clip resume positions, remembered volume/mute/window
   geometry/fullscreen, async **Save frame** JPEG export (`<stem>-frame-<m>m<s>s.jpg`,
   collision-safe, end-of-clip clamped), and external-player fallback button
-- Tabbed Settings dialog: **Capture**, **Apps**, **Sounds**, **Player**,
+- Tabbed Settings dialog: **Capture** (including capture source/window
+  selector, refresh, audio detection), **Apps**, **Sounds**, **Player**,
   **Storage**, **Hotkey & Startup**, and **OBS (Legacy)** tabs; the Apps tab
   edits the clip filename template and per-app profiles (Add/Edit/Delete with
   validation), and player shortcut remapping rejects duplicate keys without
@@ -315,13 +336,13 @@ for this MVP. Do not share that file.
 
 ## Current limitations
 
-- Built-in capture records the desktop (with optional desktop/mic audio)
-  rather than a per-game or per-window source; the capture-source selector and
-  broader CLI parity are planned for a later batch. Specific-app capture is
-  currently available through the optional legacy OBS backend.
+- Built-in capture can record the full desktop or one selected visible window
+  (by exact window title via gdigrab); the window must stay open while
+  capturing, and broader CLI parity is planned for a later batch.
 - Per-app profile capture overrides apply only to the built-in FFmpeg backend
   and restart capture automatically; legacy OBS capture settings are not
-  auto-restarted (profiles still apply category/clip naming).
+  auto-restarted (profiles still apply category/clip naming). Capture source
+  and profile window/desktop settings are not applied to legacy OBS.
 - Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); the
   standalone `Clippiz.exe` bundles it. Stopping capture clears the replay buffer.
 - Trimming and Save frame re-encode/export via FFmpeg; the standalone
