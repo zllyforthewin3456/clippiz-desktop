@@ -72,8 +72,8 @@ class SettingsWindow(Adw.Window):
         theme.install_theme()
         self.add_css_class("app-window")
         self.set_title("Clippiz Settings")
-        self.set_default_size(840, 760)
-        self.set_size_request(620, 520)
+        self.set_default_size(1060, 760)
+        self.set_size_request(760, 520)
         if parent is not None:
             self.set_transient_for(parent)
         self.set_modal(True)
@@ -665,31 +665,54 @@ class SettingsWindow(Adw.Window):
         self._view_stack.set_vexpand(True)
         self._view_stack.set_hexpand(True)
         sections = (
-            ("capture", "Capture", (capture_group,)),
-            ("apps", "Apps", (apps_group, profiles_group)),
-            ("encoding", "Encoding", (encoding_group,)),
-            ("audio", "Audio", (audio_group,)),
-            ("sounds", "Sounds", (sound_group,)),
-            ("hotkey", "Hotkey", (hotkey_group,)),
-            ("player", "Player", (player_group,)),
-            ("storage", "Storage", (output_group, storage_group)),
-            ("about", "About", (about_group,)),
+            ("capture", "Capture", "media-record-symbolic", (capture_group,)),
+            ("apps", "Apps", "applications-games-symbolic", (apps_group, profiles_group)),
+            ("encoding", "Encoding", "video-x-generic-symbolic", (encoding_group,)),
+            ("audio", "Audio", "audio-volume-high-symbolic", (audio_group,)),
+            ("sounds", "Sounds", "audio-x-generic-symbolic", (sound_group,)),
+            ("hotkey", "Hotkey", "input-keyboard-symbolic", (hotkey_group,)),
+            ("player", "Player", "media-playback-start-symbolic", (player_group,)),
+            ("storage", "Storage", "folder-symbolic", (output_group, storage_group)),
+            ("about", "About", "emblem-system-symbolic", (about_group,)),
         )
-        for name, title, groups in sections:
+        # Custom pill tab bar: Adw.ViewSwitcher truncates all labels to "…"
+        # when nine tabs compete for width.
+        self._view_switcher = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=3
+        )
+        self._view_switcher.add_css_class("clippiz-settings-tabs")
+        self._view_switcher.set_halign(Gtk.Align.CENTER)
+        self._view_tab_buttons: dict[str, Gtk.ToggleButton] = {}
+        self._syncing_tabs = False
+        for name, title, icon_name, groups in sections:
             page = Adw.PreferencesPage()
             page.set_vexpand(True)
             page.set_hexpand(True)
             for group in groups:
                 page.add(group)
-            self._view_stack.add_titled_with_icon(
-                page, name, title, "media-record-symbolic"
+            self._view_stack.add_titled_with_icon(page, name, title, icon_name)
+            button = Gtk.ToggleButton()
+            button.add_css_class("settings-tab")
+            button.set_tooltip_text(title)
+            tab_icon = Gtk.Image.new_from_icon_name(icon_name)
+            tab_icon.set_pixel_size(15)
+            tab_label = Gtk.Label(label=title)
+            tab_label.set_width_chars(len(title))
+            tab_box = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL, spacing=6
             )
+            tab_box.append(tab_icon)
+            tab_box.append(tab_label)
+            button.set_child(tab_box)
+            button.connect(
+                "toggled",
+                lambda btn, section=name: self._on_settings_tab_toggled(btn, section),
+            )
+            self._view_switcher.append(button)
+            self._view_tab_buttons[name] = button
         self._view_stack.set_visible_child_name("capture")
-
-        self._view_switcher = Adw.ViewSwitcher()
-        self._view_switcher.add_css_class("clippiz-settings-tabs")
-        self._view_switcher.set_stack(self._view_stack)
-        self._view_switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
+        self._view_stack.connect("notify::visible-child-name", self._sync_settings_tabs)
+        self._sync_settings_tabs()
         tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         tab_bar.set_halign(Gtk.Align.CENTER)
         tab_bar.set_margin_top(6)
@@ -708,6 +731,37 @@ class SettingsWindow(Adw.Window):
         toolbar.add_top_bar(header)
         toolbar.set_content(self._toasts)
         self.set_content(toolbar)
+
+    def _on_settings_tab_toggled(
+        self, button: Gtk.ToggleButton, name: str
+    ) -> None:
+        if self._syncing_tabs:
+            return
+        if not button.get_active():
+            # Keep one tab always selected.
+            current = self._view_stack.get_visible_child_name()
+            if current == name:
+                self._syncing_tabs = True
+                try:
+                    button.set_active(True)
+                finally:
+                    self._syncing_tabs = False
+            return
+        if self._view_stack.get_visible_child_name() != name:
+            self._view_stack.set_visible_child_name(name)
+
+    def _sync_settings_tabs(self, *_args: Any) -> None:
+        if not hasattr(self, "_view_tab_buttons"):
+            return
+        current = self._view_stack.get_visible_child_name()
+        self._syncing_tabs = True
+        try:
+            for name, button in self._view_tab_buttons.items():
+                active = name == current
+                if button.get_active() != active:
+                    button.set_active(active)
+        finally:
+            self._syncing_tabs = False
 
     def _make_spin_row(
         self,
