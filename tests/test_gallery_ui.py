@@ -188,6 +188,7 @@ class GalleryNonGuiTests(unittest.TestCase):
         thumb = gallery.generate_thumbnail(clip.path, dest, duration)
         self.assertEqual(thumb, dest)
         self.assertTrue(dest.exists())
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         data = dest.read_bytes()
         self.assertGreater(len(data), 500)
         self.assertTrue(data[:2] == b"\xff\xd8", "thumbnail should be a JPEG")

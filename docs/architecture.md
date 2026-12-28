@@ -24,7 +24,8 @@ buffer.  Everything lives inside the project folder.
 
 | File | Responsibility |
 |---|---|
-| `src/clippiz/paths.py` | Resolves all paths from `ROOT`. `ROOT` defaults to the project folder but honors `CLIPPIZ_ROOT`; `ENTRYPOINT` stays the real `clippiz` launcher (overridable with `CLIPPIZ_ENTRYPOINT` for system packages) so niri binds and daemon spawning work under test isolation. `CLIPPIZ_VENDOR_PACKAGE=1` reads vendored gsr from the read-only package root for AUR/system installs. `child_env()` redirects `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` into `config/xdg` and `cache/xdg` for gsr. Config, logs and runtime directories are restricted to mode `0700`; config/token/daemon/gsr log files are tightened to `0600`. `prepare_portal_tokens()` removes empty/oversized/symlinked portal token leftovers; `portal_token_ready(mode)` reports whether a valid token is saved. |
+| `src/clippiz/paths.py` | Resolves all paths from `ROOT`. `ROOT` defaults to the project folder but honors `CLIPPIZ_ROOT`; `ENTRYPOINT` stays the real `clippiz` launcher (overridable with `CLIPPIZ_ENTRYPOINT` for system packages) so niri binds and daemon spawning work under test isolation. `CLIPPIZ_VENDOR_PACKAGE=1` reads vendored gsr from the read-only package root for AUR/system installs. `child_env()` redirects `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` into `config/xdg` and `cache/xdg` for gsr. All private runtime directories (config/logs/run/clips/cache/thumbs/integrations) are restricted to mode `0700`; config/token/daemon/gsr logs and existing regular clip/thumbnail/share files are tightened to `0600` on startup without following symlinks (`tighten_file`, `tighten_runtime_data`). `prepare_portal_tokens()` removes empty/oversized/symlinked portal token leftovers; `portal_token_ready(mode)` reports whether a valid token is saved. |
+| `src/clippiz/safe_fs.py` | Atomic no-overwrite filesystem helpers used for clip moves/renames/organizing: `move_no_replace()` uses hard-link + unlink (or `O_EXCL` copy fallback) with `name (2).ext` collision suffixes, and `rename_no_replace()` fails on existing destinations. Source/destination directories are opened with `O_NOFOLLOW` to reject symlinked category folders, and moved copies use mode `0600`. |
 | `src/clippiz/config.py` | `DEFAULTS`, `normalize_config`, `validate_hotkey`, `validate_clip_name_template` (`{app}`, `{title}`, `{date}`, `{time}`, `{profile}`; rejects unknown/unbalanced placeholders and `/`/`\\`/control chars), `normalize_app_profile`/`normalize_app_profiles` (validated matcher patterns and typed overrides; max 40), `load_config` (creates defaults, backs up corrupt JSON as `config.broken-*.json`), `save_config` (atomic temp file + rename), `ENCODER_CHOICES`, quality labels, `RESTART_KEYS`. |
 | `src/clippiz/gsr.py` | `build_command(cfg)` (pure function -> argv), probes (`--info`, `--list-monitors`, `--version`), `kms_server_has_capability()` (parses `getcap` for effective `cap_sys_admin`), `grant_kms_server_capability()` (`pkexec setcap cap_sys_admin+ep <gsr-kms-server>` for one-time direct-monitor permission), `save_replay()` speaking gsr's IPC protocol, log append reader and error-line extractor. |
 | `src/clippiz/niri.py` | Renders/writes `integrations/niri-binds.kdl` (inside project) and reports whether the user's niri config (read-only, via `XDG_CONFIG_HOME` or `~/.config`) includes it. Never writes to the niri config. |
@@ -36,7 +37,7 @@ buffer.  Everything lives inside the project folder.
 | `src/clippiz/window_capture.py` | niri Specific App/Game helpers: `list_windows(timeout)` parses `niri msg --json windows` including `is_focused`; `focused_window(timeout)` returns the focused window (or `None` if unavailable); `resolve_window()` matches saved id then unique app_id/title; `find_window()` checks availability; `list_casts()`/`dynamic_casts()` inspect `niri msg --json casts`; `bind_dynamic_cast_window(window_id)` requires a dynamic cast (rejects monitor/static window picker selections), runs `niri msg action set-dynamic-cast-window --id <id>`, and verifies the cast target; raises `WindowCaptureError` with UI explanation when niri is unavailable. |
 | `src/clippiz/app_intelligence.py` | Pure per-app logic: `find_profile()` matches the first profile by case-insensitive app-id `fnmatch` wildcard and/or title substring; `effective_config()` overlays profile overrides (FPS, buffer, bitrate, encoder/codec, audio toggles/devices) onto the normalized base config; `render_clip_name()` renders validated templates with sanitized single-component values and preserves the clip suffix; `organize_saved_clip()` moves a freshly saved clip into an app/profile category and/or renames it with collision-safe ` (2)` suffixes, refusing symlinks, paths outside `clips/`, and overwrites. `is_self_window()` ignores Clippiz's own windows (`app.clippiz.Clippiz` / `clippiz`). |
 | `src/clippiz/favorites.py` | Persists starred clips as clips-relative keys in `config/favorites.json` (atomic, mode `0600`); prunes missing/invalid keys and remaps keys on clip moves/renames. |
-| `src/clippiz/autostart.py` | Optional XDG autostart entry (`$XDG_CONFIG_HOME/autostart/clippiz.desktop`) running `<ENTRYPOINT> gui --minimized`; enabled/disabled by Settings → About. |
+| `src/clippiz/autostart.py` | Optional XDG autostart entry (`$XDG_CONFIG_HOME/autostart/clippiz.desktop`) running `<ENTRYPOINT> gui --minimized`; enabled/disabled by Settings → About. `_desktop_quote()` rejects newline/control characters in the executable path so crafted paths cannot inject extra desktop-entry lines. |
 | `src/clippiz/maintenance.py` | Storage retention and disk-space warnings: scans regular clip files in `clips/` and one-level category folders, enforces `retention_days` / `max_clips` limits, and reports low-disk warnings for the gallery/daemon; never removes category folders, symlinks, or non-video files. |
 | `src/clippiz/categories.py` | One-level categories as folders inside `clips/`: validate names (no separators/dots/control chars, max 48), list/create/rename categories (`rename_category` refuses existing names), `delete_category` (moves all files to Uncategorized with collision-safe names, refuses non-file entries, then rmdir), and `move_clip()` with no-overwrite ` (2)` collision naming. Clip `category` is the parent folder name or `""` for uncategorized root clips. Also stores optional curated color/icon metadata in `config/category_meta.json` (mode 0600, atomic, validated against fixed palettes, max 200 entries) with `load/save/set/delete/rename_category_meta` and `category_style()`. |
 | `src/clippiz/sounds.py` | Built-in clip-saved WAV samples under `src/clippiz/assets/sounds/`, custom audio-file validation (`validate_custom_sound_file`, absolute path + supported audio extension), and `play_save_sound(name, custom_path)`: built-ins choose `pw-play`/`paplay`/`ffplay`/`canberra-gtk-play`; custom files prefer `ffplay -nodisp` for MP3 support. Spawns asynchronously with a reaper thread, never raises; `CLIPPIZ_NO_SOUND=1` disables it. |
@@ -420,7 +421,8 @@ deleted after each test):
   `.run` into an isolated HOME, checks desktop-entry validation, update data
   preservation, uninstall backup/purge, paths with spaces, extraction of the
   portable archive, the downloader (`download.sh`) against a local release
-  folder including checksum-rejection and `--install` argument forwarding,
+  folder including checksum rejection, pre-existing `.part` symlink safety,
+  plain-HTTP rejection and `--install` argument forwarding,
   and (with fake getcap/pkexec/setcap stubs) the one-time direct-monitor
   capability grant on install, idempotent second install, and
   `--no-kms-permission` opt-out.
@@ -442,7 +444,9 @@ deleted after each test):
   moves between categories/root, collision suffixing, same-folder no-op,
   rename/delete (clips moved safely to Uncategorized, collision, missing and
   non-file rejection cases), color/icon metadata validation/persistence and
-  rename/delete propagation; sound config normalization/`RESTART_KEYS`, WAV
+  rename/delete propagation; `test_safe_fs.py` covers atomic no-replace
+  moves/renames, collision suffixes, invalid names and symlink refusal; sound
+  config normalization/`RESTART_KEYS`, WAV
   sample validity, custom MP3/audio file validation, player selection,
   stub-player spawning, and `gsr-kms-server` capability detection plus the
   stubbed pkexec/setcap grant flow.
@@ -493,9 +497,11 @@ deleted after each test):
   into `dist/download.sh` with the current version and release repository
   filled in (`CLIPPIZ_REPO`, else `GITHUB_REPOSITORY`, else
   `zllyforthewin3456/clippiz`). It resolves GitHub Releases, a `--base-url`
-  static host, or a local `dist/` folder, downloads `SHA256SUMS` plus the
-  selected assets, verifies every SHA-256 digest, and can run the installer
-  (`--install`, passing trailing arguments after `--`).
+  static host, or a local `dist/` folder, downloads with `mktemp` private temp
+  files, requires `https://`/`file://` (plain `http://` needs
+  `CLIPPIZ_ALLOW_INSECURE_HTTP=1`), verifies every SHA-256 digest from
+  `SHA256SUMS`, and can run the installer (`--install`, passing trailing
+  arguments after `--`). Workflows pin `actions/checkout` to a commit SHA.
 - `packaging/aur/` provides AUR-style `clippiz-git` build files: the package
   installs code/vendor under `/usr/lib/clippiz` and a small wrapper
   `/usr/bin/clippiz` that sets `CLIPPIZ_ROOT` to `~/.local/share/clippiz`,

@@ -163,6 +163,7 @@ def prepare_mp4_for_paste(
             and not destination.is_symlink()
             and destination.stat().st_size > 0
         ):
+            os.chmod(destination, 0o600)
             os.utime(destination, None)
             prune_share_cache(folder, keep=destination)
             return destination

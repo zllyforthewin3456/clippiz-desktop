@@ -280,6 +280,11 @@ class PackagingTests(unittest.TestCase):
 
         base_url = f"file://{self.dist}"
         downloads = self.root / "downloads"
+        downloads.mkdir(parents=True, exist_ok=True)
+        victim = self.root / "victim.txt"
+        victim.write_text("do-not-touch", encoding="utf-8")
+        part_link = downloads / "SHA256SUMS.part"
+        part_link.symlink_to(victim)
         result = subprocess.run(
             [
                 str(script),
@@ -303,6 +308,33 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue((downloads / "SHA256SUMS").is_file())
         self.assertIn(f"Verified {self.bundle}.run", result.stdout)
         self.assertIn(f"Verified {self.bundle}.tar.gz", result.stdout)
+        # A pre-existing predictable .part symlink is neither removed nor
+        # followed (mktemp creates a unique temporary file instead).
+        self.assertTrue(part_link.is_symlink())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "do-not-touch")
+
+        # Plain HTTP mirrors are refused unless explicitly opted in.
+        insecure = subprocess.run(
+            [
+                str(script),
+                "--version",
+                self.version,
+                "--base-url",
+                "http://127.0.0.1:9",
+                "--dir",
+                str(self.root / "insecure-download"),
+            ],
+            cwd=str(self.root),
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertNotEqual(insecure.returncode, 0)
+        self.assertIn(
+            "Refusing insecure http://", insecure.stderr + insecure.stdout
+        )
 
         # Selecting only the portable archive downloads just that file.
         archive_only = self.root / "archive-only"

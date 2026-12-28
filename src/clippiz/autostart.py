@@ -15,6 +15,8 @@ def autostart_file() -> Path:
 
 
 def _desktop_quote(value: str) -> str:
+    if any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value):
+        raise ValueError("Executable path contains control characters")
     escaped = (
         value.replace("\\", "\\\\")
         .replace('"', '\\"')
@@ -41,13 +43,17 @@ def apply_autostart(enabled: bool, entrypoint: Path | None = None) -> tuple[bool
         return True, "Login autostart disabled"
 
     executable = str(Path(entrypoint) if entrypoint is not None else paths.ENTRYPOINT)
+    try:
+        exec_line = _desktop_quote(executable)
+    except ValueError as exc:
+        return False, f"Could not write autostart file: {exc}"
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
         "Name=Clippiz Tray\n"
         "Comment=Start Clippiz in the system tray\n"
-        f"Exec={_desktop_quote(executable)} gui --minimized\n"
+        f"Exec={exec_line} gui --minimized\n"
         "Icon=clippiz\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Video;\n"

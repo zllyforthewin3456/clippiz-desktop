@@ -175,6 +175,12 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(res.stdout.strip(), "")
         clips = sorted((self.root / "clips").glob("*.mp4"))
         self.assertTrue(clips, f"clip not saved; stderr={res.stderr}")
+        self.assertEqual(clips[0].stat().st_mode & 0o777, 0o600)
+        daemon_log = (self.root / "logs" / "daemon.log").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("config: {", daemon_log)
+        self.assertNotIn("save_sound_file", daemon_log)
         reqs = [
             json.loads(line)
             for line in (self.root / "gsr-requests.log").read_text(encoding="utf-8").splitlines()

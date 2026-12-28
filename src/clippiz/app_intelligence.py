@@ -7,15 +7,13 @@ naming and profile logic can be unit-tested in isolation.
 from __future__ import annotations
 
 import datetime as _dt
-import errno
 import fnmatch
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any, Optional
 
-from . import categories, config, paths
+from . import categories, config, paths, safe_fs
 from .window_capture import WindowInfo
 
 # Windows belonging to Clippiz itself should not change the active profile or
@@ -163,115 +161,6 @@ def _category_for(
         return ""
 
 
-def _copy_exclusive(
-    src_fd: int,
-    src_name: str,
-    dst_fd: int,
-    candidate_name: str,
-) -> bool:
-    """Copy one file into a new destination with O_EXCL; False on collision."""
-    try:
-        src_file = os.open(
-            src_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=src_fd
-        )
-    except OSError:
-        return False
-    try:
-        try:
-            dst_file = os.open(
-                candidate_name,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                0o644,
-                dir_fd=dst_fd,
-            )
-        except FileExistsError:
-            return False
-        try:
-            while True:
-                chunk = os.read(src_file, 1024 * 1024)
-                if not chunk:
-                    break
-                view = memoryview(chunk)
-                while view:
-                    written = os.write(dst_file, view)
-                    if written <= 0:
-                        raise OSError("short write while moving clip")
-                    view = view[written:]
-            os.fsync(dst_file)
-        except OSError:
-            try:
-                os.close(dst_file)
-            except OSError:
-                pass
-            try:
-                os.unlink(candidate_name, dir_fd=dst_fd)
-            except OSError:
-                pass
-            raise
-        else:
-            os.close(dst_file)
-        return True
-    finally:
-        try:
-            os.close(src_file)
-        except OSError:
-            pass
-
-
-def _move_no_replace(source: Path, dest_dir: Path, filename: str) -> Path:
-    """Move *source* into *dest_dir* without overwriting existing entries.
-
-    Uses hard-link + unlink on the same filesystem (atomic no-replace), with
-    an O_EXCL copy fallback for filesystems that reject hard links. Directory
-    descriptors opened with O_NOFOLLOW prevent symlinked category folders
-    from redirecting the move outside ``clips/``.
-    """
-    src_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        dst_fd = os.open(
-            dest_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        )
-        try:
-            stem = Path(filename).stem or "clip"
-            suffix = Path(filename).suffix
-            number = 1
-            while True:
-                candidate_name = (
-                    filename if number == 1 else f"{stem} ({number}){suffix}"
-                )
-                try:
-                    os.link(
-                        source.name,
-                        candidate_name,
-                        src_dir_fd=src_fd,
-                        dst_dir_fd=dst_fd,
-                        follow_symlinks=False,
-                    )
-                except FileExistsError:
-                    number += 1
-                    continue
-                except OSError as exc:
-                    if exc.errno not in (
-                        errno.EXDEV,
-                        errno.EPERM,
-                        errno.EOPNOTSUPP,
-                        errno.EMLINK,
-                        errno.ENOSYS,
-                    ):
-                        raise
-                    if not _copy_exclusive(
-                        src_fd, source.name, dst_fd, candidate_name
-                    ):
-                        number += 1
-                        continue
-                os.unlink(source.name, dir_fd=src_fd)
-                return dest_dir / candidate_name
-        finally:
-            os.close(dst_fd)
-    finally:
-        os.close(src_fd)
-
-
 def organize_saved_clip(
     clip_path: Path | str,
     *,
@@ -353,12 +242,12 @@ def organize_saved_clip(
                 or not resolved_dest.is_relative_to(resolved_root)
             ):
                 dest_dir = root
-        return _move_no_replace(source, dest_dir, filename)
+        return safe_fs.move_no_replace(source, dest_dir, filename)
     except OSError:
         if dest_dir != root:
             try:
-                return _move_no_replace(source, root, filename)
-            except OSError:
+                return safe_fs.move_no_replace(source, root, filename)
+            except (OSError, ValueError):
                 return source
         return source
 

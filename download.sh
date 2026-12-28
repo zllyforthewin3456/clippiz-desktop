@@ -38,7 +38,7 @@ Download options:
 
 Environment:
   CLIPPIZ_VERSION, CLIPPIZ_REPO, CLIPPIZ_DOWNLOAD_BASE_URL,
-  CLIPPIZ_DOWNLOAD_DIR
+  CLIPPIZ_DOWNLOAD_DIR, CLIPPIZ_ALLOW_INSECURE_HTTP (opt-in for http://)
 
 Examples:
   ./download.sh
@@ -124,8 +124,9 @@ validate_version() {
 }
 
 fetch() {
-    local url="$1" out="$2" tmp="${2}.part"
-    rm -f -- "$tmp"
+    local url="$1" out="$2" tmp
+    tmp="$(mktemp "${out}.part.XXXXXX")" ||
+        die "Could not create a temporary file next to $out"
     if have curl; then
         if ! curl -fsSL --retry 2 --connect-timeout 20 -o "$tmp" "$url"; then
             rm -f -- "$tmp"
@@ -137,6 +138,7 @@ fetch() {
             die "Download failed: $url"
         fi
     else
+        rm -f -- "$tmp"
         die "curl or wget is required to download Clippiz"
     fi
     mv -f -- "$tmp" "$out"
@@ -276,6 +278,18 @@ if [ -z "$BASE_URL" ]; then
         die "No download source configured. Pass --repo OWNER/REPO, set CLIPPIZ_REPO, or pass --base-url URL."
     fi
 fi
+
+case "$BASE_URL" in
+    https://*|file://*) ;;
+    http://*)
+        if [ "${CLIPPIZ_ALLOW_INSECURE_HTTP:-0}" != "1" ]; then
+            die "Refusing insecure http:// download source; use https://, file://, or set CLIPPIZ_ALLOW_INSECURE_HTTP=1"
+        fi
+        ;;
+    *)
+        die "Unsupported download source URL (use https:// or file://): $BASE_URL"
+        ;;
+esac
 
 # curl requires percent-encoded paths in file:// URLs.
 if [ "${BASE_URL#file://}" != "$BASE_URL" ] && have python3; then

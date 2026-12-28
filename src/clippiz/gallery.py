@@ -30,7 +30,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, niri, paths, share, theme  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, niri, paths, safe_fs, share, theme  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -320,7 +320,12 @@ def generate_thumbnail(
             continue
         try:
             if result.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
                 os.replace(tmp, dest)
+                paths.tighten_file(dest, 0o600)
                 return dest
         except OSError:
             pass
@@ -2740,16 +2745,15 @@ class GalleryWindow(Adw.ApplicationWindow):
             cleaned = normalize_clip_filename(new_name, clip.name)
         except ValueError as exc:
             return False, str(exc)
-        target = clip.path.with_name(cleaned)
-        if target == clip.path:
-            return True, ""
-        if target.exists() or target.is_symlink():
-            return False, f"A clip named “{cleaned}” already exists here."
         old_fav_key = favorites.clip_key(clip.path)
         old_path = clip.path
+        if old_path.with_name(cleaned) == old_path:
+            return True, ""
         try:
-            old_path.rename(target)
-        except OSError as exc:
+            target = safe_fs.rename_no_replace(old_path, cleaned)
+        except FileExistsError:
+            return False, f"A clip named “{cleaned}” already exists here."
+        except (OSError, ValueError) as exc:
             return False, str(exc)
         self._remap_favorite_key(old_fav_key, favorites.clip_key(target))
         self._remove_cached_files(clip)

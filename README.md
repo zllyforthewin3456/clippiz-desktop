@@ -172,8 +172,10 @@ everything.
 ### Download helper
 
 Releases publish a `download.sh` helper alongside the Arch Linux x86_64
-builds. It downloads the files, checks each one against the release
-`SHA256SUMS`, and can run the installer for you.
+builds. It downloads the files with private temporary files, checks each one
+against the release `SHA256SUMS`, and can run the installer for you. `https://`
+and `file://` sources are accepted; plain `http://` is refused unless you set
+`CLIPPIZ_ALLOW_INSECURE_HTTP=1`.
 
 From a published GitHub Release
 (<https://github.com/zllyforthewin3456/clippiz/releases>):
@@ -487,7 +489,8 @@ packaging/RELEASE.md      how to publish a hosted release
 .github/workflows/        Linux test, Windows test/build, and tag-triggered release workflows
 src/clippiz/              application package
   __init__.py             version
-  paths.py                all project-local paths; CLIPPIZ_ROOT isolation
+  paths.py                all project-local paths; CLIPPIZ_ROOT isolation; private runtime dirs/files
+  safe_fs.py              atomic no-replace clip moves/renames (symlink-safe)
   config.py               defaults, validation, JSON load/save
   gsr.py                  gpu-screen-recorder command builder + IPC client
   daemon.py               background capture daemon + Unix socket API
@@ -547,7 +550,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 101 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
+- 105 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
@@ -584,7 +587,8 @@ cd /path/to/clippiz-source-checkout
   switching + auto-category/naming end-to-end; `test_app_intelligence.py`
   covers template/config/profile validation, focused-window parsing, safe
   naming/category organization, collision handling and symlink/path-traversal
-  refusal; `test_tray.py` checks
+  refusal; `test_safe_fs.py` checks atomic no-overwrite moves/renames and
+  symlink refusal; `test_tray.py` checks
   plain/recording tray icons and exercises StatusNotifierItem registration,
   title/icon updates, click activation, and daemon tray state transitions
   under isolated `dbus-run-session` buses; `test_library.py` checks category
@@ -595,7 +599,10 @@ cd /path/to/clippiz-source-checkout
   style/new-category/move dialogs, metadata preservation, and the share
   button/clipboard MIME payloads under Xvfb; `test_share.py` checks MP4
   pass-through, private background conversion/cache reuse, failure cleanup,
-  cache pruning/symlink safety, and real ffmpeg conversion.
+  cache pruning/symlink safety, and real ffmpeg conversion. Private runtime
+  directory/file modes, `.desktop` control-character rejection, downloader
+  symlink safety and HTTPS enforcement, and daemon log redaction are covered
+  by the config/packaging/autostart tests.
 - `tests/fake_engine.py` is the shared fake gpu-screen-recorder (handles
   `--info`/`--version`/`--list-monitors` probes, emits the portal-ready log
   line, serves the IPC `save-replay` request and writes a fake clip).
@@ -615,9 +622,11 @@ cd /path/to/clippiz-source-checkout
 
 - The app is local only: no analytics, no uploads, no accounts, no network
   requests. `download.sh` contacts the release host only when you run it.
-- Config, portal token, daemon state and capture logs use owner-only
-  directories/files. Avoid sharing raw logs because the recorder can include
-  portal-session details in its diagnostics.
+- Config, portal token, daemon state, logs, clips, thumbnails, share
+  conversions and integrations use owner-only directories (`0700`) and
+  private files (`0600`); existing clips/thumbnails are tightened on startup.
+  Avoid sharing raw logs because the recorder can include portal-session
+  details in its diagnostics; startup daemon logs no longer dump the config.
 - Clips are plain MP4 files in `clips/`; `-exclude-metadata yes` keeps device
   metadata out of the files.
 - Bundled third-party binaries are GPL-3.0-only GPU Screen Recorder 6.2.4;

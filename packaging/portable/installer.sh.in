@@ -124,9 +124,17 @@ BIN_DIR="$(expand_path "$BIN_DIR")"
 case "$INSTALL_DIR" in
     ""|"/"|"$HOME") echo "Refusing unsafe install path: $INSTALL_DIR" >&2; exit 1 ;;
 esac
+if [[ "$INSTALL_DIR" =~ [[:cntrl:]] || "$BIN_DIR" =~ [[:cntrl:]] ]]; then
+    echo "Refusing path containing newline or control characters." >&2
+    exit 1
+fi
 
 desktop_quote() {
     local s="$1"
+    if [[ "$s" =~ [[:cntrl:]] ]]; then
+        echo "Desktop path contains unsupported control characters." >&2
+        return 1
+    fi
     s="${s//\\/\\\\}"
     s="${s//\"/\\\"}"
     s="${s//\`/\\\`}"

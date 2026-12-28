@@ -1256,6 +1256,7 @@ class CaptureDaemon:
                         path = organized
                 except Exception:  # noqa: BLE001 - organizing must not lose a clip
                     log.warning("Could not rename/categorize saved clip", exc_info=True)
+            paths.tighten_file(path, 0o600)
             filename = path.name
             try:
                 size = path.stat().st_size
@@ -1414,7 +1415,13 @@ class CaptureDaemon:
                 self._last_error = ""
         self._start_tray()
 
-        log.info("Clippiz daemon %s started (pid %s); config: %s", __version__, os.getpid(), self.cfg)
+        log.info(
+            "Clippiz daemon %s started (pid %s); capture_mode=%s source=%s",
+            __version__,
+            os.getpid(),
+            self.cfg.get("capture_mode", "fullscreen"),
+            self.cfg.get("capture_source", "portal"),
+        )
         if auto_start:
             self.start_capture()
         else:

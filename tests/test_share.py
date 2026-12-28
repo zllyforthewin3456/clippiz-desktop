@@ -110,11 +110,14 @@ class ShareTests(unittest.TestCase):
             self.assertEqual(output_arg.suffix, ".mp4")
             self.assertNotEqual(output_arg, result)  # ffmpeg writes a temp file
 
-            # Reusing the cached conversion does not run ffmpeg again.
+            # Reusing the cached conversion does not run ffmpeg again and
+            # re-tightens permissive cache permissions.
+            result.chmod(0o644)
             again = share.prepare_mp4_for_paste(
                 source, share_dir=self.share_dir
             )
             self.assertEqual(again, result)
+            self.assertEqual(again.stat().st_mode & 0o777, 0o600)
             self.assertEqual(
                 len(log.read_text(encoding="utf-8").splitlines()), 1
             )

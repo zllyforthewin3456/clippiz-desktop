@@ -93,6 +93,13 @@ class FavoritesAndAutostartTests(unittest.TestCase):
         # Disabling an already absent entry is idempotent.
         ok, _msg = autostart.apply_autostart(False)
         self.assertTrue(ok)
+        # Paths with newline/control characters are rejected rather than
+        # injecting extra desktop-entry lines.
+        bad_entry = self.root / "bad\nExec=evil" / "clippiz"
+        ok, msg = autostart.apply_autostart(True, bad_entry)
+        self.assertFalse(ok)
+        self.assertIn("control", msg.lower())
+        self.assertFalse(target.exists())
 
     def test_config_gallery_and_autostart_fields(self) -> None:
         cfg = config.normalize_config({})

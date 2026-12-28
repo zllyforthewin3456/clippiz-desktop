@@ -100,6 +100,53 @@ class ConfigTests(IsolatedCase):
             with self.subTest(file_path=file_path):
                 self.assertEqual(file_path.stat().st_mode & 0o777, 0o600)
 
+    def test_clip_cache_and_thumbnail_data_is_private(self) -> None:
+        paths.ensure_dirs()
+        private_dirs = (
+            paths.CLIPS_DIR,
+            paths.CACHE_DIR,
+            paths.THUMB_DIR,
+            paths.XDG_CACHE_DIR,
+            paths.INTEGRATIONS_DIR,
+        )
+        for directory in private_dirs:
+            directory.chmod(0o755)
+        category = paths.CLIPS_DIR / "Funny"
+        category.mkdir()
+        clip_root = paths.CLIPS_DIR / "clip.mp4"
+        clip_root.write_bytes(b"root")
+        clip_category = category / "cat.mkv"
+        clip_category.write_bytes(b"category")
+        note = paths.CLIPS_DIR / "note.txt"
+        note.write_text("unrelated", encoding="utf-8")
+        thumb = paths.THUMB_DIR / "thumb.jpg"
+        thumb.write_bytes(b"jpg")
+        share_dir = paths.CACHE_DIR / "share"
+        share_dir.mkdir()
+        shared = share_dir / "shared.mp4"
+        shared.write_bytes(b"mp4")
+        for file_path in (clip_root, clip_category, note, thumb, shared):
+            file_path.chmod(0o644)
+
+        outside = self.tmp_root / "outside.mp4"
+        outside.write_bytes(b"outside")
+        outside.chmod(0o644)
+        link = paths.CLIPS_DIR / "link.mp4"
+        link.symlink_to(outside)
+
+        paths.ensure_dirs()
+
+        for directory in private_dirs:
+            with self.subTest(directory=directory):
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        for file_path in (clip_root, clip_category, thumb, shared):
+            with self.subTest(file_path=file_path):
+                self.assertEqual(file_path.stat().st_mode & 0o777, 0o600)
+        # Unrelated files and symlink targets are not touched.
+        self.assertEqual(note.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
+        self.assertTrue(link.is_symlink())
+
     def test_portal_token_prepare_and_ready(self) -> None:
         paths.ensure_dirs()
         self.assertFalse(paths.portal_token_ready("fullscreen"))

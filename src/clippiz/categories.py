@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from . import paths
+from . import paths, safe_fs
 
 MAX_CATEGORY_NAME = 48
 MAX_STYLE_ENTRIES = 200
@@ -318,7 +317,7 @@ def move_clip(
     """
     root = clips_root(clips_dir)
     source = Path(clip_path)
-    if not source.is_file():
+    if source.is_symlink() or not source.is_file():
         raise FileNotFoundError(f"Clip not found: {source}")
     if category is None or str(category).strip() == "":
         dest_dir = root
@@ -334,16 +333,4 @@ def move_clip(
     except OSError:
         if source.parent == dest_dir:
             return source
-    dest = dest_dir / source.name
-    if dest.exists() or dest.is_symlink():
-        stem = source.stem
-        suffix = source.suffix
-        number = 2
-        while True:
-            candidate = dest_dir / f"{stem} ({number}){suffix}"
-            if not candidate.exists() and not candidate.is_symlink():
-                dest = candidate
-                break
-            number += 1
-    shutil.move(str(source), str(dest))
-    return dest
+    return safe_fs.move_no_replace(source, dest_dir)
