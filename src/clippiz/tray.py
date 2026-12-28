@@ -580,6 +580,7 @@ class TrayService:
         if item_id == MENU_ITEM_SAVE_LAST:
             return {
                 "children-display": GLib.Variant("s", "submenu"),
+                "label": GLib.Variant("s", "Save last"),
                 "visible": GLib.Variant("b", True),
             }
         with self._lock:

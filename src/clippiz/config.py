@@ -666,7 +666,7 @@ def _repair_with_defaults(path: Path) -> dict:
 
 def load_config() -> dict:
     """Load config from disk, normalizing it. Creates defaults on first run."""
-    paths.ensure_dirs()
+    paths.ensure_dirs(tighten_runtime=False)
     path = paths.CONFIG_FILE
     if not path.exists():
         cfg = normalize_config({})
@@ -687,7 +687,7 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> dict:
     """Validate and atomically write config. Returns the normalized dict."""
-    paths.ensure_dirs()
+    paths.ensure_dirs(tighten_runtime=False)
     cfg = normalize_config(cfg)
     path = paths.CONFIG_FILE
     fd, tmp_name = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=str(paths.CONFIG_DIR))

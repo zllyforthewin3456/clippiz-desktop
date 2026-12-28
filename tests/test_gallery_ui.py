@@ -119,6 +119,41 @@ class GalleryNonGuiTests(unittest.TestCase):
         self.assertEqual([c.name for c in clips], ["new.MP4", "old.mkv", "old.mp4"])
         self.assertEqual(clips[0].size, 20)
 
+    def test_scan_skips_symlinks_and_delete_refuses_them(self) -> None:
+        clips_dir = paths.CLIPS_DIR
+        real = clips_dir / "real.mp4"
+        real.write_bytes(b"real")
+        alias = clips_dir / "alias.mp4"
+        alias.symlink_to(real)
+        valid_dir = clips_dir / "Valid"
+        valid_dir.mkdir()
+        valid = valid_dir / "clip.mp4"
+        valid.write_bytes(b"valid")
+        outside_dir = self.root / "outside-clips"
+        outside_dir.mkdir()
+        outside = outside_dir / "secret.mp4"
+        outside.write_bytes(b"secret")
+        linked_category = clips_dir / "Linked"
+        linked_category.symlink_to(outside_dir, target_is_directory=True)
+
+        clips = gallery.scan_clips()
+        self.assertEqual(sorted(c.name for c in clips), ["clip.mp4", "real.mp4"])
+        with self.assertRaises(ValueError):
+            gallery.delete_clip_file(alias)
+        with self.assertRaises(ValueError):
+            gallery.delete_clip_file(outside)
+        with self.assertRaises(ValueError):
+            gallery.delete_clip_file(linked_category / "secret.mp4")
+        self.assertTrue(real.exists())
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue(outside.exists())
+        gallery.delete_clip_file(valid)
+        gallery.delete_clip_file(real)
+        self.assertFalse(valid.exists())
+        self.assertFalse(real.exists())
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue(outside.exists())
+
     def test_filter_sort_clips(self) -> None:
         clips_dir = paths.CLIPS_DIR
         now = 1_700_000_000

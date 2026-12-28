@@ -99,6 +99,8 @@ def profile_key(profile: Optional[dict[str, Any]]) -> str:
         for key in config.APP_PROFILE_OVERRIDE_KEYS
         if profile.get(key) is not None
     }
+    if not payload:
+        return ""
     try:
         return json.dumps(payload, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):

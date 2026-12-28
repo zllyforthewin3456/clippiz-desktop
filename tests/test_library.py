@@ -140,6 +140,18 @@ class CategoryTests(unittest.TestCase):
         self.assertTrue((self.clips / "Weird").is_dir())
 
 
+    def test_delete_category_map_tracks_collision_renames(self) -> None:
+        categories.create_category("Mapped", self.clips)
+        old = self.clips / "Mapped" / "clip.mp4"
+        old.write_bytes(b"mapped-content")
+        (self.clips / "clip.mp4").write_bytes(b"existing-root")
+        mapping = categories.delete_category_with_map("Mapped", self.clips)
+        moved = self.clips / "clip (2).mp4"
+        self.assertEqual(mapping, {old: moved})
+        self.assertEqual(moved.read_bytes(), b"mapped-content")
+        self.assertEqual((self.clips / "clip.mp4").read_bytes(), b"existing-root")
+        self.assertEqual(categories.list_categories(self.clips), [])
+
     def test_category_style_metadata(self) -> None:
         meta_path = self.root / "config" / "category_meta.json"
         self.assertEqual(categories.load_category_meta(meta_path), {})

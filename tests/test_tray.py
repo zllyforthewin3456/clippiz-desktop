@@ -338,6 +338,8 @@ try:
         fail("DBusMenu layout missing quick actions: %r" % (labels,))
     if "Save last 30 seconds" not in labels or "Save last 60 seconds" not in labels:
         fail("DBusMenu layout missing save-duration submenu: %r" % (labels,))
+    if "Save last" not in labels:
+        fail("DBusMenu save-duration submenu parent has no label: %r" % (labels,))
     if "Open clips folder" not in labels:
         fail("DBusMenu layout missing open-folder action: %r" % (labels,))
     menu_call(service, "Event", GLib.Variant("(isvu)", (3, "clicked", GLib.Variant("s", ""), 0)))

@@ -73,6 +73,15 @@ class ConfigTests(IsolatedCase):
         self.assertEqual(cfg["audio_output_device"], "default_output")
         self.assertEqual(cfg["audio_input_device"], "default_input")
 
+    def test_config_load_and_save_skip_clip_tree_tightening(self) -> None:
+        with patch.object(paths, "tighten_runtime_data") as tighten:
+            cfg = config.normalize_config({})
+            config.save_config(cfg)
+            config.load_config()
+            tighten.assert_not_called()
+            paths.ensure_dirs()
+            self.assertEqual(tighten.call_count, 1)
+
     def test_private_runtime_paths_get_restricted_modes(self) -> None:
         paths.ensure_dirs()
         for directory in (paths.CONFIG_DIR, paths.LOG_DIR, paths.RUN_DIR):

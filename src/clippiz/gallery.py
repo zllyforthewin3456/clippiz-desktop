@@ -16,6 +16,7 @@ import math
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -199,7 +200,7 @@ def scan_clips(clips_dir: Optional[Path] = None) -> list[Clip]:
         if path.suffix.lower() not in CLIP_EXTENSIONS:
             return
         try:
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
                 return
             st = path.stat()
         except OSError:
@@ -229,6 +230,46 @@ def scan_clips(clips_dir: Optional[Path] = None) -> list[Clip]:
             continue
     clips.sort(key=lambda c: (c.mtime, c.name), reverse=True)
     return clips
+
+
+def delete_clip_file(
+    clip_path: Path | str, clips_dir: Optional[Path] = None
+) -> None:
+    """Delete one regular clip inside clips/ or a one-level category folder.
+
+    Refuses symlinks (including symlinked category parents), directories,
+    non-video files and paths outside the clips directory. The symlink itself
+    is never followed or unlinked.
+    """
+    root = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
+    target = Path(clip_path)
+    if not target.is_absolute():
+        target = root / target
+    if target.is_symlink():
+        raise ValueError("Refusing to delete a symlink")
+    try:
+        resolved_root = root.resolve()
+        resolved = target.resolve(strict=True)
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {target}") from exc
+    if resolved == resolved_root or resolved_root not in resolved.parents:
+        raise ValueError("Refusing to delete a file outside the clips folder")
+    if resolved.suffix.lower() not in CLIP_EXTENSIONS:
+        raise ValueError("Refusing to delete a non-video file")
+    if (
+        resolved.parent != resolved_root
+        and resolved.parent.parent != resolved_root
+    ):
+        raise ValueError("Refusing to delete outside clip folders")
+    try:
+        if target.parent.resolve() != resolved_root and target.parent.is_symlink():
+            raise ValueError("Refusing to delete through a symlinked folder")
+        st = os.lstat(target)
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {target}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise FileNotFoundError(f"Clip not found: {target}")
+    target.unlink()
 
 
 def thumbnail_cache_path(clip: Clip) -> Path:
@@ -2203,28 +2244,17 @@ class GalleryWindow(Adw.ApplicationWindow):
     def _delete_category(self, name: str) -> tuple[bool, str]:
         old_fav_keys = [k for k in self._favorites if k.startswith(name + "/")]
         try:
-            moved = categories.delete_category(name)
+            moved_map = categories.delete_category_with_map(name)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return False, str(exc)
+        moved = list(moved_map.values())
         if not categories.delete_category_meta(name):
             _log_gui(f"Could not remove category style for {name}")
         if old_fav_keys:
-            moved_names = [str(p) for p in moved]
+            by_old_name = {old_path.name: new_path for old_path, new_path in moved_map.items()}
             for old_key in old_fav_keys:
-                old_name = Path(old_key).name
-                new_path = paths.CLIPS_DIR / old_name
-                if not new_path.exists():
-                    stem = Path(old_name).stem
-                    suffix = Path(old_name).suffix
-                    candidates = [
-                        paths.CLIPS_DIR / filename
-                        for filename in (
-                            p.name for p in paths.CLIPS_DIR.iterdir()
-                            if p.is_file()
-                        )
-                        if filename.startswith(stem + " (") and filename.endswith(suffix)
-                    ]
-                    new_path = candidates[0] if candidates else None
+                old_path = paths.CLIPS_DIR / old_key
+                new_path = moved_map.get(old_path) or by_old_name.get(Path(old_key).name)
                 if new_path is not None and new_path.exists():
                     self._remap_favorite_key(old_key, favorites.clip_key(new_path))
                 else:
@@ -2614,7 +2644,17 @@ class GalleryWindow(Adw.ApplicationWindow):
         if str(clip.path) in self._trimming_paths:
             self._toast("This clip is already being trimmed", 2500)
             return
-        duration = probe_duration(clip.path)
+        duration: Optional[float] = None
+        cached_meta = self._meta_cache.get(clip.cache_key())
+        if cached_meta is not None and cached_meta[0] is not None:
+            duration = float(cached_meta[0])
+        if duration is None:
+            for card in self._cards_by_key.values():
+                if card.clip.path == clip.path and card.duration is not None:
+                    duration = float(card.duration)
+                    break
+        if duration is None:
+            duration = probe_duration(clip.path)
         if duration is None or duration <= trim.MIN_TRIM_SECONDS:
             self._toast("Could not read this clip's duration", 4000)
             return
@@ -3081,8 +3121,8 @@ class GalleryWindow(Adw.ApplicationWindow):
         fav_key = favorites.clip_key(clip.path)
         try:
             if clip.path.exists():
-                clip.path.unlink()
-        except OSError as exc:
+                delete_clip_file(clip.path)
+        except (OSError, ValueError) as exc:
             self._toast(f"Could not delete {clip.name}: {exc}", 5000)
             return
         self._remove_favorite_key(fav_key)
@@ -3128,23 +3168,15 @@ class GalleryWindow(Adw.ApplicationWindow):
             return
         if response != 1:
             return
-        root = paths.CLIPS_DIR.resolve()
         by_path = {str(clip.path): clip for clip in self._all_clips}
         deleted = 0
         failed = 0
         for raw in clip_paths:
             candidate = Path(raw)
             try:
-                resolved = candidate.resolve()
-                if (
-                    resolved == root
-                    or root not in resolved.parents
-                    or resolved.suffix.lower() not in CLIP_EXTENSIONS
-                    or resolved.is_symlink()
-                    or not resolved.is_file()
-                ):
-                    continue
-                resolved.unlink()
+                delete_clip_file(candidate)
+            except (ValueError, FileNotFoundError):
+                continue
             except OSError:
                 failed += 1
                 continue

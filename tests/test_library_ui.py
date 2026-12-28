@@ -41,7 +41,7 @@ class LibraryGuiTest(unittest.TestCase):
 import os, sys, traceback
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
 from gi.repository import Gdk, GLib, Gtk
-from clippiz import categories, gallery, paths
+from clippiz import categories, favorites, gallery, paths
 
 failed = {"v": False}
 app = gallery.ClippizApp()
@@ -275,6 +275,29 @@ def after_boot():
             or win._style_category_btn.get_visible()
         ):
             fail("category action buttons should hide after delete")
+        # Deleting a category whose clip collides with a root filename maps
+        # the favorite to the renamed moved clip, not the unrelated root clip.
+        categories.create_category("FavCat", paths.CLIPS_DIR)
+        win._refresh_clips(force=True)
+        source_clip = next(c for c in win._all_clips if c.name == "Category_Test.mp4")
+        if not win._move_clip_to(source_clip, "FavCat"):
+            fail("could not set up favorite remap category")
+        win._select_category(gallery.ALL_CATEGORY)
+        moved_fav = next((c for c in win._all_clips if c.category == "FavCat"), None)
+        if moved_fav is None:
+            fail("favorite remap clip missing in category")
+        else:
+            win._set_clip_favorite(moved_fav, True)
+            root_collision = paths.CLIPS_DIR / "Category_Test.mp4"
+            root_collision.write_bytes(b"existing-root-clip")
+            ok, err = win._delete_category("FavCat")
+            if not ok:
+                fail("favorite remap category delete failed: %s" % err)
+            expected_key = favorites.clip_key(paths.CLIPS_DIR / "Category_Test (2).mp4")
+            if expected_key not in win._favorites:
+                fail("favorite was not remapped to moved (2) clip: %r" % win._favorites)
+            if favorites.clip_key(root_collision) in win._favorites:
+                fail("favorite wrongly remapped to unrelated root clip")
         print("final chips:", chip_labels(win), flush=True)
         if not failed["v"]:
             print("LIBRARY_UI_OK", flush=True)

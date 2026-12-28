@@ -157,7 +157,10 @@ One JSON object per line; reply is `{"ok": true, "data": {...}}` or
 `save` is guarded by a non-blocking lock (concurrent saves fail with "A clip
 is already being saved") and requires `state == running`. `reload` re-reads
 `config/config.json`, rewrites niri binds, and restarts gsr only if any key in
-`RESTART_KEYS` (all config keys except `hotkey`) changed. On shutdown the
+`RESTART_KEYS` changed (capture source/window, encoding, audio and profile
+definitions; hotkey, sounds, retention/storage, gallery state, player
+preferences/shortcuts, autostart, auto-categorize and clip naming template are
+excluded). On shutdown the
 daemon sets `shutting_down=true` immediately, rejects `save`/`reload`/`restart`,
 closes the control socket and removes `daemon.sock`/`daemon.pid` right away,
 but keeps the single-instance flock until gsr has exited; `client.ensure_daemon`
@@ -299,18 +302,22 @@ Only the main thread touches GTK widgets.
   `save_sound == "custom"`.
 - **Playback**: clicking a clip opens `PlayerWindow` (`src/clippiz/player.py`)
   when `ffmpeg` and `ffprobe` exist (the normal path). `probe_media()` reports
-  duration, audio presence, source dimensions, and an even-pixel output size
-  scaled to fit 960x540. Video is decoded by an `ffmpeg -re -ss ... -f rawvideo
-  -pix_fmt rgba` child; a reader thread coalesces the newest frame and posts it
-  to the UI thread via `GLib.idle_add`, where it is wrapped in
-  `Gdk.MemoryTexture` and shown in a `Gtk.Picture`. A separate audio-only
-  `ffplay -nodisp -autoexit -vn -ss ...` process plays audio from the same
-  position and is SIGSTOP/SIGCONT/restarted in step with the video process
-  for pause/seek/mute. Seek restarts both from the new position; pausing while
-  seeking shows a one-shot `ffmpeg -frames:v 1` preview frame. `_ProgressBar`
-  is a custom `Gtk.DrawingArea` (click/drag scrub), with play/pause, ±10 s skip
-  buttons, time label, mute and fullscreen. Keyboard shortcuts are optional:
-  `config.player_hotkeys_enabled` is a master switch and
+  duration, audio presence, source dimensions, FPS, codecs, and an even-pixel
+  output size scaled to fit 960x540. Video is decoded by an
+  `ffmpeg -readrate <speed> -ss ... -f rawvideo -pix_fmt rgba` child; a reader
+  thread coalesces the newest frame and posts it to the UI thread via
+  `GLib.idle_add`, where it is wrapped in `Gdk.MemoryTexture` and shown in a
+  `Gtk.Picture`. A separate audio-only
+  `ffplay -nodisp -autoexit -vn -volume <n> -af atempo=...` process plays audio
+  from the same position and is SIGSTOP/SIGCONT/restarted in step with video
+  for pause/seek/mute/speed. Seek restarts both from the new position; pausing
+  while seeking shows a one-shot `ffmpeg -frames:v 1` preview frame.
+  `_ProgressBar` is a custom `Gtk.DrawingArea` (click/drag scrub). Controls
+  cover play/pause, ±10 s skip, frame stepping, playback speed (0.25×–2×),
+  loop, time label, volume slider, mute, fullscreen and a media-info line;
+  per-clip resume positions live in `player_state.py` and player
+  volume/mute/window size/fullscreen persist in config. Keyboard shortcuts are
+  optional: `config.player_hotkeys_enabled` is a master switch and
   `config.player_hotkey_<action>` values (play_pause, skip_back, skip_forward,
   mute, fullscreen, jump_start, jump_end) hold canonical key names or `None`.
   Defaults are Space, Left, Right, M, F, Home and End. `Settings → Player

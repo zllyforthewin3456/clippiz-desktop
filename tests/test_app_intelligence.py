@@ -217,6 +217,17 @@ class ConfigAndMatchingTests(unittest.TestCase):
             app_intelligence.effective_config(base, None)["fps"], 60
         )
         self.assertEqual(app_intelligence.profile_key(None), "")
+        # Profiles with only naming/category metadata do not affect capture
+        # and must share the default profile key.
+        metadata_only = config.normalize_app_profile(
+            {
+                "name": "Category only",
+                "match_app_id": "game*",
+                "category": "Gameplay",
+            }
+        )
+        assert metadata_only is not None
+        self.assertEqual(app_intelligence.profile_key(metadata_only), "")
         self.assertNotEqual(
             app_intelligence.profile_key(profile),
             app_intelligence.profile_key(
