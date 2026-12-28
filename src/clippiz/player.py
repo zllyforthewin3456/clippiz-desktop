@@ -765,7 +765,7 @@ class PlayerWindow(Adw.Window):
                 self.path, self._duration
             )
 
-        self.set_title(f"Clippiz — {self.clip_name}")
+        self.set_title(f"{theme.active_app_name()} — {self.clip_name}")
         self.add_css_class("app-window")
         self.set_default_size(self._window_width, self._window_height)
         self.set_size_request(config.PLAYER_MIN_WIDTH, config.PLAYER_MIN_HEIGHT)

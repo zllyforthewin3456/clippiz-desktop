@@ -71,7 +71,7 @@ class SettingsWindow(Adw.Window):
 
         theme.install_theme()
         self.add_css_class("app-window")
-        self.set_title("Clippiz Settings")
+        self.set_title(f"{theme.active_app_name()} Settings")
         self.set_default_size(1060, 760)
         self.set_size_request(760, 520)
         if parent is not None:
@@ -113,7 +113,9 @@ class SettingsWindow(Adw.Window):
         self._cancel_btn.connect("clicked", lambda *_: self.close())
         header_start = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header_start.set_valign(Gtk.Align.CENTER)
-        header_start.append(theme.make_app_logo(24))
+        self._settings_logo_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self._settings_logo_slot.append(theme.make_app_logo(24))
+        header_start.append(self._settings_logo_slot)
         header_start.append(self._cancel_btn)
         header.pack_start(header_start)
 
@@ -649,6 +651,25 @@ class SettingsWindow(Adw.Window):
         )
         about_group.add(self._autostart_row)
 
+        self._theme_row = Adw.ActionRow()
+        theme_name = str(theme.active_theme().get("name") or "Default")
+        self._theme_row.set_title("App theme folder")
+        self._theme_row.set_subtitle(
+            f"Theme: {theme_name} — edit theme.json or add custom icon/background, then Reload"
+        )
+        theme_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        theme_buttons.set_valign(Gtk.Align.CENTER)
+        theme_open_btn = Gtk.Button(label="Open folder")
+        theme_open_btn.add_css_class("flat")
+        theme_open_btn.connect("clicked", lambda *_: self._open_theme_folder())
+        theme_buttons.append(theme_open_btn)
+        theme_reload_btn = Gtk.Button(label="Reload theme")
+        theme_reload_btn.add_css_class("flat")
+        theme_reload_btn.connect("clicked", lambda *_: self._reload_theme())
+        theme_buttons.append(theme_reload_btn)
+        self._theme_row.add_suffix(theme_buttons)
+        about_group.add(self._theme_row)
+
         reset_row = Adw.ActionRow()
         reset_row.set_title("Reset settings")
         reset_row.set_subtitle("Load the default values into this window; click Apply to save.")
@@ -762,6 +783,52 @@ class SettingsWindow(Adw.Window):
                     button.set_active(active)
         finally:
             self._syncing_tabs = False
+
+    def _open_theme_folder(self) -> None:
+        try:
+            theme.ensure_theme_folder()
+            paths.THEME_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.THEME_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            try:
+                toast = Adw.Toast.new(f"Could not open theme folder: {exc}")
+                self._toasts.add_toast(toast)
+            except Exception:
+                pass
+
+    def _reload_theme(self) -> None:
+        palette = theme.reload_theme()
+        name = str(palette.get("name") or "Default")
+        try:
+            self._theme_row.set_subtitle(
+                f"Theme: {name} — edit theme.json or add custom icon/background, then Reload"
+            )
+            self.set_title(f"{palette.get('app_name') or 'Clippiz'} Settings")
+            child = self._settings_logo_slot.get_first_child()
+            if child is not None:
+                self._settings_logo_slot.remove(child)
+            self._settings_logo_slot.append(theme.make_app_logo(24))
+        except Exception:
+            pass
+        parent = self.get_transient_for()
+        if parent is not None and hasattr(parent, "refresh_theme_branding"):
+            try:
+                parent.refresh_theme_branding()
+            except Exception:
+                pass
+        try:
+            toast = Adw.Toast.new(f"Theme reloaded: {name}")
+            toast.set_timeout(3500)
+            self._toasts.add_toast(toast)
+        except Exception:
+            pass
 
     def _make_spin_row(
         self,

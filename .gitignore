@@ -15,6 +15,7 @@ __pycache__/
 /cache/
 /integrations/
 /tests/tmp/
+/theme/
 
 # Built release artifacts (produced by packaging/portable/build.sh and CI)
 /dist/

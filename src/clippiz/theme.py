@@ -19,7 +19,20 @@ gi.require_version("Gtk", "4.0")
 
 from gi.repository import Adw, Gdk, GdkPixbuf, Gtk  # noqa: E402
 
+from . import paths, theme_config  # noqa: E402
+
 LOGO_PATH = Path(__file__).resolve().parent / "assets" / "clippiz.svg"
+
+LINUX_THEME_DEFAULTS = {
+    "name": "Default",
+    "app_name": "Clippiz",
+    "accent": "#2f69ad",
+    "background": "#070a0f",
+    "background_alt": "#0c1524",
+    "surface": "#0d131d",
+    "surface_alt": "#111b29",
+    "text": "#e7eef8",
+}
 
 _THEME_CSS = b"""
 @define-color window_bg_color #070a0f;
@@ -292,6 +305,387 @@ tooltip {
 """
 
 _theme_installed = False
+_dynamic_provider: Any = None
+_palette: dict[str, Any] | None = None
+
+
+def ensure_theme_folder() -> None:
+    try:
+        theme_config.ensure_theme_folder(
+            paths.THEME_DIR, defaults=LINUX_THEME_DEFAULTS
+        )
+    except Exception:  # noqa: BLE001 - theme personalization is optional
+        pass
+
+
+def active_theme() -> dict[str, Any]:
+    global _palette
+    if _palette is None:
+        _palette = theme_config.load_theme(
+            paths.THEME_DIR, defaults=LINUX_THEME_DEFAULTS
+        )
+    return _palette
+
+
+def active_app_name() -> str:
+    return str(active_theme().get("app_name") or "Clippiz")
+
+
+def active_icon_path() -> Path:
+    icon = str(active_theme().get("icon_path") or "")
+    if icon:
+        candidate = Path(icon)
+        if candidate.is_file():
+            return candidate
+    return LOGO_PATH
+
+
+def _dynamic_theme_css(p: dict[str, Any]) -> str:
+    tc = theme_config
+    accent = p["accent"]
+    accent_bright = p["accent_bright"]
+    accent_dark = p["accent_dark"]
+    accent_text = p["accent_text"]
+    bg = p["background"]
+    bg_alt = p["background_alt"]
+    bg_dark = p["background_dark"]
+    surface = p["surface"]
+    surface_alt = p["surface_alt"]
+    surface_hover = p["surface_hover"]
+    header = p["header_bg"]
+    text = p["text"]
+    muted = p["muted"]
+    border = p["border"]
+    accent_soft = p["accent_soft"]
+    bg_image = str(p.get("background_image") or "")
+    if bg_image:
+        uri = Path(bg_image).resolve().as_uri()
+        window_bg = (
+            f'linear-gradient(155deg, {bg_alt} 0%, {bg} 48%, {bg_dark} 100%), '
+            f'url("{uri}")'
+        )
+        window_bg_extra = "\n    background-size: cover;\n    background-position: center;"
+    else:
+        window_bg = f"linear-gradient(155deg, {bg_alt} 0%, {bg} 48%, {bg_dark} 100%)"
+        window_bg_extra = ""
+    return f"""
+@define-color window_bg_color {bg};
+@define-color window_fg_color {text};
+@define-color view_bg_color {bg};
+@define-color view_fg_color {text};
+@define-color headerbar_bg_color {header};
+@define-color headerbar_fg_color {text};
+@define-color headerbar_border_color {border};
+@define-color headerbar_backdrop_color {header};
+@define-color sidebar_bg_color {surface};
+@define-color sidebar_fg_color {text};
+@define-color card_bg_color {surface};
+@define-color card_fg_color {text};
+@define-color dialog_bg_color {surface};
+@define-color dialog_fg_color {text};
+@define-color popover_bg_color {surface_alt};
+@define-color popover_fg_color {text};
+@define-color accent_bg_color {accent};
+@define-color accent_fg_color {accent_text};
+@define-color accent_color {accent_bright};
+
+window.app-window,
+window.app-window.background {{
+    background-color: {bg};
+    background-image: {window_bg};{window_bg_extra}
+    color: {text};
+}}
+window.app-window headerbar.app-header {{
+    background-image: linear-gradient(to bottom, {header}, {bg});
+    border-bottom-color: {border};
+    color: {text};
+}}
+window.app-window headerbar.app-header windowcontrols button {{
+    color: {muted};
+}}
+window.app-window headerbar.app-header windowcontrols button:hover {{
+    background-color: {surface_hover};
+}}
+.app-header-title, .player-title, .library-title, .clip-name,
+.selection-count, .player-time, .category-section-title {{
+    color: {text};
+}}
+.category-section-title {{
+    background-color: #eef4fc;
+    color: #0a1018;
+}}
+.library-subtitle, .clip-meta, .dim, .player-info, .player-loading-label,
+.category-section-count, .status-dot.stopped, .status-dot.offline {{
+    color: {muted};
+}}
+.library-eyebrow, .filter-label {{
+    color: {accent_bright};
+}}
+window.app-window button {{
+    color: {text};
+}}
+window.app-window button.flat:hover {{
+    background-color: {tc.rgba(accent, 0.22)};
+    border-color: {tc.rgba(accent_bright, 0.28)};
+}}
+window.app-window button.suggested-action,
+.clip-actions button.clip-play-btn,
+.player-play-button {{
+    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    border-color: {accent_bright};
+    color: {accent_text};
+    box-shadow: 0 3px 12px {tc.rgba(accent_dark, 0.42)};
+}}
+window.app-window button.suggested-action:hover,
+.clip-actions button.clip-play-btn:hover,
+.player-play-button:hover {{
+    background-image: linear-gradient(to bottom, {tc.lighten(accent_bright, 0.10)}, {accent});
+    border-color: {tc.lighten(accent_bright, 0.18)};
+}}
+window.app-window button.suggested-action:active {{
+    background-image: linear-gradient(to bottom, {accent}, {accent_dark});
+}}
+window.app-window button.suggested-action:disabled {{
+    background-image: none;
+    background-color: {tc.blend(surface_alt, bg, 0.35)};
+    color: {muted};
+}}
+.status-bar {{
+    background-image: linear-gradient(to right, {surface_alt}, {surface} 55%, {surface_alt});
+    border-color: {border};
+}}
+.status-bar.running {{
+    background-image: linear-gradient(to right, {tc.blend(surface, '#2ec27e', 0.12)}, {surface} 55%, {tc.blend(surface, '#2ec27e', 0.08)});
+    border-color: {tc.rgba('#2ec27e', 0.42)};
+}}
+.status-bar.stopped, .status-bar.offline {{
+    background-image: linear-gradient(to right, {surface}, {bg} 55%, {surface});
+    border-color: {border};
+}}
+.status-message {{
+    color: {text};
+}}
+.hotkey-hint {{
+    background-color: {surface_alt};
+    color: {text};
+    border-color: {border};
+}}
+.library-count {{
+    background-image: linear-gradient(to bottom, {surface_alt}, {surface});
+    border-color: {border};
+    color: {text};
+}}
+.filter-bar {{
+    background-color: {tc.blend(surface, bg, 0.25)};
+    border-color: {border};
+}}
+.filter-bar searchentry, .filter-bar .search-entry {{
+    background-color: {tc.blend(bg, surface, 0.35)};
+    border-color: {border};
+    color: {text};
+}}
+.filter-bar dropdown > button {{
+    background-color: {surface_alt};
+    border-color: {border};
+    color: {text};
+}}
+.clip-card {{
+    background-image: linear-gradient(180deg, {surface_alt} 0%, {surface} 100%);
+    border-color: {border};
+    box-shadow: 0 5px 18px {tc.rgba(bg_dark, 0.72)};
+}}
+.clip-card:hover {{
+    border-color: {tc.rgba(accent_bright, 0.76)};
+    box-shadow: 0 14px 32px {tc.rgba(bg_dark, 0.78)}, 0 0 0 1px {tc.rgba(accent_bright, 0.16)};
+}}
+.clip-card-selected {{
+    border-color: {accent_bright};
+    box-shadow: 0 0 0 1px {tc.rgba(accent_bright, 0.88)}, 0 14px 32px {tc.rgba(bg_dark, 0.72)};
+}}
+.clip-thumb-button, .thumb-placeholder {{
+    background-color: {bg_dark};
+}}
+.clip-actions {{
+    background-color: {tc.blend(surface, bg, 0.55)};
+    border-color: {tc.rgba(text, 0.06)};
+}}
+.clip-actions button {{
+    color: {muted};
+}}
+.clip-actions button:hover {{
+    background-color: {tc.rgba(accent, 0.34)};
+    color: {text};
+}}
+.clip-actions button.favorite-star {{
+    color: #ffd166;
+}}
+.clip-actions button.favorite-star-off {{
+    color: {muted};
+}}
+.category-chip {{
+    background-color: {surface};
+    color: {text};
+    border-color: {border};
+}}
+.category-chip:hover {{
+    background-color: {surface_hover};
+    border-color: {tc.rgba(accent_bright, 0.52)};
+}}
+.category-chip-active {{
+    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    border-color: {accent_bright};
+    color: {accent_text};
+    box-shadow: 0 3px 12px {tc.rgba(accent_dark, 0.42)};
+}}
+.category-chip-active image {{
+    color: {accent_text};
+}}
+.selection-bar {{
+    background-image: linear-gradient(to right, {accent_soft}, {surface} 55%, {accent_soft});
+    border-color: {tc.rgba(accent_bright, 0.52)};
+}}
+.selection-bar button.selection-action {{
+    color: {text};
+}}
+.selection-bar button.selection-action:hover {{
+    background-color: {tc.rgba(accent_bright, 0.28)};
+    border-color: {tc.rgba(accent_bright, 0.42)};
+}}
+.storage-warning {{
+    background-color: {tc.rgba('#e5a50a', 0.10)};
+    border-color: {tc.rgba('#e5a50a', 0.24)};
+}}
+window.app-window entry, window.app-window spinbutton,
+window.app-window dropdown > button, window.app-window combobox > box > button {{
+    background-color: {tc.blend(bg, surface, 0.35)};
+    border-color: {border};
+    color: {text};
+}}
+window.app-window entry:focus-within, window.app-window spinbutton:focus-within {{
+    border-color: {accent_bright};
+    box-shadow: 0 0 0 2px {tc.rgba(accent_bright, 0.22)};
+}}
+window.app-window preferencesgroup list, window.app-window preferencesgroup list.boxed-list {{
+    background-color: {surface};
+    border-color: {border};
+}}
+window.app-window preferencesgroup row:hover {{
+    background-color: {surface_hover};
+}}
+window.app-window preferencesgroup row:selected {{
+    background-color: {accent_soft};
+}}
+window.app-window .clippiz-settings-tabs {{
+    background-color: {tc.blend(surface, bg, 0.25)};
+    border-color: {border};
+}}
+window.app-window .clippiz-settings-tabs .settings-tab {{
+    color: {muted};
+}}
+window.app-window .clippiz-settings-tabs .settings-tab:hover {{
+    background-color: {tc.rgba(accent, 0.18)};
+    color: {text};
+}}
+window.app-window .clippiz-settings-tabs .settings-tab:checked {{
+    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    border-color: {accent_bright};
+    color: {accent_text};
+}}
+window.app-window .clippiz-settings-tabs .settings-tab image {{
+    color: {accent_bright};
+}}
+window.app-window .clippiz-settings-tabs .settings-tab:checked image {{
+    color: {accent_text};
+}}
+window.app-window switch:checked, window.app-window checkbutton check:checked {{
+    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    border-color: {accent_bright};
+}}
+@define-color popover_bg_color {surface_alt};
+@define-color popover_fg_color {text};
+popover.background, popover.menu {{
+    background-color: {surface_alt};
+}}
+popover.background > contents, popover.menu > contents {{
+    background-color: transparent;
+}}
+window.app-window tooltip {{
+    background-color: {surface_alt};
+}}
+.player-root {{
+    background-color: transparent;
+}}
+.player-stage {{
+    background-color: {tc.blend(bg, '#000000', 0.45)};
+    border-color: {border};
+}}
+.player-controls {{
+    background-image: linear-gradient(180deg, {surface_alt}, {surface});
+    border-color: {border};
+}}
+.player-control-button {{
+    color: {text};
+}}
+.player-control-button:hover {{
+    background-color: {tc.rgba(accent, 0.36)};
+    border-color: {tc.rgba(accent_bright, 0.30)};
+    color: {text};
+}}
+.player-speed-button {{
+    background-color: {surface};
+    border-color: {border};
+    color: {text};
+}}
+.player-speed-button:hover {{
+    background-color: {surface_hover};
+    border-color: {accent_bright};
+}}
+.player-center-button {{
+    background-color: {tc.rgba(surface_alt, 0.86)};
+}}
+.player-center-button:hover {{
+    background-color: {tc.rgba(accent, 0.94)};
+}}
+.player-error {{
+    color: #ffb4ab;
+}}
+"""
+
+
+def reload_theme() -> dict[str, Any]:
+    """Reload theme.json and re-apply the dynamic palette CSS."""
+    global _palette
+    _palette = theme_config.load_theme(
+        paths.THEME_DIR, defaults=LINUX_THEME_DEFAULTS
+    )
+    _install_dynamic_provider()
+    return _palette
+
+
+def _install_dynamic_provider() -> None:
+    global _dynamic_provider
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    if _dynamic_provider is not None:
+        try:
+            Gtk.StyleContext.remove_provider_for_display(display, _dynamic_provider)
+        except Exception:  # noqa: BLE001
+            pass
+        _dynamic_provider = None
+    provider = Gtk.CssProvider()
+    try:
+        css = _dynamic_theme_css(active_theme())
+        if hasattr(provider, "load_from_string"):
+            provider.load_from_string(css)
+        else:
+            provider.load_from_data(css, -1)
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 5
+        )
+        _dynamic_provider = provider
+    except Exception:  # noqa: BLE001 - theme is cosmetic
+        pass
 
 
 def install_theme() -> None:
@@ -301,23 +695,24 @@ def install_theme() -> None:
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
     except Exception:  # noqa: BLE001 - theme forcing is cosmetic
         pass
-    if _theme_installed:
-        return
-    display = Gdk.Display.get_default()
-    if display is None:
-        return
-    provider = Gtk.CssProvider()
-    try:
-        if hasattr(provider, "load_from_string"):
-            provider.load_from_string(_THEME_CSS.decode("utf-8"))
-        else:
-            provider.load_from_data(_THEME_CSS, -1)
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2
-        )
-        _theme_installed = True
-    except Exception:  # noqa: BLE001 - theme is cosmetic
-        pass
+    ensure_theme_folder()
+    if not _theme_installed:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        provider = Gtk.CssProvider()
+        try:
+            if hasattr(provider, "load_from_string"):
+                provider.load_from_string(_THEME_CSS.decode("utf-8"))
+            else:
+                provider.load_from_data(_THEME_CSS, -1)
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2
+            )
+            _theme_installed = True
+        except Exception:  # noqa: BLE001 - theme is cosmetic
+            pass
+    _install_dynamic_provider()
 
 
 def make_app_logo(size: int = 30) -> Any:
@@ -335,7 +730,7 @@ def make_app_logo(size: int = 30) -> Any:
         pass
     try:
         pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            str(LOGO_PATH), size, size, True
+            str(active_icon_path()), size, size, True
         )
         texture = Gdk.Texture.new_for_pixbuf(pixbuf)
         picture = Gtk.Picture.new_for_paintable(texture)

@@ -1212,7 +1212,7 @@ class _ClipCard:
 class GalleryWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application):
         super().__init__(application=app)
-        self.set_title("Clippiz")
+        self.set_title(theme.active_app_name())
         self.add_css_class("app-window")
         self.set_default_size(1120, 760)
         self.set_size_request(700, 500)
@@ -1286,10 +1286,12 @@ class GalleryWindow(Adw.ApplicationWindow):
 
         title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
         title_box.set_valign(Gtk.Align.CENTER)
-        title_box.append(theme.make_app_logo(28))
-        title_label = Gtk.Label(label="Clippiz")
-        title_label.add_css_class("app-header-title")
-        title_box.append(title_label)
+        self._logo_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self._logo_slot.append(theme.make_app_logo(28))
+        title_box.append(self._logo_slot)
+        self._header_title_label = Gtk.Label(label=theme.active_app_name())
+        self._header_title_label.add_css_class("app-header-title")
+        title_box.append(self._header_title_label)
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh_btn.add_css_class("flat")
         refresh_btn.add_css_class("icon-button")
@@ -4145,6 +4147,18 @@ class GalleryWindow(Adw.ApplicationWindow):
             _log_gui(f"Could not build settings window: {exc!r}")
             self._toast(f"Could not open settings: {exc}", 6000)
 
+    def refresh_theme_branding(self) -> None:
+        try:
+            name = theme.active_app_name()
+            self.set_title(name)
+            self._header_title_label.set_label(name)
+            child = self._logo_slot.get_first_child()
+            if child is not None:
+                self._logo_slot.remove(child)
+            self._logo_slot.append(theme.make_app_logo(28))
+        except Exception as exc:  # noqa: BLE001 - branding refresh is best effort
+            _log_gui(f"Could not refresh theme branding: {exc!r}")
+
     def _on_settings_applied(self, cfg: dict, message: Optional[str]) -> None:
         try:
             self._cfg = config.load_config()
@@ -4156,6 +4170,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
         self._update_cfg_dependent_ui()
+        self.refresh_theme_branding()
         self._refresh_hotkey_banner()
         self._refresh_clips(force=False)
         self._update_storage_warning()

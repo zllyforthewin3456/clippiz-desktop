@@ -134,6 +134,15 @@ installation; the app itself makes no network calls.
   hover/focus/selection states, restyled player stage/control bar and seek
   slider, tabbed-settings styling, styled dialogs/tooltips/scrollbars, and the
   rounded app logo in gallery/player/Settings headers.
+- **App theme folder (`theme/`)**: personalize the app from a single editable
+  folder inside the app data root (`theme/theme.json` plus optional image
+  files). Set `name`, `app_name`, `accent` (plus optional accent overrides),
+  `background`, `background_alt`, `surface`, `surface_alt`, `text`, custom
+  `icon` (SVG/PNG/JPG/WebP inside the folder), and `background_image`. Missing
+  or invalid values fall back safely; paths outside the theme folder are
+  rejected. **Settings → About → App theme folder** has **Open folder** and
+  **Reload theme** buttons; color/theme changes apply live and icon/app-name
+  branding refreshes in open windows.
 - **Tabbed settings window**: tabs across the top for Capture, Apps, Encoding,
   Audio, Sounds, Hotkey, Player, Storage and About instead of one long scrolling list.
   Capture source (Portal picker recommended, or direct monitor), replay buffer
@@ -544,7 +553,8 @@ src/clippiz/              application package
   maintenance.py          clip retention + low-disk-space warnings
   favorites.py            persistent favorite-clip markers (config/favorites.json)
   autostart.py            XDG login autostart entry (gui --minimized)
-  theme.py                shared near-black/dark-blue palette + logo widget
+  theme.py                shared default palette + dynamic app-theme loader/CSS + logo widget
+  theme_config.py         user theme folder loader, color helpers, validation
   assets/clippiz.svg      app logo used in headers
   assets/sounds/          bundled WAV samples (chime, pop, success)
 vendor/usr/bin/           vendored gpu-screen-recorder 6.2.4 + helpers + man pages
@@ -559,6 +569,7 @@ logs/                     daemon.log, gsr.log, gui.log, ffplay.log, test logs
 cache/thumbs/             generated clip thumbnails
 cache/share/              private converted MP4 copies for clipboard sharing
 cache/xdg/                XDG cache/config redirected for gsr
+theme/                    app theme folder (theme.json, README, custom icon/background)
 tests/                    unittest suite; artifacts go under tests/tmp/
 docs/                     architecture and development notes
 bugs/                     known issues and workarounds
@@ -629,6 +640,10 @@ cd /path/to/clippiz-source-checkout
   under isolated `dbus-run-session` buses; `test_library.py` checks category
   validation, create/move/collision behavior, color/icon metadata
   persistence/rename/delete, sound files/config and sound-player spawning;
+  `test_theme_config.py` covers theme palette defaults/derivation, invalid-value
+  fallbacks, path-traversal/symlink rejection, and folder template creation;
+  `test_theme_ui.py` launches the gallery with a custom color/name/icon theme,
+  opens Settings, edits theme.json, and verifies live reload.
   `test_library_ui.py` exercises category sections/filters, styled headers/badges,
   filtering, moving clips, drag payload/drop handling,
   style/new-category/move dialogs, metadata preservation, and the share
