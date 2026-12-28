@@ -198,6 +198,24 @@ window.app-window spinbutton:focus-within {
     border-color: #4b8dd4;
     box-shadow: 0 0 0 2px rgba(75, 141, 212, 0.22);
 }
+window.app-window popover,
+window.app-window popover.background,
+window.app-window popover.menu {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+window.app-window popover > contents {
+    background-color: #101923;
+    border: 1px solid #263b55;
+    border-radius: 14px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
+    padding: 6px;
+}
+window.app-window popover > arrow {
+    background-color: #101923;
+    border: none;
+}
 window.app-window popover list,
 window.app-window popover row {
     border-radius: 8px;
