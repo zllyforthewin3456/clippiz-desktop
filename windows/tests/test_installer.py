@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import struct
+import unittest
+from pathlib import Path
+
+WINDOWS_DIR = Path(__file__).resolve().parents[1]
+ROOT = WINDOWS_DIR.parent
+
+
+class WindowsInstallerTests(unittest.TestCase):
+    def test_install_script_has_expected_auto_setup_steps(self) -> None:
+        script = (WINDOWS_DIR / "install.ps1").read_text(encoding="utf-8")
+        # Keep Windows PowerShell 5.1 safe without BOM/encoding surprises.
+        script.encode("ascii")
+        for needle in (
+            "Python.Python.3.12",
+            "OBSProject.OBSStudio",
+            "Gyan.FFmpeg",
+            "-m venv",
+            "pip install -r",
+            "PySide6",
+            "websocket",
+            "Clippiz.lnk",
+            "Clippiz Tray.lnk",
+            "--minimized",
+            "Programs\\Clippiz",
+            "Videos\\Clippiz",
+            "# __CLIPPIZ_EMBEDDED_PAYLOAD__",
+            "FromBase64String",
+            "StartWithWindows",
+            "NoObs",
+            "NoFfmpeg",
+            "NoLaunch",
+            "winget",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, script)
+        self.assertEqual(script.count("# __CLIPPIZ_EMBEDDED_PAYLOAD__"), 1)
+
+    def test_double_click_cmd_launches_installer(self) -> None:
+        cmd = (WINDOWS_DIR / "install.cmd").read_text(encoding="utf-8")
+        self.assertIn("powershell.exe -NoProfile -ExecutionPolicy Bypass", cmd)
+        self.assertIn("install.ps1", cmd)
+        self.assertIn("pause", cmd)
+
+    def test_installer_builder_embeds_all_runtime_files(self) -> None:
+        builder = (WINDOWS_DIR / "build_installer.ps1").read_text(
+            encoding="utf-8"
+        )
+        for needle in (
+            "__CLIPPIZ_EMBEDDED_PAYLOAD__",
+            "clippiz_win",
+            "run_clippiz.py",
+            "requirements.txt",
+            "__init__.py",
+            "categories.py",
+            "paths.py",
+            "src\\clippiz\\assets",
+            "Compress-Archive",
+            "ToBase64String",
+            "ps2exe",
+            "Invoke-PS2EXE",
+            "ClippizInstaller.exe",
+            "ClippizInstaller.ps1",
+            "ClippizInstaller.cmd",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, builder)
+        # auto-category module is inside clippiz_win and copied recursively.
+        self.assertTrue((WINDOWS_DIR / "clippiz_win" / "auto_category.py").is_file())
+
+    def test_icon_is_valid_multi_size_ico(self) -> None:
+        ico = (WINDOWS_DIR / "clippiz.ico").read_bytes()
+        reserved, image_type, count = struct.unpack_from("<HHH", ico, 0)
+        self.assertEqual((reserved, image_type), (0, 1))
+        self.assertGreaterEqual(count, 4)
+        sizes = []
+        for index in range(count):
+            width, height, _colors, _reserved, _planes, _bpp, length, offset = (
+                struct.unpack_from("<BBBBHHII", ico, 6 + index * 16)
+            )
+            sizes.append(256 if width == 0 else width)
+            self.assertEqual(height, width)
+            self.assertEqual(length, len(ico[offset : offset + length]))
+            self.assertTrue(ico[offset : offset + 8] == b"\x89PNG\r\n\x1a\n")
+        self.assertIn(16, sizes)
+        self.assertIn(256, sizes)
+
+    def test_exe_build_uses_shared_icon(self) -> None:
+        build = (WINDOWS_DIR / "build_windows.ps1").read_text(encoding="utf-8")
+        self.assertIn("clippiz.ico", build)
+        self.assertIn("--icon", build)
+
+
+if __name__ == "__main__":
+    unittest.main()

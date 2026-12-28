@@ -40,6 +40,57 @@ Clippiz can start OBS automatically (with `--minimize-to-tray`) if it is not
 running and `auto_launch_obs` is enabled. It searches common install paths or
 the optional OBS executable path in Settings.
 
+## One-step installer (recommended)
+
+On Windows, copy the Clippiz folder there and double-click:
+
+```text
+windows\install.cmd
+```
+
+It runs `windows\install.ps1`, which:
+
+1. Installs missing **Python 3.12**, **OBS Studio**, and **FFmpeg** through
+   winget (approve any Windows UAC prompts it shows).
+2. Copies Clippiz into `%LOCALAPPDATA%\Programs\Clippiz` (your clips/config
+   stay in `Videos\Clippiz` and `%LOCALAPPDATA%\Clippiz`).
+3. Creates a private `.venv` and installs PySide6, websocket-client and pip.
+4. Creates Desktop, Start Menu, and tray-launch shortcuts using the Clippiz
+   icon, creates `Videos\Clippiz`, and launches Clippiz.
+
+Options when running from PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\install.ps1
+powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoObs -NoFfmpeg
+powershell -ExecutionPolicy Bypass -File windows\install.ps1 -StartWithWindows
+powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoLaunch -NoDesktopShortcut
+```
+
+It needs internet access for winget/pip and the built-in Windows **winget**
+(App Installer). The installer does not modify OBS internals: after install,
+enable OBS's WebSocket server and Replay Buffer once (steps below).
+
+### Build a single installer EXE
+
+To create a single file you can copy to another Windows PC:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\build_installer.ps1
+```
+
+This embeds the current Clippiz Windows files into the install script and uses
+`ps2exe` (auto-installed from PowerShell Gallery if needed) to produce:
+
+```text
+dist\windows\ClippizInstaller.exe
+```
+
+The generated EXE is standalone for the app files, but the target PC still
+needs internet access for winget/pip. `dist\windows\ClippizInstaller.ps1` and
+`ClippizInstaller.cmd` are left alongside as fallbacks if you prefer not to use
+the EXE. The installer is not code-signed yet, so SmartScreen may warn.
+
 ## Run from source
 
 PowerShell:
@@ -74,8 +125,10 @@ powershell -ExecutionPolicy Bypass -File windows\build_windows.ps1
 ```
 
 This uses PyInstaller to create `dist\windows\Clippiz.exe`. The executable is
-windowed (no console) and bundles the Clippiz SVG/sounds and shared category
-logic. OBS Studio is still required on the target machine.
+windowed (no console), uses `windows\clippiz.ico`, and bundles the Clippiz
+SVG/sounds and shared category logic. OBS Studio is still required on the
+target machine. For the one-step installer that also sets up Python/OBS/
+FFmpeg and shortcuts, use `windows\install.cmd` or `build_installer.ps1` above.
 
 ## Data and configuration
 

@@ -12,6 +12,12 @@ $BuildDir = Join-Path $Root "dist\windows"
 $WorkDir = Join-Path $WindowsDir "build"
 $SpecDir = Join-Path $WindowsDir "build"
 
+$IconPath = Join-Path $WindowsDir "clippiz.ico"
+$IconArgs = @()
+if (Test-Path $IconPath) {
+    $IconArgs = @("--icon", $IconPath)
+}
+
 python -m PyInstaller `
     --noconfirm `
     --clean `
@@ -26,6 +32,7 @@ python -m PyInstaller `
     --hidden-import "clippiz.categories" `
     --hidden-import "clippiz.paths" `
     --add-data "$(Join-Path $Root 'src\clippiz\assets');assets" `
+    @IconArgs `
     (Join-Path $WindowsDir "run_clippiz.py")
 
 Write-Host "Built: $BuildDir\Clippiz.exe"
