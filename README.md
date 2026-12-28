@@ -86,16 +86,19 @@ installation; the app itself makes no network calls.
   previews fade in when ready, and hover/focus states give lightweight
   feedback.
 - **Clip categories**: create categories from the gallery (with optional color
-  and icon), filter with All clips / Uncategorized / category chips, and use
-  **Move** on any clip card or **drag a clip thumbnail onto a category chip**
-  (or Uncategorized) to move it. Dragging a selected card moves all selected
-  clips. Color/icon styles are stored in `config/category_meta.json`, shown on
-  chips and clip badges, editable via the **Style** button, and preserved
-  through rename (removed with the category on delete). Selecting a category
-  reveals **Style**, **Rename**, and **Delete** actions; deleting moves any
-  clips inside to Uncategorized instead of deleting them. Category folders
-  live under `clips/`; name collisions get a ` (2)` suffix and never overwrite
-  a clip.
+  and icon), filter with the top **All clips / Uncategorized / ★ Favorites /
+  category chips**, and browse clips grouped into category sections in the grid
+  with a small white title bar showing each category name and count. Clicking a
+  specific category chip shows only clips from that category. Use **Move** on
+  any clip card or **drag a clip thumbnail onto a category chip or section
+  header** to move it. Dragging a selected card moves all selected clips.
+  Color/icon styles are stored in `config/category_meta.json`, shown on chips,
+  section headers, cards and clip badges, editable via the **Style** button,
+  and preserved through rename (removed with the category on delete).
+  Selecting a category reveals **Style**, **Rename**, and **Delete** actions
+  next to **New category**; deleting moves any clips inside to Uncategorized
+  instead of deleting them. Category folders live under `clips/`; name
+  collisions get a ` (2)` suffix and never overwrite a clip.
 - **Per-app intelligence**: reads the focused niri window (`is_focused`) when
   saving. **Auto-categorize clips by app is on by default**: each clip is
   placed in a category automatically created for the focused game/app (e.g.
@@ -370,7 +373,7 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
   deselect. Search, sort and the selected category/filter persist across app
   launches. Search and sort only change the visible view.
 - **Favorites and clip context menu**: click the ★/☆ button on a clip card to
-  add/remove a favorite and use the **★ Favorites** chip to filter; favorites
+  add/remove a favorite and use the **★ Favorites** filter; favorites
   are stored privately in `config/favorites.json` and survive moves/renames.
   Right-click a clip card for **Play**, **Share (copy MP4 to paste)**,
   **Open in folder**, **Copy path**, **Rename…**, **Add/Remove favorite**,
@@ -383,13 +386,15 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
   remembered across opens. **Move** (folder icon) moves a clip into a category; **folder** opens
   `clips/`; trash icon deletes after confirmation. Cards show duration, file
   size, date, filename and a category badge when categorized.
-- **Categories**: use the **All clips**, **Uncategorized**, and category chips
-  above the grid to filter; **New category** creates a folder under `clips/`.
-  The move dialog lists Uncategorized and every category, plus **New
-  category…** to create one and move the clip into it in a single step. Select
-  a category chip to show **Rename** and **Delete** next to **New category**;
-  deleting a category asks for confirmation and moves its clips to
-  Uncategorized (clips are not deleted).
+- **Categories**: use the chip row above the grid (All clips / Uncategorized /
+  ★ Favorites / each category) to filter; selecting a category shows only its
+  clips. The grid groups clips under category sections headed by a small white
+  bar with the category name and clip count. **New category** creates a folder
+  under `clips/`. The move dialog lists Uncategorized and every category, plus
+  **New category…** to create one and move the clip into it in a single step.
+  Select a category (or click its section header) to show **Style**, **Rename**
+  and **Delete** next to **New category**; deleting a category asks for
+  confirmation and moves its clips to Uncategorized (clips are not deleted).
 - **Clip-saved sound**: after each successful save, the daemon plays the sound
   selected in **Settings → Sounds** (Chime, Pop, Success, Custom MP3/audio
   file, or Off), so it works for the Save Clip button, CLI, and niri hotkey
@@ -637,7 +642,7 @@ cd /path/to/clippiz-source-checkout
   under isolated `dbus-run-session` buses; `test_library.py` checks category
   validation, create/move/collision behavior, color/icon metadata
   persistence/rename/delete, sound files/config and sound-player spawning;
-  `test_library_ui.py` exercises category chips, styled chips/badges,
+  `test_library_ui.py` exercises category sections/filters, styled headers/badges,
   filtering, moving clips, drag payload/drop handling,
   style/new-category/move dialogs, metadata preservation, and the share
   button/clipboard MIME payloads under Xvfb; `test_share.py` checks MP4

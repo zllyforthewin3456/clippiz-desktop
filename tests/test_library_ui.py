@@ -67,6 +67,12 @@ def find_chip(win, category):
         child = child.get_next_sibling()
     return None
 
+def section_titles(win):
+    return {
+        category: header._section_title.get_label()
+        for category, header in win._section_headers.items()
+    }
+
 def after_boot():
     try:
         win = app.window
@@ -77,6 +83,10 @@ def after_boot():
             fail("missing All clips chip")
         if not any(l.startswith("Uncategorized") for l in labels):
             fail("missing Uncategorized chip")
+        if section_titles(win).get("") != "Uncategorized":
+            fail("initial clips should be in an Uncategorized section")
+        if win._section_headers.get("") is None:
+            fail("Uncategorized section header missing")
 
         categories.create_category("Funny", paths.CLIPS_DIR)
         win._refresh_clips(force=True)
@@ -87,21 +97,13 @@ def after_boot():
         if "Funny" not in win._categories:
             fail("created category not detected")
 
-        # Category color/icon style persists and appears on chip + badge.
+        # Category color/icon style persists and appears on section header + badge.
         ok_style, err_style = win._save_category_style("Funny", "green", "game")
         if not ok_style:
             fail("category style failed: %s" % err_style)
         win._refresh_clips(force=True)
         if win._category_meta.get("Funny", {}).get("color") != "green":
             fail("category style not loaded into gallery")
-        funny_chip = find_chip(win, "Funny")
-        if funny_chip is None:
-            fail("styled category chip missing")
-        else:
-            icon_box = funny_chip.get_child()
-            icon = icon_box.get_first_child() if icon_box is not None else None
-            if icon is None or not icon.has_css_class("cat-fg-green"):
-                fail("category chip icon color class missing")
 
         # Share button copies the MP4 file URI payloads to the clipboard.
         first_card = next(iter(win._cards_by_key.values()))
@@ -130,6 +132,14 @@ def after_boot():
             fail("category badge missing on card")
         elif not card.category_badge.has_css_class("cat-bg-green"):
             fail("category badge style class missing")
+        funny_header = win._section_headers.get("Funny")
+        if funny_header is None:
+            fail("Funny category section header missing")
+        else:
+            if funny_header._section_title.get_label() != "Funny":
+                fail("Funny section title wrong")
+            if not funny_header._section_icon.has_css_class("cat-fg-green"):
+                fail("category section icon style class missing")
 
         # Style dialog opens for the selected category.
         win._select_category("Funny")
@@ -164,13 +174,12 @@ def after_boot():
             fail("drop handler accepted malformed payload")
         if win._handle_clip_drop("../escape", payload):
             fail("drop handler accepted an unknown category")
-        # Drop target controller is attached to category/Uncategorized chips.
-        target_category_chip = find_chip(win, "")
-        target_funny_chip = find_chip(win, "Funny")
-        if target_category_chip is None or target_funny_chip is None:
-            fail("drop-target chips missing")
+        # Drop target controller is attached to each category section header.
+        drop_header = win._section_headers.get("DropTarget")
+        if drop_header is None:
+            fail("DropTarget section header missing")
         else:
-            controllers = target_funny_chip.observe_controllers()
+            controllers = drop_header.observe_controllers()
             found_drop = False
             n_controllers = controllers.get_n_items()
             for idx in range(n_controllers):
@@ -178,9 +187,25 @@ def after_boot():
                     found_drop = True
                     break
             if not found_drop:
-                fail("category chip is missing a drop target")
+                fail("category section header is missing a drop target")
         if not win._move_clip_to(win._all_clips[0], "Funny"):
             fail("could not move clip back to Funny after drop test")
+        funny_chip = find_chip(win, "Funny")
+        if funny_chip is None:
+            fail("Funny category chip missing")
+        else:
+            funny_chip.emit("clicked")
+            if win._active_category != "Funny":
+                fail("clicking Funny chip did not activate filter")
+            if len(win._clips) != 1 or win._clips[0].category != "Funny":
+                fail("Funny chip did not show only Funny clips")
+            if set(win._section_headers) != {"Funny"}:
+                fail("Funny filter should show only the Funny section")
+            all_chip = find_chip(win, gallery.ALL_CATEGORY)
+            if all_chip is None:
+                fail("All clips chip missing")
+            else:
+                all_chip.emit("clicked")
 
         win._select_category("Funny")
         if len(win._clips) != 1 or win._clips[0].category != "Funny":
