@@ -35,6 +35,13 @@ class WindowsInstallerTests(unittest.TestCase):
             "InstallObs",
             "NoFfmpeg",
             "NoLaunch",
+            "safe_fs.py",
+            "trim.py",
+            "%~dp0.venv\\Scripts\\pythonw.exe",
+            "%~dp0app\\windows\\run_clippiz.py",
+            "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            "New-ItemProperty",
+            "Remove-Item -LiteralPath $legacyStartup",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, script)
@@ -46,6 +53,13 @@ class WindowsInstallerTests(unittest.TestCase):
         self.assertNotIn("Install-WingetPackage", script)
         self.assertNotIn("Get-WingetPath", script)
         self.assertNotIn("--id", script)
+        # Batch launchers use %~dp0 so ASCII content never encodes install paths.
+        self.assertIn("setlocal`r`nstart", script)
+        self.assertIn("%~dp0", script)
+        # StartWithWindows uses the same HKCU Run mechanism as Settings.
+        self.assertNotIn(
+            "New-ClippizShortcut -LinkPath (Join-Path $startup", script
+        )
 
     def test_double_click_cmd_launches_installer(self) -> None:
         cmd = (WINDOWS_DIR / "install.cmd").read_text(encoding="utf-8")
@@ -65,6 +79,8 @@ class WindowsInstallerTests(unittest.TestCase):
             "__init__.py",
             "categories.py",
             "paths.py",
+            "safe_fs.py",
+            "trim.py",
             "src\\clippiz\\assets",
             "Compress-Archive",
             "ToBase64String",

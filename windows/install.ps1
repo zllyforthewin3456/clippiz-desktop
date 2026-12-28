@@ -35,7 +35,8 @@
     Do not launch Clippiz after installation.
 
 .PARAMETER StartWithWindows
-    Also create a Startup shortcut that launches Clippiz minimized to tray.
+    Also enable per-user Start with Windows (HKCU Run entry) so Clippiz
+    launches minimized to the tray and can be toggled from Settings.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File windows\install.ps1
@@ -560,6 +561,8 @@ try {
         (Join-Path $SourceRoot "src\clippiz\__init__.py"),
         (Join-Path $SourceRoot "src\clippiz\categories.py"),
         (Join-Path $SourceRoot "src\clippiz\paths.py"),
+        (Join-Path $SourceRoot "src\clippiz\safe_fs.py"),
+        (Join-Path $SourceRoot "src\clippiz\trim.py"),
         (Join-Path $SourceRoot "src\clippiz\assets")
     )
     foreach ($path in $required) {
@@ -579,7 +582,7 @@ try {
     if (Test-Path -LiteralPath $winReadme) {
         Copy-Item -LiteralPath $winReadme -Destination (Join-Path $AppDir "windows\README.md") -Force
     }
-    foreach ($name in @("__init__.py", "categories.py", "paths.py")) {
+    foreach ($name in @("__init__.py", "categories.py", "paths.py", "safe_fs.py", "trim.py")) {
         Copy-Item -LiteralPath (Join-Path $SourceRoot "src\clippiz\$name") -Destination (Join-Path $AppDir "src\clippiz\$name") -Force
     }
     Copy-Item -LiteralPath (Join-Path $SourceRoot "src\clippiz\assets") -Destination (Join-Path $AppDir "src\clippiz\assets") -Recurse -Force
@@ -637,11 +640,12 @@ try {
     $workingDir = Split-Path -Parent $RunScript
     $runArgs = '"' + $RunScript + '"'
 
-    # Double-click/CLI helper launchers inside the install folder.
-    $cmdEscape = { param($value) $value.Replace("%", "%%") }
-    $guiLauncher = "@echo off`r`nstart `"`" `"$(& $cmdEscape $VenvPythonw)`" `"$(& $cmdEscape $RunScript)`" %*`r`n"
+    # Double-click/CLI helper launchers inside the install folder. These use
+    # paths relative to the installer folder (%~dp0) so the ASCII batch files
+    # stay valid even when the install path contains non-ASCII characters.
+    $guiLauncher = "@echo off`r`nsetlocal`r`nstart `"`" `"%~dp0.venv\Scripts\pythonw.exe`" `"%~dp0app\windows\run_clippiz.py`" %*`r`n"
     Set-Content -LiteralPath (Join-Path $InstallDir "Clippiz.cmd") -Value $guiLauncher -Encoding ASCII
-    $cliLauncher = "@echo off`r`n`"$(& $cmdEscape $VenvPython)`" `"$(& $cmdEscape $RunScript)`" %*`r`n"
+    $cliLauncher = "@echo off`r`nsetlocal`r`n`"%~dp0.venv\Scripts\python.exe`" `"%~dp0app\windows\run_clippiz.py`" %*`r`n"
     Set-Content -LiteralPath (Join-Path $InstallDir "ClippizCLI.cmd") -Value $cliLauncher -Encoding ASCII
 
     if (-not $NoStartMenuShortcut) {
@@ -658,9 +662,19 @@ try {
         }
     }
     if ($StartWithWindows) {
-        $startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
-        New-ClippizShortcut -LinkPath (Join-Path $startup "Clippiz.lnk") -TargetPath $VenvPythonw -Arguments ($runArgs + " --minimized") -WorkingDirectory $workingDir -IconPath $IconPath
-        Write-Ok "Startup shortcut created (starts minimized in the tray)"
+        $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+        if (-not (Test-Path -LiteralPath $runKey)) {
+            New-Item -Path $runKey -Force | Out-Null
+        }
+        $startupCommand = '"' + $VenvPythonw + '" "' + $RunScript + '" --minimized'
+        New-ItemProperty -Path $runKey -Name "Clippiz" -Value $startupCommand -PropertyType String -Force | Out-Null
+        # Remove any legacy Startup-folder shortcut so Settings and -StartWithWindows
+        # use the same HKCU Run mechanism (and unchecking Settings disables it).
+        $legacyStartup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\Clippiz.lnk"
+        if (Test-Path -LiteralPath $legacyStartup) {
+            Remove-Item -LiteralPath $legacyStartup -Force -ErrorAction SilentlyContinue
+        }
+        Write-Ok "Start with Windows enabled (starts minimized in the tray)"
     }
 
     $clipsDir = Join-Path $env:USERPROFILE "Videos\Clippiz"

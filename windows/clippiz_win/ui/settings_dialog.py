@@ -42,6 +42,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Clippiz Settings")
         self.setMinimumWidth(600)
+        self._base_cfg = deepcopy(cfg)
         self._result = deepcopy(cfg)
 
         layout = QVBoxLayout(self)
@@ -140,6 +141,37 @@ class SettingsDialog(QDialog):
             "Clips folder:",
             self._path_row(self._clips_dir, self._browse_clips),
         )
+
+        self._retention_days = QSpinBox(self)
+        self._retention_days.setRange(0, 3650)
+        self._retention_days.setSuffix(" days")
+        self._retention_days.setSpecialValueText("Forever")
+        self._retention_days.setValue(int(cfg.get("retention_days") or 0))
+        self._retention_days.setToolTip(
+            "Delete saved clips older than this many days (0 = keep forever)."
+        )
+        form.addRow("Keep clips for:", self._retention_days)
+
+        self._max_clips = QSpinBox(self)
+        self._max_clips.setRange(0, 100000)
+        self._max_clips.setSpecialValueText("Unlimited")
+        self._max_clips.setValue(int(cfg.get("max_clips") or 0))
+        self._max_clips.setToolTip(
+            "Keep at most this many clips, deleting the oldest first "
+            "(0 = unlimited)."
+        )
+        form.addRow("Maximum clips:", self._max_clips)
+
+        self._min_free_space = QSpinBox(self)
+        self._min_free_space.setRange(0, 100000)
+        self._min_free_space.setSuffix(" GB")
+        self._min_free_space.setSpecialValueText("Off")
+        self._min_free_space.setValue(int(cfg.get("min_free_space_gb") or 0))
+        self._min_free_space.setToolTip(
+            "Show a low-disk warning in the gallery below this free space "
+            "(0 = no warning)."
+        )
+        form.addRow("Low-disk warning below:", self._min_free_space)
 
         self._hotkey = QLineEdit(str(cfg.get("hotkey") or "Ctrl+Shift+S"), self)
         self._hotkey.setPlaceholderText("Ctrl+Shift+S")
@@ -299,25 +331,31 @@ class SettingsDialog(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, "Clippiz", f"Invalid hotkey: {exc}")
             return
-        raw = {
-            "capture_engine": self._engine.currentData(),
-            "buffer_seconds": self._buffer_seconds.value(),
-            "capture_fps": self._capture_fps.value(),
-            "capture_bitrate_kbps": self._capture_bitrate.value(),
-            "capture_audio_device": self._audio_device.currentText(),
-            "capture_mic_device": self._mic_device.currentText(),
-            "obs_host": self._host.text(),
-            "obs_port": self._port.value(),
-            "obs_password": self._password.text(),
-            "auto_launch_obs": self._auto_launch.isChecked(),
-            "obs_path": self._obs_path.text(),
-            "clips_dir": self._clips_dir.text(),
-            "hotkey": hotkey,
-            "auto_categorize": self._auto_categorize.isChecked(),
-            "start_with_windows": self._start_with_windows.isChecked(),
-            "save_sound": sound,
-            "save_sound_file": self._sound_file.text(),
-        }
+        raw = dict(self._base_cfg)
+        raw.update(
+            {
+                "capture_engine": self._engine.currentData(),
+                "buffer_seconds": self._buffer_seconds.value(),
+                "capture_fps": self._capture_fps.value(),
+                "capture_bitrate_kbps": self._capture_bitrate.value(),
+                "capture_audio_device": self._audio_device.currentText(),
+                "capture_mic_device": self._mic_device.currentText(),
+                "obs_host": self._host.text(),
+                "obs_port": self._port.value(),
+                "obs_password": self._password.text(),
+                "auto_launch_obs": self._auto_launch.isChecked(),
+                "obs_path": self._obs_path.text(),
+                "clips_dir": self._clips_dir.text(),
+                "retention_days": self._retention_days.value(),
+                "max_clips": self._max_clips.value(),
+                "min_free_space_gb": self._min_free_space.value(),
+                "hotkey": hotkey,
+                "auto_categorize": self._auto_categorize.isChecked(),
+                "start_with_windows": self._start_with_windows.isChecked(),
+                "save_sound": sound,
+                "save_sound_file": self._sound_file.text(),
+            }
+        )
         self._result = config.normalize_config(raw)
         self.accept()
 

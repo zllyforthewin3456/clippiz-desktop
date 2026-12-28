@@ -88,6 +88,54 @@ class ConfigTests(unittest.TestCase):
         bad_hotkey = config.normalize_config({"hotkey": "not a hotkey"})
         self.assertEqual(bad_hotkey["hotkey"], "Ctrl+Shift+S")
 
+        self.assertEqual(cfg["gallery_search"], "")
+        self.assertEqual(cfg["gallery_sort"], "newest")
+        self.assertEqual(cfg["gallery_filter"], "__all__")
+        self.assertEqual(cfg["retention_days"], 0)
+        self.assertEqual(cfg["max_clips"], 0)
+        self.assertEqual(cfg["min_free_space_gb"], 1)
+
+        gallery = config.normalize_config(
+            {
+                "gallery_search": "  clutch " + "x" * 300,
+                "gallery_sort": "name_desc",
+                "gallery_filter": "__favorites__",
+                "retention_days": "99999",
+                "max_clips": -4,
+                "min_free_space_gb": 4,
+            }
+        )
+        self.assertEqual(len(gallery["gallery_search"]), 200)
+        self.assertTrue(gallery["gallery_search"].startswith("clutch"))
+        self.assertEqual(gallery["gallery_sort"], "name_desc")
+        self.assertEqual(gallery["gallery_filter"], "__favorites__")
+        self.assertEqual(gallery["retention_days"], 3650)
+        self.assertEqual(gallery["max_clips"], 0)
+        self.assertEqual(gallery["min_free_space_gb"], 4)
+        bad_gallery = config.normalize_config(
+            {
+                "gallery_search": 42,
+                "gallery_sort": "nonsense",
+                "gallery_filter": "__secret__",
+            }
+        )
+        self.assertEqual(bad_gallery["gallery_search"], "")
+        self.assertEqual(bad_gallery["gallery_sort"], "newest")
+        self.assertEqual(bad_gallery["gallery_filter"], "__all__")
+        category_filter = config.normalize_config(
+            {"gallery_filter": "  Funny  "}
+        )
+        self.assertEqual(category_filter["gallery_filter"], "Funny")
+
+    def test_invalid_utf8_config_recovers_to_defaults(self) -> None:
+        path = self.dir / "config.json"
+        path.write_bytes(b'{"obs_host": "\xff\xfe"}')
+        loaded = config.load_config(path)
+        self.assertEqual(loaded["obs_host"], "127.0.0.1")
+        backups = list(self.dir.glob("config.broken-*.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertFalse(path.exists())
+
     def test_save_load_and_corrupt_backup(self) -> None:
         path = self.dir / "config.json"
         saved = config.save_config(

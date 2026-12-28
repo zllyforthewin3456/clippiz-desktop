@@ -194,6 +194,30 @@ def open_path(path: Path) -> None:
     )
 
 
+def reveal_path(path: Path) -> None:
+    """Open a file's folder in Explorer with the file selected (or open folder)."""
+    target = Path(path)
+    if target.is_file():
+        parent = target.parent
+    else:
+        parent = target if target.is_dir() else target.parent
+    if not IS_WINDOWS:
+        open_path(parent)
+        return
+    if parent.exists() and target.exists():
+        try:
+            subprocess.Popen(
+                ["explorer.exe", f"/select,{target}"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        except OSError:
+            pass
+    os.startfile(str(parent))  # type: ignore[attr-defined]
+
+
 def find_obs_executable(configured: str = "") -> Path | None:
     """Find obs64.exe from an explicit path, PATH, or common install folders."""
     raw = (configured or "").strip()
@@ -387,6 +411,31 @@ def build_startup_command() -> str:
     return f'"{executable}" "{script}" --minimized'
 
 
+def startup_shortcut_paths() -> list[Path]:
+    """Legacy Startup-folder launchers created by older installers."""
+    appdata = os.environ.get("APPDATA", "").strip()
+    if not appdata:
+        return []
+    startup = (
+        Path(appdata)
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "Startup"
+    )
+    return [startup / "Clippiz.lnk", startup / "Clippiz Tray.lnk"]
+
+
+def remove_legacy_startup_shortcuts() -> None:
+    for path in startup_shortcut_paths():
+        try:
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+        except OSError:
+            pass
+
+
 def apply_start_with_windows(enabled: bool, command: str | None = None) -> bool:
     """Enable/disable Clippiz in the current user's Windows Run registry key."""
     if not IS_WINDOWS:
@@ -409,6 +458,10 @@ def apply_start_with_windows(enabled: bool, command: str | None = None) -> bool:
                 winreg.DeleteValue(key, value_name)
         except FileNotFoundError:
             pass
+    # Keep one mechanism: drop any Startup-folder shortcuts from older
+    # installers both when enabling and disabling (unchecking Settings must
+    # remove the installer-created startup entry too).
+    remove_legacy_startup_shortcuts()
     return bool(enabled)
 
 

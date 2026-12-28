@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import io
+import os
+import socket
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from multiprocessing.connection import AuthenticationError, Client
 from pathlib import Path
 from unittest import mock
 
@@ -99,6 +103,126 @@ class InstanceTests(unittest.TestCase):
             {"cmd": "ping"}, timeout=2.0, data_dir=self.data
         )
         self.assertEqual(response, {"ok": True})
+
+    def test_bad_auth_malformed_and_oversized_clients_keep_server_alive(self) -> None:
+        handler = _RecordingHandler()
+        self.start_server(handler)
+        address = instance.instance_address(self.data)
+
+        # Wrong authkey must fail on the client without killing the listener.
+        with self.assertRaises((AuthenticationError, OSError, EOFError)):
+            bad = Client(address, family=instance._family(), authkey=b"x" * 32)
+            bad.close()
+
+        # A raw client that connects and immediately closes must be ignored.
+        if os.name == "nt":
+            try:
+                with open(address, "wb", buffering=0):
+                    pass
+            except OSError:
+                pass
+        else:
+            raw = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                raw.connect(address)
+            finally:
+                raw.close()
+
+        oversized_message = {
+            "cmd": "echo",
+            "blob": "x" * (instance._MAX_MESSAGE_BYTES + 100),
+        }
+        with self.assertRaises(instance.InstanceProtocolError) as ctx:
+            instance.request_existing(
+                oversized_message, timeout=0.5, data_dir=self.data
+            )
+        self.assertIn("too large", str(ctx.exception))
+        # The server must also reject an oversized request sent directly.
+        key = instance._read_key(self.data.resolve())
+        direct = Client(address, family=instance._family(), authkey=key)
+        try:
+            direct.send(oversized_message)
+            direct_reply = direct.recv()
+        finally:
+            direct.close()
+        self.assertFalse(direct_reply["ok"])
+        self.assertIn("too large", direct_reply["error"])
+
+        # Wait briefly for the server to process the bad clients, then verify
+        # normal requests still work.
+        time.sleep(0.05)
+        self.assertEqual(
+            instance.request_existing(
+                {"cmd": "ping"}, timeout=2.0, data_dir=self.data
+            ),
+            {"ok": True},
+        )
+        echoed = instance.request_existing(
+            {"cmd": "echo", "value": "ok"}, timeout=2.0, data_dir=self.data
+        )
+        self.assertEqual(echoed, {"ok": True, "echo": "ok"})
+        self.assertEqual(handler.messages[-1]["cmd"], "echo")
+
+    def test_client_handshake_is_bounded_by_timeout(self) -> None:
+        self.start_server()
+
+        def hung_client(*_args, **_kwargs):
+            time.sleep(2.0)
+            raise OSError("late failure")
+
+        started = time.monotonic()
+        with mock.patch.object(instance, "Client", side_effect=hung_client):
+            with self.assertRaises(instance.InstanceProtocolError) as ctx:
+                instance.request_existing(
+                    {"cmd": "ping"}, timeout=0.2, data_dir=self.data
+                )
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 1.2)
+        self.assertIn("Timed out", str(ctx.exception))
+        # The listener remains usable after a timed-out client.
+        self.assertEqual(
+            instance.request_existing(
+                {"cmd": "ping"}, timeout=2.0, data_dir=self.data
+            ),
+            {"ok": True},
+        )
+
+    def test_concurrent_connections_are_handled_independently(self) -> None:
+        import threading
+
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow_handler(message):
+            if message.get("cmd") == "slow":
+                started.set()
+                release.wait(2.0)
+                return {"ok": True, "slow": True}
+            return {"ok": True, "fast": True}
+
+        self.start_server(slow_handler)
+        results: list[dict] = []
+
+        def slow_call() -> None:
+            results.append(
+                instance.request_existing(
+                    {"cmd": "slow"}, timeout=3.0, data_dir=self.data
+                )
+            )
+
+        worker = threading.Thread(target=slow_call, daemon=True)
+        worker.start()
+        self.assertTrue(started.wait(2.0))
+        # A second request must not wait behind the blocked handler.
+        fast_started = time.monotonic()
+        fast = instance.request_existing(
+            {"cmd": "fast"}, timeout=1.0, data_dir=self.data
+        )
+        self.assertEqual(fast, {"ok": True, "fast": True})
+        self.assertLess(time.monotonic() - fast_started, 1.0)
+        release.set()
+        worker.join(2.0)
+        self.assertEqual(results, [{"ok": True, "slow": True}])
 
 
 class SaveCliTests(unittest.TestCase):

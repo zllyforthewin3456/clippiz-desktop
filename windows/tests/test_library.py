@@ -90,6 +90,72 @@ class LibraryTests(unittest.TestCase):
         second = library.clips_signature(self.clips)
         self.assertNotEqual(first, second)
 
+    def test_filter_sort_clips_all_modes(self) -> None:
+        a = self._clip("Alpha.mp4", data=b"a" * 10)
+        b = self._clip("beta.MKV", folder=self.clips / "Funny", data=b"b" * 30)
+        c = self._clip("Gamma.mov", data=b"c" * 20)
+        now = time.time()
+        os.utime(a, (now - 30, now - 30))
+        os.utime(b, (now - 10, now - 10))
+        os.utime(c, (now - 20, now - 20))
+        clips = library.scan_clips(self.clips)
+
+        def names(search: str, mode: str) -> list[str]:
+            return [
+                clip.name
+                for clip in library.filter_sort_clips(clips, search, mode)
+            ]
+
+        self.assertEqual(names("", "newest"), ["beta.MKV", "Gamma.mov", "Alpha.mp4"])
+        self.assertEqual(names("", "oldest"), ["Alpha.mp4", "Gamma.mov", "beta.MKV"])
+        self.assertEqual(names("", "name_asc"), ["Alpha.mp4", "beta.MKV", "Gamma.mov"])
+        self.assertEqual(names("", "name_desc"), ["Gamma.mov", "beta.MKV", "Alpha.mp4"])
+        self.assertEqual(names("", "largest"), ["beta.MKV", "Gamma.mov", "Alpha.mp4"])
+        self.assertEqual(names("", "smallest"), ["Alpha.mp4", "Gamma.mov", "beta.MKV"])
+        self.assertEqual(names("funny", "name_asc"), ["beta.MKV"])
+        self.assertEqual(names("ALPHA", "newest"), ["Alpha.mp4"])
+        self.assertEqual(names("missing", "newest"), [])
+
+    def test_rename_clip_validates_and_never_overwrites(self) -> None:
+        clip = self._clip("Replay.mp4")
+        existing = self._clip("Taken.mp4")
+        renamed = library.rename_clip(clip, "  Clutch  ", self.clips)
+        self.assertEqual(renamed, self.clips / "Clutch.mp4")
+        self.assertTrue(renamed.is_file())
+        self.assertFalse(clip.exists())
+        with self.assertRaises(FileExistsError):
+            library.rename_clip(renamed, existing.name, self.clips)
+        self.assertTrue(renamed.exists())
+        self.assertTrue(existing.exists())
+        for bad in (
+            "",
+            "..",
+            ".hidden",
+            "a/b.mp4",
+            "a\\b.mp4",
+            "bad\x00.mp4",
+            "notes.txt",
+            "CON.mp4",
+            "name.",
+            "x" * 241,
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    library.normalize_clip_filename(bad, "Replay.mp4")
+        self.assertEqual(
+            library.normalize_clip_filename("Clutch", "Replay.mp4"),
+            "Clutch.mp4",
+        )
+        self.assertEqual(
+            library.normalize_clip_filename("Clutch.MKV", "Replay.mp4"),
+            "Clutch.MKV",
+        )
+        outside = self.root / "outside.mp4"
+        outside.write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            library.rename_clip(outside, "Safe.mp4", self.clips)
+        self.assertTrue(outside.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

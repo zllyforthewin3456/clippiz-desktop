@@ -7,13 +7,15 @@ built-in capture backend to save a clip.
 
 Only the standard library is used here so CLI commands keep working without
 importing Qt. Requests are authenticated with a random key stored in the
-private app data folder; the socket carries small JSON-like dicts and never
-exposes clip contents.
+private app data folder; the socket carries small pickled dicts and never
+exposes clip contents. All client operations are bounded by a timeout so a
+stuck/dead listener can never hang the CLI or app shutdown.
 """
 from __future__ import annotations
 
 import hashlib
 import os
+import pickle
 import threading
 import time
 from multiprocessing.connection import AuthenticationError, Client, Listener
@@ -126,6 +128,15 @@ def _close_quietly(connection: Any) -> None:
         pass
 
 
+def _within_message_limit(value: object) -> bool:
+    """Reject oversized protocol dictionaries before/after unpickling."""
+    try:
+        encoded = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+    except Exception:
+        return False
+    return len(encoded) <= _MAX_MESSAGE_BYTES
+
+
 def request_existing(
     message: dict[str, Any],
     *,
@@ -134,10 +145,13 @@ def request_existing(
 ) -> dict[str, Any]:
     """Send one request to a running instance and return its response.
 
-    Raises :class:`InstanceUnavailable` when no instance is listening.
+    Raises :class:`InstanceUnavailable` when no instance is listening. The
+    whole handshake/request/response exchange is bounded by *timeout*.
     """
     if not isinstance(message, dict):
         raise InstanceProtocolError("Request must be a dictionary")
+    if not _within_message_limit(message):
+        raise InstanceProtocolError("Request is too large")
     root = _root(data_dir)
     key = _read_key(root)
     if key is None:
@@ -145,48 +159,99 @@ def request_existing(
     address = instance_address(root)
     if os.name != "nt" and not Path(address).exists():
         raise InstanceUnavailable("Clippiz is not running")
-    connection: Any = None
-    try:
+
+    timeout_s = max(0.1, float(timeout))
+    result: dict[str, Any] = {}
+    done = threading.Event()
+    cancel = threading.Event()
+
+    def exchange() -> None:
+        connection: Any = None
         try:
-            connection = Client(address, family=_family(), authkey=key)
-        except AuthenticationError as exc:
-            raise InstanceProtocolError(
-                "Could not authenticate with the running Clippiz instance"
-            ) from exc
-        except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError,
-                BrokenPipeError, EOFError) as exc:
-            raise InstanceUnavailable("Clippiz is not running") from exc
-        except OSError as exc:
-            # Windows reports a missing pipe as FileNotFoundError, while a
-            # busy/closed pipe can surface as a generic OSError.
-            raise InstanceUnavailable("Clippiz is not running") from exc
-        try:
-            connection.send(message)
-        except (AuthenticationError, OSError, EOFError) as exc:
-            raise InstanceProtocolError(
+            try:
+                connection = Client(address, family=_family(), authkey=key)
+            except AuthenticationError:
+                result["error"] = InstanceProtocolError(
+                    "Could not authenticate with the running Clippiz instance"
+                )
+                return
+            except (
+                FileNotFoundError,
+                ConnectionRefusedError,
+                ConnectionResetError,
+                BrokenPipeError,
+                EOFError,
+            ):
+                result["error"] = InstanceUnavailable("Clippiz is not running")
+                return
+            except OSError:
+                # Windows reports a missing pipe as FileNotFoundError, while a
+                # busy/closed pipe can surface as a generic OSError.
+                result["error"] = InstanceUnavailable("Clippiz is not running")
+                return
+            if cancel.is_set():
+                return
+            try:
+                connection.send(message)
+            except (AuthenticationError, OSError, EOFError) as exc:
+                result["error"] = InstanceProtocolError(
+                    f"Could not contact the running Clippiz instance: {exc}"
+                )
+                return
+            deadline = time.monotonic() + timeout_s
+            try:
+                while True:
+                    if cancel.is_set():
+                        return
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        result["error"] = InstanceProtocolError(
+                            "Timed out waiting for the running Clippiz instance"
+                        )
+                        return
+                    if connection.poll(min(0.1, remaining)):
+                        break
+                response = connection.recv()
+            except (AuthenticationError, OSError, EOFError) as exc:
+                result["error"] = InstanceProtocolError(
+                    f"The running Clippiz instance closed the connection: {exc}"
+                )
+                return
+            if not isinstance(response, dict):
+                result["error"] = InstanceProtocolError(
+                    "The running Clippiz instance sent an invalid reply"
+                )
+                return
+            if not _within_message_limit(response):
+                result["error"] = InstanceProtocolError(
+                    "The running Clippiz instance sent an oversized reply"
+                )
+                return
+            result["response"] = response
+        except Exception as exc:  # never leave the waiter without a result
+            result["error"] = InstanceProtocolError(
                 f"Could not contact the running Clippiz instance: {exc}"
-            ) from exc
-        deadline = time.monotonic() + max(0.1, float(timeout))
-        try:
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise InstanceProtocolError(
-                        "Timed out waiting for the running Clippiz instance"
-                    )
-                if connection.poll(min(0.25, remaining)):
-                    break
-            response = connection.recv()
-        except (AuthenticationError, OSError, EOFError) as exc:
-            raise InstanceProtocolError(
-                f"The running Clippiz instance closed the connection: {exc}"
-            ) from exc
-        if not isinstance(response, dict):
-            raise InstanceProtocolError("The running Clippiz instance sent an invalid reply")
-        return response
-    finally:
-        if connection is not None:
-            _close_quietly(connection)
+            )
+        finally:
+            if connection is not None:
+                _close_quietly(connection)
+            done.set()
+
+    worker = threading.Thread(
+        target=exchange, name="clippiz-ipc-client", daemon=True
+    )
+    worker.start()
+    if not done.wait(timeout_s + 0.1):
+        cancel.set()
+        raise InstanceProtocolError(
+            "Timed out contacting the running Clippiz instance"
+        )
+    if "response" in result:
+        return result["response"]
+    error = result.get("error")
+    if isinstance(error, Exception):
+        raise error
+    raise InstanceProtocolError("The running Clippiz instance did not reply")
 
 
 class InstanceServer:
@@ -234,7 +299,9 @@ class InstanceServer:
                 if socket_path.exists() or socket_path.is_symlink():
                     # Remove only a stale socket after confirming nobody serves it.
                     try:
-                        request_existing({"cmd": "ping"}, timeout=0.4, data_dir=self._root)
+                        request_existing(
+                            {"cmd": "ping"}, timeout=0.4, data_dir=self._root
+                        )
                     except InstanceUnavailable:
                         try:
                             socket_path.unlink()
@@ -260,29 +327,58 @@ class InstanceServer:
         while not self._stopping.is_set():
             try:
                 connection = listener.accept()
-            except (OSError, EOFError):
-                break
+            except (AuthenticationError, EOFError, ConnectionResetError, BrokenPipeError):
+                # Malformed/unauthenticated clients must never kill the server.
+                if self._stopping.is_set():
+                    break
+                continue
+            except OSError:
+                if self._stopping.is_set():
+                    break
+                time.sleep(0.02)
+                continue
             if self._stopping.is_set():
                 _close_quietly(connection)
                 break
+            # Handle each connection independently so a slow save request
+            # cannot block a second launch or another CLI call.
             try:
-                try:
-                    message = connection.recv()
-                except (AuthenticationError, OSError, EOFError) as exc:
-                    response: dict[str, Any] = {
-                        "ok": False,
-                        "error": f"Could not read request: {exc}",
-                    }
-                else:
-                    if self._stopping.is_set():
-                        break
-                    response = self._dispatch(message)
-                try:
-                    connection.send(response)
-                except (AuthenticationError, OSError, EOFError):
-                    pass
-            finally:
+                threading.Thread(
+                    target=self._handle_connection,
+                    args=(connection,),
+                    name="clippiz-instance-conn",
+                    daemon=True,
+                ).start()
+            except Exception:
                 _close_quietly(connection)
+
+    def _handle_connection(self, connection: Any) -> None:
+        try:
+            try:
+                message = connection.recv()
+            except AuthenticationError:
+                response: dict[str, Any] = {
+                    "ok": False,
+                    "error": "Authentication failed",
+                }
+            except (OSError, EOFError):
+                # Raw client connected and closed without sending anything.
+                return
+            else:
+                if self._stopping.is_set():
+                    return
+                if not _within_message_limit(message):
+                    response = {"ok": False, "error": "Request is too large"}
+                else:
+                    response = self._dispatch(message)
+                if not _within_message_limit(response):
+                    response = {"ok": False, "error": "Response is too large"}
+            try:
+                connection.send(response)
+            except (AuthenticationError, OSError, EOFError):
+                pass
+        finally:
+            _close_quietly(connection)
 
     def _dispatch(self, message: Any) -> dict[str, Any]:
         if not isinstance(message, dict):
@@ -308,12 +404,15 @@ class InstanceServer:
             self._stopping.set()
         if listener is None:
             return
-        # Wake a blocked accept() with one authenticated connection before
-        # closing the listener; this also works on Unix sockets.
+        # Bounded wake-up for a blocked accept(); the server sees _stopping
+        # and closes the wake connection immediately.
         if key is not None:
             try:
-                wake = Client(self._address, family=_family(), authkey=key)
-                _close_quietly(wake)
+                request_existing(
+                    {"cmd": "ping"},
+                    timeout=min(0.5, max(0.1, float(timeout) / 2.0)),
+                    data_dir=self._root,
+                )
             except Exception:
                 pass
         try:
@@ -321,7 +420,7 @@ class InstanceServer:
         except Exception:
             pass
         if thread is not None and thread is not threading.current_thread():
-            thread.join(max(0.0, float(timeout)))
+            thread.join(max(0.0, min(float(timeout), 1.0)))
         if os.name != "nt":
             try:
                 Path(self._address).unlink()

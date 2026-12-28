@@ -6,8 +6,10 @@ Windows-friendly clip scanning, metadata probing, and thumbnail extraction.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -21,12 +23,32 @@ if not getattr(sys, "frozen", False) and _SRC.is_dir() and str(_SRC) not in sys.
     sys.path.insert(0, str(_SRC))
 try:
     from clippiz import categories as _categories
+    from clippiz import safe_fs as _safe_fs
+    from clippiz import trim as _shared_trim
 except ImportError:  # pragma: no cover - helpful error only in broken bundles
     _categories = None  # type: ignore[assignment]
+    _safe_fs = None  # type: ignore[assignment]
+    _shared_trim = None  # type: ignore[assignment]
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".ts", ".m4v"}
 ALL_CATEGORIES = None
 UNCATEGORIZED = ""
+SORT_MODES = (
+    "newest",
+    "oldest",
+    "name_asc",
+    "name_desc",
+    "largest",
+    "smallest",
+)
+_RESERVED_WINDOWS_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 _metadata_cache: dict[tuple[str, int, int], Optional[float]] = {}
 
@@ -35,6 +57,18 @@ def _require_categories():
     if _categories is None:
         raise RuntimeError("Shared Clippiz categories module is unavailable")
     return _categories
+
+
+def _require_safe_fs():
+    if _safe_fs is None:
+        raise RuntimeError("Shared Clippiz safe_fs module is unavailable")
+    return _safe_fs
+
+
+def _require_trim():
+    if _shared_trim is None:
+        raise RuntimeError("Shared Clippiz trim module is unavailable")
+    return _shared_trim
 
 
 @dataclass(frozen=True)
@@ -67,7 +101,151 @@ def delete_category(name: str, clips_dir: Path) -> list[Path]:
 
 
 def move_clip(clip_path: Path, category: Optional[str], clips_dir: Path) -> Path:
-    return _require_categories().move_clip(clip_path, category, clips_dir)
+    old_path = Path(clip_path)
+    result = _require_categories().move_clip(clip_path, category, clips_dir)
+    if Path(result) != old_path:
+        forget_clip_metadata(old_path)
+    return result
+
+
+def normalize_clip_filename(new_name: object, current_name: str) -> str:
+    """Validate a renamed clip filename, preserving its video extension."""
+    if not isinstance(new_name, str):
+        raise ValueError("Clip name must be text")
+    cleaned = new_name.strip()
+    if not cleaned:
+        raise ValueError("Clip name cannot be empty")
+    if len(cleaned) > 240:
+        raise ValueError("Clip name is too long")
+    if cleaned in (".", "..") or cleaned.startswith("."):
+        raise ValueError("Clip name cannot start with a dot or be . or ..")
+    if cleaned.endswith((" ", ".")):
+        raise ValueError("Clip name cannot end with a space or dot")
+    if "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
+        raise ValueError("Clip name cannot contain / or \\")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Clip name cannot contain control characters")
+    if any(ch in '<>:"|?*' for ch in cleaned):
+        raise ValueError('Clip name cannot contain < > : " | ? *')
+    old_suffix = Path(current_name).suffix
+    if not Path(cleaned).suffix and old_suffix:
+        cleaned += old_suffix
+    suffix = Path(cleaned).suffix
+    if suffix.lower() not in VIDEO_EXTENSIONS:
+        raise ValueError(
+            "Clip name must end with " + ", ".join(sorted(VIDEO_EXTENSIONS))
+        )
+    stem = cleaned[: -len(suffix)]
+    if not stem or stem in (".", ".."):
+        raise ValueError("Clip name cannot be empty")
+    if stem.split(".", 1)[0].strip().upper() in _RESERVED_WINDOWS_NAMES:
+        raise ValueError("Clip name is reserved on Windows")
+    return cleaned
+
+
+def rename_clip(clip_path: Path, new_name: str, clips_dir: Path) -> Path:
+    """Safely rename a clip inside the clips folder without overwriting."""
+    root = Path(clips_dir).resolve()
+    source = Path(clip_path)
+    try:
+        resolved_source = source.resolve()
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {source}") from exc
+    if root not in resolved_source.parents:
+        raise ValueError("Refusing to rename a clip outside the clips folder")
+    try:
+        if source.is_symlink() or not source.is_file():
+            raise FileNotFoundError(f"Clip not found: {source}")
+        if source.parent.is_symlink():
+            raise ValueError("Clip folder cannot be a symlink")
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {source}") from exc
+    cleaned = normalize_clip_filename(new_name, source.name)
+    destination = source.with_name(cleaned)
+    if destination == source:
+        return source
+    try:
+        target = _require_safe_fs().rename_no_replace(source, cleaned)
+    except FileExistsError as exc:
+        raise FileExistsError(f'A clip named "{cleaned}" already exists here.') from exc
+    forget_clip_metadata(source)
+    return target
+
+
+def trim_clip(
+    clip_path: Path,
+    *,
+    start: float,
+    end: float,
+    duration: Optional[float] = None,
+    timeout: float = 600.0,
+    run_command=None,
+) -> Path:
+    """Trim a clip with the shared FFmpeg trim implementation."""
+    module = _require_trim()
+    runner = run_command or winutil.run_hidden
+    return module.trim_clip(
+        clip_path,
+        start=start,
+        end=end,
+        duration=duration,
+        timeout=timeout,
+        ffmpeg_finder=winutil.find_ffmpeg_executable,
+        run_command=runner,
+    )
+
+
+def trim_output_name(clip_path: Path) -> str:
+    return _require_trim().output_name(clip_path)
+
+
+def validate_trim_range(
+    start: float, end: float, duration: Optional[float] = None
+) -> tuple[float, float]:
+    return _require_trim().validate_trim_range(start, end, duration)
+
+
+def validate_clip_path(clip_path: Path, clips_dir: Path) -> Path:
+    root = Path(clips_dir).resolve()
+    source = Path(clip_path)
+    try:
+        resolved = source.resolve()
+    except OSError as exc:
+        raise FileNotFoundError(f"Clip not found: {source}") from exc
+    if root not in resolved.parents:
+        raise ValueError("Clip is outside the clips folder")
+    if source.is_symlink() or not source.is_file():
+        raise FileNotFoundError(f"Clip not found: {source}")
+    return resolved
+
+
+def filter_sort_clips(
+    clips: Iterable[Clip],
+    search: str = "",
+    sort_mode: str = "newest",
+) -> list[Clip]:
+    """Filter by clip/category name and sort using a gallery sort mode."""
+    items = list(clips)
+    query = str(search or "").strip().casefold()
+    if query:
+        items = [
+            clip
+            for clip in items
+            if query in clip.name.casefold() or query in clip.category.casefold()
+        ]
+    if sort_mode == "oldest":
+        items.sort(key=lambda clip: (clip.mtime, clip.name.casefold()))
+    elif sort_mode == "name_asc":
+        items.sort(key=lambda clip: (clip.name.casefold(), clip.category.casefold(), str(clip.path).casefold()))
+    elif sort_mode == "name_desc":
+        items.sort(key=lambda clip: (clip.name.casefold(), clip.category.casefold(), str(clip.path).casefold()), reverse=True)
+    elif sort_mode == "largest":
+        items.sort(key=lambda clip: (-clip.size, -clip.mtime, clip.name.casefold()))
+    elif sort_mode == "smallest":
+        items.sort(key=lambda clip: (clip.size, clip.mtime, clip.name.casefold()))
+    else:
+        items.sort(key=lambda clip: (-clip.mtime, clip.name.casefold()))
+    return items
 
 
 def organize_saved_clip(
@@ -252,6 +430,47 @@ def clips_signature(clips_dir: Path, category: Optional[str] = ALL_CATEGORIES) -
         return (str(root), category, tuple(items))
 
 
+def _thumbnail_target(
+    clip_path: Path, thumbs_dir: Path, width: int = 320
+) -> Optional[Path]:
+    path = Path(clip_path)
+    try:
+        st = path.stat()
+        key_data = f"{path.resolve()}|{st.st_mtime_ns}|{st.st_size}|{width}"
+    except OSError:
+        return None
+    key = hashlib.sha1(key_data.encode("utf-8")).hexdigest()
+    return Path(thumbs_dir) / f"{key}.jpg"
+
+
+def forget_clip_metadata(clip_path: Path) -> None:
+    path_key = str(Path(clip_path))
+    try:
+        resolved_key = str(Path(clip_path).resolve())
+    except OSError:
+        resolved_key = path_key
+    stale = [
+        key
+        for key in _metadata_cache
+        if key[0] in (path_key, resolved_key)
+    ]
+    for key in stale:
+        _metadata_cache.pop(key, None)
+
+
+def invalidate_clip_cache(clip_path: Path, thumbs_dir: Optional[Path] = None) -> None:
+    """Drop metadata and cached thumbnail entries for *clip_path*."""
+    path = Path(clip_path)
+    if thumbs_dir is not None:
+        target = _thumbnail_target(path, Path(thumbs_dir))
+        if target is not None:
+            try:
+                target.unlink()
+            except OSError:
+                pass
+    forget_clip_metadata(path)
+
+
 def thumbnail_path(
     clip_path: Path,
     thumbs_dir: Path,
@@ -264,9 +483,9 @@ def thumbnail_path(
         st = path.stat()
     except OSError:
         return None
-    key_data = f"{path.resolve()}|{st.st_mtime_ns}|{st.st_size}|{width}"
-    key = hashlib.sha1(key_data.encode("utf-8")).hexdigest()
-    target = Path(thumbs_dir) / f"{key}.jpg"
+    target = _thumbnail_target(path, thumbs_dir, width=width)
+    if target is None:
+        return None
     if target.is_file() and target.stat().st_size > 0:
         return target
     ffmpeg_path = winutil.find_ffmpeg_executable()
@@ -319,9 +538,13 @@ def delete_clip(clip_path: Path, clips_dir: Path) -> None:
         raise FileNotFoundError(f"Clip not found: {target}") from exc
     if resolved == root or root not in resolved.parents:
         raise ValueError("Refusing to delete a file outside the clips folder")
-    if not resolved.is_file() or resolved.suffix.lower() not in VIDEO_EXTENSIONS:
-        raise FileNotFoundError(f"Clip not found: {target}")
-    resolved.unlink()
+    if resolved.is_file() and resolved.suffix.lower() in VIDEO_EXTENSIONS:
+        if target.is_symlink():
+            raise ValueError("Refusing to delete a symlink")
+        resolved.unlink()
+        forget_clip_metadata(target)
+        return
+    raise FileNotFoundError(f"Clip not found: {target}")
 
 
 def format_duration(seconds: Optional[float]) -> str:
