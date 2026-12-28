@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT = Path(__file__).resolve().parent.parent
 if str(PROJECT / "src") not in sys.path:
@@ -43,9 +46,137 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertTrue(info["has_audio"])
         self.assertGreater(info["duration"], 2.5)
         self.assertLess(info["duration"], 4.0)
+        self.assertAlmostEqual(info["fps"], 30.0, delta=0.5)
+        self.assertEqual(info["video_codec"], "h264")
+        self.assertEqual(info["audio_codec"], "aac")
+        media_info = player.format_media_info(info)
+        self.assertIn("640×360", media_info)
+        self.assertIn("30 fps", media_info)
+        self.assertIn("H.264", media_info)
+        self.assertIn("AAC", media_info)
         self.assertEqual(player.format_clock(0), "0:00")
         self.assertEqual(player.format_clock(65), "1:05")
         self.assertEqual(player.format_clock(3661), "1:01:01")
+
+    def test_player_preferences_config_validation(self) -> None:
+        from clippiz import config
+
+        defaults = config.normalize_config({})
+        self.assertEqual(defaults["player_volume"], 100)
+        self.assertIs(defaults["player_muted"], False)
+        self.assertEqual(defaults["player_width"], config.PLAYER_DEFAULT_WIDTH)
+        self.assertEqual(defaults["player_height"], config.PLAYER_DEFAULT_HEIGHT)
+        self.assertIs(defaults["player_fullscreen"], False)
+        for key in config.PLAYER_STATE_CONFIG_KEYS:
+            self.assertNotIn(key, config.RESTART_KEYS)
+
+        cooked = config.normalize_config(
+            {
+                "player_volume": 150,
+                "player_muted": "yes",
+                "player_width": "800",
+                "player_height": 99999,
+                "player_fullscreen": "1",
+            }
+        )
+        self.assertEqual(cooked["player_volume"], 100)
+        self.assertIs(cooked["player_muted"], True)
+        self.assertEqual(cooked["player_width"], 800)
+        self.assertEqual(cooked["player_height"], config.PLAYER_MAX_HEIGHT)
+        self.assertIs(cooked["player_fullscreen"], True)
+
+        clamped = config.normalize_config(
+            {
+                "player_volume": -20,
+                "player_muted": "off",
+                "player_width": 1,
+                "player_height": 1,
+                "player_fullscreen": "nope",
+            }
+        )
+        self.assertEqual(clamped["player_volume"], 0)
+        self.assertIs(clamped["player_muted"], False)
+        self.assertEqual(clamped["player_width"], config.PLAYER_MIN_WIDTH)
+        self.assertEqual(clamped["player_height"], config.PLAYER_MIN_HEIGHT)
+        self.assertIs(clamped["player_fullscreen"], False)
+
+        invalid = config.normalize_config(
+            {"player_volume": "loud", "player_muted": None, "player_width": None}
+        )
+        self.assertEqual(invalid["player_volume"], 100)
+        self.assertIs(invalid["player_muted"], False)
+        self.assertEqual(invalid["player_width"], config.PLAYER_DEFAULT_WIDTH)
+
+    def test_playback_speed_and_volume_helpers(self) -> None:
+        from clippiz import player
+
+        self.assertEqual(player.atempo_filter(0.25), "atempo=0.5,atempo=0.5")
+        self.assertEqual(player.atempo_filter(0.5), "atempo=0.5")
+        self.assertEqual(player.atempo_filter(1.0), "atempo=1")
+        self.assertEqual(player.atempo_filter(1.5), "atempo=1.5")
+        self.assertEqual(player.atempo_filter(2.0), "atempo=2")
+        self.assertEqual(player.atempo_filter(4.0), "atempo=2,atempo=2")
+        labels = [player.format_playback_speed(speed) for speed in player.PLAYBACK_SPEEDS]
+        self.assertEqual(labels, ["0.25×", "0.5×", "1×", "1.5×", "2×"])
+        current = 1.0
+        cycle = [current]
+        for _ in range(len(player.PLAYBACK_SPEEDS)):
+            current = player.next_playback_speed(current)
+            cycle.append(current)
+        self.assertEqual(cycle, [1.0, 1.5, 2.0, 0.25, 0.5, 1.0])
+        self.assertEqual(
+            player.format_media_info(
+                {
+                    "width": 1920,
+                    "height": 1080,
+                    "fps": 59.94,
+                    "video_codec": "h264",
+                    "audio_codec": "opus",
+                }
+            ),
+            "1920×1080 · 59.94 fps · H.264 · Opus",
+        )
+
+    def test_resume_positions_are_persisted_privately(self) -> None:
+        from clippiz import player_state
+
+        config_dir = self.root / "private-config"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertEqual(player_state.load_positions(), {})
+            self.assertTrue(player_state.save_position(self.clip, 12.5))
+            saved = player_state.load_positions()
+            self.assertEqual(saved, {str(self.clip): 12.5})
+            store = config_dir / "player_positions.json"
+            self.assertTrue(store.is_file())
+            self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
+            self.assertEqual(
+                json.loads(store.read_text(encoding="utf-8")),
+                {str(self.clip): 12.5},
+            )
+            leftovers = [p.name for p in config_dir.iterdir() if p.name != store.name]
+            self.assertEqual(leftovers, [])
+            self.assertAlmostEqual(
+                player_state.resume_position_for(self.clip, 60.0), 12.5
+            )
+            self.assertEqual(player_state.resume_position_for(self.clip, 13.5), 0.0)
+            self.assertEqual(player_state.resume_position_for(self.clip, 60.0), 12.5)
+            self.assertTrue(player_state.save_position(self.clip, 2.0))
+            self.assertEqual(player_state.get_position(self.clip), 2.0)
+            self.assertTrue(player_state.clear_position(self.clip))
+            self.assertEqual(player_state.load_positions(), {})
+            store.write_text("{broken", encoding="utf-8")
+            self.assertEqual(player_state.load_positions(), {})
+
+    def test_resume_position_thresholds(self) -> None:
+        from clippiz import player_state
+
+        self.assertEqual(player_state.resume_position(0.5, 60.0), 0.0)
+        self.assertEqual(player_state.resume_position(1.0, 60.0), 0.0)
+        self.assertEqual(player_state.resume_position(1.1, 60.0), 1.1)
+        self.assertEqual(player_state.resume_position(59.0, 60.0), 0.0)
+        self.assertEqual(player_state.resume_position(58.0, 60.0), 58.0)
+        self.assertEqual(player_state.resume_position(float("nan"), 60.0), 0.0)
+        self.assertEqual(player_state.resume_position(5.0, 0.0), 0.0)
 
     def test_player_hotkey_config_validation(self) -> None:
         from clippiz import config
@@ -138,7 +269,7 @@ class PlayerGuiTest(unittest.TestCase):
 import os, sys, traceback
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
 from gi.repository import Gdk, GLib
-from clippiz import config, gallery
+from clippiz import config, gallery, player as player_mod
 
 failed = {"v": False}
 app = gallery.ClippizApp()
@@ -147,6 +278,9 @@ state = {}
 def fail(msg):
     failed["v"] = True
     print("FAIL:", msg, flush=True)
+
+def cfg_value(key):
+    return config.load_config().get(key)
 
 def after_boot():
     try:
@@ -190,6 +324,23 @@ def check_initial():
             fail("progress did not advance")
         if "/ 0:04" not in pw._time_label.get_label():
             fail("time label wrong: %r" % pw._time_label.get_label())
+        info = pw._info_label.get_label()
+        print("info:", info, flush=True)
+        for fragment in ("640×360", "30 fps", "H.264", "AAC"):
+            if fragment not in info:
+                fail("media info missing %r: %r" % (fragment, info))
+        if not pw._info_label.get_visible():
+            fail("media info label not visible")
+        if pw._speed_btn.get_label() != "1×":
+            fail("initial speed label wrong: %r" % pw._speed_btn.get_label())
+        if pw._loop_btn.get_active() or pw._loop:
+            fail("loop should start off")
+        if "Loop" not in (pw._loop_btn.get_tooltip_text() or ""):
+            fail("loop tooltip missing")
+        if pw._volume_scale.get_value() != 100:
+            fail("initial volume should be 100")
+        if pw._volume_scale.get_visible() or pw._mute_btn.get_visible():
+            fail("audio controls should be hidden when audio is disabled")
         pw._toggle_play()
         state["paused_pos"] = pw.current_pos()
         state["paused_frames"] = pw._frame_count
@@ -212,6 +363,74 @@ def check_paused():
             fail("position changed while paused")
         if not pw._center_btn.get_visible():
             fail("center play button should show while paused")
+        # Volume slider updates and persists to config immediately.
+        pw._volume_scale.set_value(42)
+        print("volume:", pw._volume, cfg_value("player_volume"), flush=True)
+        if pw._volume != 42:
+            fail("volume did not update from slider")
+        if cfg_value("player_volume") != 42:
+            fail("player_volume was not persisted")
+        if "42" not in (pw._volume_scale.get_tooltip_text() or ""):
+            fail("volume tooltip did not update")
+        # Mute persists too (temporarily allow the audio path; paused so no sound).
+        original_audio = player_mod.AUDIO_ENABLED
+        player_mod.AUDIO_ENABLED = True
+        try:
+            pw._toggle_mute()
+        finally:
+            player_mod.AUDIO_ENABLED = original_audio
+        if not pw._muted:
+            fail("mute did not toggle on")
+        if cfg_value("player_muted") is not True:
+            fail("player_muted was not persisted")
+        # Frame-by-frame stepping pauses and decodes a preview frame.
+        state["step_base_pos"] = pw.current_pos()
+        state["step_base_frames"] = pw._frame_count
+        state["step_base_progress"] = pw._progress.get_fraction()
+        pw._step_frame(1)
+        GLib.timeout_add(450, check_frame_forward)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def check_frame_forward():
+    try:
+        pw = state["pw"]
+        expected = state["step_base_pos"] + 1.0 / pw._fps
+        print("frame-fwd: pos=%.3f expected=%.3f frames=%d progress=%.3f" % (
+            pw.current_pos(), expected, pw._frame_count, pw._progress.get_fraction()
+        ), flush=True)
+        if pw._playing:
+            fail("frame step should pause playback")
+        if abs(pw.current_pos() - expected) > 0.03:
+            fail("frame forward did not move one frame")
+        if pw._frame_count <= state["step_base_frames"]:
+            fail("frame forward did not decode a preview frame")
+        if pw._progress.get_fraction() <= state["step_base_progress"]:
+            fail("progress did not update after frame step")
+        state["step_fwd_pos"] = pw.current_pos()
+        state["step_fwd_frames"] = pw._frame_count
+        pw._step_frame(-1)
+        GLib.timeout_add(450, check_frame_back)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def check_frame_back():
+    try:
+        pw = state["pw"]
+        expected = state["step_fwd_pos"] - 1.0 / pw._fps
+        print("frame-back: pos=%.3f expected=%.3f frames=%d" % (
+            pw.current_pos(), expected, pw._frame_count
+        ), flush=True)
+        if abs(pw.current_pos() - expected) > 0.03:
+            fail("frame back did not move back one frame")
+        if pw._frame_count <= state["step_fwd_frames"]:
+            fail("frame back did not decode a preview frame")
         pw._skip(-10.0)
         GLib.timeout_add(500, check_skip_back)
     except Exception:
@@ -246,6 +465,21 @@ def check_seek():
             fail("seek to 1s failed")
         if pw._frame_count <= state["paused_frames"]:
             fail("new frame was not decoded after seek")
+        # Cycle playback speed with the button (paused: preview stays at 1.0s).
+        speed_pos = pw.current_pos()
+        labels = [pw._speed_btn.get_label()]
+        for _ in range(len(player_mod.PLAYBACK_SPEEDS)):
+            pw._speed_btn.emit("clicked")
+            labels.append(pw._speed_btn.get_label())
+        print("speeds:", labels, flush=True)
+        if labels != ["1×", "1.5×", "2×", "0.25×", "0.5×", "1×"]:
+            fail("speed cycle labels wrong: %r" % (labels,))
+        if "1×" not in (pw._speed_btn.get_tooltip_text() or ""):
+            fail("speed tooltip missing current speed")
+        if abs(pw.current_pos() - speed_pos) > 0.06:
+            fail("speed change while paused moved position")
+        if pw._playing:
+            fail("speed change while paused should stay paused")
         # Simulate the right-arrow/forward key handler.
         handled = pw._on_key_pressed(None, Gdk.KEY_Right, 0, Gdk.ModifierType(0))
         if not handled:
@@ -283,6 +517,11 @@ def check_key_forward():
         if "X" in pw._forward_btn.get_tooltip_text():
             fail("disabled hotkey still shown in tooltip")
         pw.reload_hotkeys(config.DEFAULTS)
+        pw._loop_btn.set_active(True)
+        if not (pw._loop_btn.get_active() and pw._loop):
+            fail("loop toggle did not turn on")
+        if "on" not in (pw._loop_btn.get_tooltip_text() or "").lower():
+            fail("loop tooltip did not reflect on state")
         # Jump back to 2s, resume playback, verify progress advances again.
         pw._seek_to(2.0)
         pw._toggle_play()
@@ -303,7 +542,186 @@ def check_resume():
             fail("player did not resume")
         if pw.current_pos() < 2.25:
             fail("playback did not advance after resume")
+        # Changing speed while playing restarts streams at the same media time.
+        before_speed = pw.current_pos()
+        pw._speed_btn.emit("clicked")
+        print("speed-live:", pw._speed_btn.get_label(), pw._playing, pw.current_pos(), flush=True)
+        if pw._speed_btn.get_label() != "1.5×":
+            fail("live speed change label wrong")
+        if not pw._playing:
+            fail("speed change while playing should keep playing")
+        if pw.current_pos() < before_speed - 0.08:
+            fail("speed change while playing jumped position")
+        state["speed_live_pos"] = pw.current_pos()
+        GLib.timeout_add(350, check_speed_live)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def check_speed_live():
+    try:
+        pw = state["pw"]
+        pos = pw.current_pos()
+        print("speed-live-after: playing=%s pos=%.2f from=%.2f" % (
+            pw._playing, pos, state["speed_live_pos"]
+        ), flush=True)
+        if not pw._playing:
+            fail("player stopped after speed change")
+        if pos <= state["speed_live_pos"] + 0.25:
+            fail("playback did not advance faster at 1.5x")
+        pw._set_speed(1.0)
+        if pw._speed_btn.get_label() != "1×":
+            fail("could not reset speed to 1x")
+        if not pw._playing:
+            fail("reset speed stopped playback")
+        # Loop on: reaching the end restarts from the beginning.
+        pw._seek_to(pw._duration - 0.35, keep_playing=True)
+        state["loop_frames"] = pw._frame_count
+        GLib.timeout_add(1300, check_loop_restart)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def check_loop_restart():
+    try:
+        pw = state["pw"]
+        pos = pw.current_pos()
+        print("loop-restart: playing=%s pos=%.2f frames=%d" % (
+            pw._playing, pos, pw._frame_count
+        ), flush=True)
+        if not pw._playing:
+            fail("loop should keep playing after reaching end")
+        if pos > 2.2:
+            fail("loop did not restart from beginning: pos=%.2f" % pos)
+        if pw._frame_count <= state["loop_frames"]:
+            fail("loop restart did not render new frames")
+        # Loop off: reaching the end stops as before and fills progress.
+        pw._loop_btn.set_active(False)
+        if pw._loop:
+            fail("loop toggle did not turn off")
+        pw._seek_to(pw._duration - 0.25, keep_playing=True)
+        GLib.timeout_add(1000, check_end_no_loop)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def check_end_no_loop():
+    try:
+        pw = state["pw"]
+        print("end-no-loop: playing=%s pos=%.2f progress=%.2f" % (
+            pw._playing, pw.current_pos(), pw._progress.get_fraction()
+        ), flush=True)
+        if pw._playing:
+            fail("player should stop at the end when loop is off")
+        if pw.current_pos() < pw._duration - 0.05:
+            fail("end position should be at duration")
+        if pw._progress.get_fraction() < 0.99:
+            fail("progress should be full at end")
+        # Prepare a resumable position, then save size/fullscreen state.
+        pw._seek_to(1.8, keep_playing=False)
+        pw._toggle_fullscreen()
+        if not pw._fullscreen:
+            fail("fullscreen toggle did not turn on")
+        if cfg_value("player_fullscreen") is not True:
+            fail("player_fullscreen was not persisted on toggle")
+        saved_size = (cfg_value("player_width"), cfg_value("player_height"))
+        print("saved-size:", saved_size, "alloc:", pw.get_width(), pw.get_height(), flush=True)
+        if saved_size[0] < config.PLAYER_MIN_WIDTH or saved_size[1] < config.PLAYER_MIN_HEIGHT:
+            fail("saved player size out of bounds: %r" % (saved_size,))
+        state["saved_size"] = saved_size
         pw.close()
+        GLib.timeout_add(350, reopen_player)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def reopen_player():
+    try:
+        pw = state["pw"]
+        win = state["win"]
+        if win._player_win is not None:
+            fail("gallery still references closed player")
+        if pw._video_proc is not None:
+            fail("video process not cleaned up")
+        if pw._audio_proc is not None:
+            fail("audio process not cleaned up")
+        persisted = config.load_config()
+        print("persisted:", {k: persisted.get(k) for k in (
+            "player_volume", "player_muted", "player_width", "player_height",
+            "player_fullscreen"
+        )}, flush=True)
+        if persisted.get("player_volume") != 42:
+            fail("volume not persisted across player close")
+        if persisted.get("player_muted") is not True:
+            fail("mute not persisted across player close")
+        if persisted.get("player_fullscreen") is not True:
+            fail("fullscreen not persisted on close")
+        state["saved_size"] = (
+            persisted.get("player_width"), persisted.get("player_height")
+        )
+        win._play_clip(win._clips[0])
+        pw2 = win._player_win
+        assert pw2 is not None, "player did not reopen"
+        state["pw2"] = pw2
+        state["resume_open_pos"] = pw2.current_pos()
+        print("reopened: pos=%.2f vol=%s muted=%s fs=%s size=%r" % (
+            pw2.current_pos(), pw2._volume, pw2._muted, pw2._fullscreen,
+            tuple(pw2.get_default_size())
+        ), flush=True)
+        if abs(state["resume_open_pos"] - 1.8) > 0.2:
+            fail("resume position not restored: %.2f" % state["resume_open_pos"])
+        if pw2._volume != 42:
+            fail("volume not restored: %r" % pw2._volume)
+        if abs(pw2._volume_scale.get_value() - 42) > 0.1:
+            fail("volume slider not restored")
+        if not pw2._muted:
+            fail("muted state not restored")
+        if not pw2._fullscreen:
+            fail("fullscreen state not restored")
+        if tuple(pw2.get_default_size()) != state["saved_size"]:
+            fail("window size not restored: %r != %r" % (
+                tuple(pw2.get_default_size()), state["saved_size"]
+            ))
+        GLib.timeout_add(450, check_reopened)
+    except Exception:
+        traceback.print_exc()
+        failed["v"] = True
+        app.quit()
+    return False
+
+def check_reopened():
+    try:
+        pw2 = state["pw2"]
+        print("reopened-check: playing=%s pos=%.2f frames=%d fullscreened=%s" % (
+            pw2._playing, pw2.current_pos(), pw2._frame_count,
+            pw2.get_property("fullscreened")
+        ), flush=True)
+        if not pw2._playing:
+            fail("reopened player should autoplay")
+        if pw2.current_pos() < 1.85:
+            fail("reopened playback did not continue from resume point")
+        if pw2._frame_count <= 0:
+            fail("reopened player rendered no frames")
+        if not pw2._fullscreen or not pw2._fullscreen_restored:
+            fail("fullscreen was not restored on open")
+        if "640×360" not in pw2._info_label.get_label():
+            fail("info label missing after reopen")
+        pw2._toggle_fullscreen()
+        if pw2._fullscreen:
+            fail("fullscreen toggle did not turn off")
+        if cfg_value("player_fullscreen") is not False:
+            fail("fullscreen off state was not persisted")
+        if (cfg_value("player_width"), cfg_value("player_height")) != state["saved_size"]:
+            fail("leaving fullscreen overwrote windowed size")
+        pw2.close()
         GLib.timeout_add(350, finish)
     except Exception:
         traceback.print_exc()
@@ -313,7 +731,7 @@ def check_resume():
 
 def finish():
     try:
-        pw = state["pw"]
+        pw = state["pw2"]
         win = state["win"]
         if win._player_win is not None:
             fail("gallery still references closed player")
@@ -350,7 +768,16 @@ sys.exit(1 if failed["v"] else 0)
         }
         try:
             result = subprocess.run(
-                ["xvfb-run", "-a", sys.executable, "-u", "-c", script],
+                [
+                    "xvfb-run",
+                    "-a",
+                    "-s",
+                    "-screen 0 1280x1024x24",
+                    sys.executable,
+                    "-u",
+                    "-c",
+                    script,
+                ],
                 cwd=str(PROJECT),
                 env=env,
                 capture_output=True,

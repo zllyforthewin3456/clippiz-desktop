@@ -117,6 +117,22 @@ PLAYER_HOTKEY_CONFIG_KEYS = {
     *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
 }
 
+# Player window preferences (volume/mute and remembered window geometry).
+# These only affect the local player window, never capture.
+PLAYER_DEFAULT_WIDTH = 1000
+PLAYER_DEFAULT_HEIGHT = 680
+PLAYER_MIN_WIDTH = 620
+PLAYER_MIN_HEIGHT = 420
+PLAYER_MAX_WIDTH = 7680
+PLAYER_MAX_HEIGHT = 4320
+PLAYER_STATE_CONFIG_KEYS = {
+    "player_volume",
+    "player_muted",
+    "player_width",
+    "player_height",
+    "player_fullscreen",
+}
+
 SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
 
 DEFAULTS: dict = {
@@ -153,6 +169,12 @@ DEFAULTS: dict = {
         f"player_hotkey_{action}": key
         for action, key in PLAYER_HOTKEY_DEFAULTS.items()
     },
+    # Player window preferences: audio volume/mute and remembered geometry.
+    "player_volume": 100,
+    "player_muted": False,
+    "player_width": PLAYER_DEFAULT_WIDTH,
+    "player_height": PLAYER_DEFAULT_HEIGHT,
+    "player_fullscreen": False,
     # Sound played after each successful clip save (or "off" to silence).
     "save_sound": "chime",
     # Absolute path to a user-chosen audio file when save_sound == "custom".
@@ -188,7 +210,7 @@ def encoder_choice_id(cfg: dict) -> str:
 
 
 # Fields that require gpu-screen-recorder to be restarted when changed.
-# Player shortcuts only affect the clip player window, not capture.
+# Player shortcuts/window state only affect the clip player window, not capture.
 RESTART_KEYS = (
     set(DEFAULTS)
     - {
@@ -200,6 +222,7 @@ RESTART_KEYS = (
         "min_free_space_gb",
     }
     - PLAYER_HOTKEY_CONFIG_KEYS
+    - PLAYER_STATE_CONFIG_KEYS
 )
 
 _MODIFIER_KEYS = {
@@ -350,6 +373,22 @@ def normalize_config(raw: object) -> dict:
             cfg[key_name] = validate_player_hotkey(cfg.get(key_name))
         except ValueError:
             cfg[key_name] = PLAYER_HOTKEY_DEFAULTS[action]
+
+    cfg["player_volume"] = _int_in(cfg.get("player_volume"), 0, 100, 100)
+    cfg["player_muted"] = _bool(cfg.get("player_muted"), False)
+    cfg["player_width"] = _int_in(
+        cfg.get("player_width"),
+        PLAYER_MIN_WIDTH,
+        PLAYER_MAX_WIDTH,
+        PLAYER_DEFAULT_WIDTH,
+    )
+    cfg["player_height"] = _int_in(
+        cfg.get("player_height"),
+        PLAYER_MIN_HEIGHT,
+        PLAYER_MAX_HEIGHT,
+        PLAYER_DEFAULT_HEIGHT,
+    )
+    cfg["player_fullscreen"] = _bool(cfg.get("player_fullscreen"), False)
 
     sound = cfg.get("save_sound")
     if sound not in SAVE_SOUND_CHOICES:
