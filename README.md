@@ -58,8 +58,8 @@ installation; the app itself makes no network calls.
   320px wide in `cache/thumbs/`), duration/size/date metadata, one-click Save
   Clip, search by clip/category name, sort modes, multi-select batch
   move/delete, star/favorite clips with a **★ Favorites** filter, right-click
-  context menu (Play, Open in folder, Copy path, Rename, Move, Delete), and
-  search/sort/filter state persisted across launches. Also capture status with
+  context menu (Play, Share, Open in folder, Copy path, Rename, Move, Delete),
+  and search/sort/filter state persisted across launches. Also capture status with
   retry when the portal picker is canceled, delete with confirmation, open
   clips folder, and a **built-in player**: play/pause, skip back/forward 10 s,
   frame-by-frame stepping, clickable/draggable progress bar, time display,
@@ -95,6 +95,13 @@ installation; the app itself makes no network calls.
   restart capture (Portal may ask for the screen again); Clippiz's own
   settings/gallery windows are ignored so opening them does not switch
   profiles.
+- **Share clips as MP4**: click the **Share** button on a clip card or use
+  right-click → **Share (copy MP4 to paste)**. MP4 clips are placed on the
+  clipboard as file attachments (`text/uri-list` and GNOME copied-files MIME
+  data) so you can press **Ctrl+V** in a chat or email app. Other formats are
+  converted in the background with ffmpeg to a private cached MP4
+  (`cache/share/`, mode `0600`, reused and pruned automatically); the original
+  clip is never modified. Nothing is uploaded — you choose where to paste.
 - **Clip-saved sound**: a short sound plays after every successful save (gallery
   button, CLI, or hotkey). Choose **Chime**, **Pop**, **Success**, **Custom
   MP3 / audio file**, or **Off** in **Settings → Sounds**, with **Choose…**,
@@ -331,8 +338,9 @@ and `./clippiz hotkey-status` tell you whether niri includes the file.
 - **Favorites and clip context menu**: click the ★/☆ button on a clip card to
   add/remove a favorite and use the **★ Favorites** chip to filter; favorites
   are stored privately in `config/favorites.json` and survive moves/renames.
-  Right-click a clip card for **Play**, **Open in folder**, **Copy path**,
-  **Rename…**, **Add/Remove favorite**, **Move to category…**, and **Delete…**.
+  Right-click a clip card for **Play**, **Share (copy MP4 to paste)**,
+  **Open in folder**, **Copy path**, **Rename…**, **Add/Remove favorite**,
+  **Move to category…**, and **Delete…**.
 - **Clip cards**: click a thumbnail or **Play** to open the built-in player
   window with a control bar: play/pause, 10-second skip, previous/next frame,
   playback speed, draggable progress bar, time display, volume slider, mute,
@@ -495,6 +503,7 @@ src/clippiz/              application package
   app_intelligence.py     per-app profile matching, clip naming templates, auto-categories
   categories.py           clip category folders, safe moves, color/icon metadata
   sounds.py               built-in clip-saved sounds and async playback
+  share.py                clipboard MP4 sharing + private non-MP4 conversion
   maintenance.py          clip retention + low-disk-space warnings
   favorites.py            persistent favorite-clip markers (config/favorites.json)
   autostart.py            XDG login autostart entry (gui --minimized)
@@ -511,6 +520,7 @@ integrations/niri-binds.kdl  generated niri hotkey binds file
 run/                      daemon/gsr Unix sockets, lock and pid files
 logs/                     daemon.log, gsr.log, gui.log, ffplay.log, test logs
 cache/thumbs/             generated clip thumbnails
+cache/share/              private converted MP4 copies for clipboard sharing
 cache/xdg/                XDG cache/config redirected for gsr
 tests/                    unittest suite; artifacts go under tests/tmp/
 docs/                     architecture and development notes
@@ -537,7 +547,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 94 tests run in ~85 seconds; all artifacts stay under `tests/tmp/` and are
+- 101 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
@@ -582,7 +592,10 @@ cd /path/to/clippiz-source-checkout
   persistence/rename/delete, sound files/config and sound-player spawning;
   `test_library_ui.py` exercises category chips, styled chips/badges,
   filtering, moving clips, drag payload/drop handling,
-  style/new-category/move dialogs, and metadata preservation under Xvfb.
+  style/new-category/move dialogs, metadata preservation, and the share
+  button/clipboard MIME payloads under Xvfb; `test_share.py` checks MP4
+  pass-through, private background conversion/cache reuse, failure cleanup,
+  cache pruning/symlink safety, and real ffmpeg conversion.
 - `tests/fake_engine.py` is the shared fake gpu-screen-recorder (handles
   `--info`/`--version`/`--list-monitors` probes, emits the portal-ready log
   line, serves the IPC `save-replay` request and writes a fake clip).

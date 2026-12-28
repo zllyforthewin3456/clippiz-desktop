@@ -40,7 +40,7 @@ class LibraryGuiTest(unittest.TestCase):
         script = r"""
 import os, sys, traceback
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 from clippiz import categories, gallery, paths
 
 failed = {"v": False}
@@ -102,6 +102,18 @@ def after_boot():
             icon = icon_box.get_first_child() if icon_box is not None else None
             if icon is None or not icon.has_css_class("cat-fg-green"):
                 fail("category chip icon color class missing")
+
+        # Share button copies the MP4 file URI payloads to the clipboard.
+        first_card = next(iter(win._cards_by_key.values()))
+        if getattr(first_card, "share_btn", None) is None:
+            fail("share button missing on clip card")
+        if not win._copy_mp4_to_clipboard(win._clips[0].path):
+            fail("could not copy MP4 to clipboard")
+        formats = Gdk.Display.get_default().get_clipboard().get_formats()
+        if not formats.contain_mime_type("text/uri-list"):
+            fail("clipboard is missing text/uri-list")
+        if not formats.contain_mime_type("x-special/gnome-copied-files"):
+            fail("clipboard is missing GNOME copied-files MIME data")
 
         clip = win._clips[0]
         if not win._move_clip_to(clip, "Funny"):

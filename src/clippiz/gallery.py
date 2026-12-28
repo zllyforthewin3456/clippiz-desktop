@@ -30,7 +30,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, niri, paths, theme  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, niri, paths, share, theme  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -744,6 +744,13 @@ class _ClipCard:
         folder_btn.connect("clicked", lambda *_: window._open_clips_folder())
         actions.append(folder_btn)
 
+        share_btn = Gtk.Button.new_from_icon_name("document-send-symbolic")
+        share_btn.add_css_class("flat")
+        share_btn.set_tooltip_text("Share — copy as MP4 to paste")
+        share_btn.connect("clicked", lambda *_: window._share_clip(clip))
+        self.share_btn = share_btn
+        actions.append(share_btn)
+
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         actions.append(spacer)
@@ -892,6 +899,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._state_save_id = 0
         self._context_popover = None
         self._selected_paths: set[str] = set()
+        self._sharing_paths: set[str] = set()
         self._clip_sig: Any = None
         self._dialog_win = None
         self._cards_by_key: dict[tuple[str, int, int], _ClipCard] = {}
@@ -2534,6 +2542,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             box.append(button)
 
         add_item("Play", lambda: self._play_clip(clip))
+        add_item("Share (copy MP4 to paste)", lambda: self._share_clip(clip))
         add_item("Open in folder", lambda: self._open_clip_location(clip))
         add_item("Copy path", lambda: self._copy_clip_path(clip))
         add_item("Rename…", lambda: self._prompt_rename_clip(clip))
@@ -2582,6 +2591,78 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast("Clip path copied", 2000)
         except Exception as exc:  # noqa: BLE001
             self._toast(f"Could not copy clip path: {exc}", 4000)
+
+    def _share_clip(self, clip: Clip) -> None:
+        if not clip.path.exists():
+            self._toast("Clip file no longer exists")
+            self._refresh_clips(force=True)
+            return
+        key = str(clip.path)
+        if key in self._sharing_paths:
+            self._toast("MP4 is already being prepared…", 2500)
+            return
+        if clip.path.suffix.lower() == ".mp4":
+            self._copy_mp4_to_clipboard(clip.path)
+            return
+        self._sharing_paths.add(key)
+        self._toast(f"Converting {clip.name} to MP4…", 3000)
+
+        def worker() -> None:
+            mp4: Optional[Path] = None
+            error = ""
+            try:
+                mp4 = share.prepare_mp4_for_paste(clip.path)
+            except Exception as exc:  # noqa: BLE001 - report conversion errors
+                error = str(exc)
+            GLib.idle_add(self._share_clip_done, key, mp4, error)
+
+        try:
+            threading.Thread(
+                target=worker, daemon=True, name="clippiz-share"
+            ).start()
+        except Exception as exc:  # noqa: BLE001
+            self._sharing_paths.discard(key)
+            self._toast(f"Could not start MP4 conversion: {exc}", 4500)
+
+    def _share_clip_done(
+        self, key: str, mp4: Optional[Path], error: str
+    ) -> bool:
+        self._sharing_paths.discard(key)
+        if error or mp4 is None:
+            self._toast(
+                f"Could not prepare MP4: {error or 'unknown error'}", 6000
+            )
+            return False
+        self._copy_mp4_to_clipboard(mp4)
+        return False
+
+    def _copy_mp4_to_clipboard(self, path: Path) -> bool:
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy the clip", 3500)
+            return False
+        try:
+            providers = [
+                Gdk.ContentProvider.new_for_bytes(
+                    mime, GLib.Bytes.new(data)
+                )
+                for mime, data in share.clipboard_mime_data(path)
+            ]
+            if not providers:
+                raise RuntimeError("no clipboard data was prepared")
+            provider = (
+                providers[0]
+                if len(providers) == 1
+                else Gdk.ContentProvider.new_union(providers)
+            )
+            if not display.get_clipboard().set_content(provider):
+                raise RuntimeError("the clipboard rejected the file")
+            self._toast("MP4 copied — press Ctrl+V to paste", 4000)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            _log_gui(f"Could not copy MP4 to clipboard: {exc!r}")
+            self._toast(f"Could not copy clip to clipboard: {exc}", 5000)
+            return False
 
     def _prompt_rename_clip(self, clip: Clip) -> None:
         if not clip.path.exists():
