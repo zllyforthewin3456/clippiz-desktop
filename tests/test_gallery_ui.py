@@ -207,6 +207,17 @@ class GalleryNonGuiTests(unittest.TestCase):
         )
         self.assertEqual(gallery.filter_sort_clips(clips, "missing", "newest"), [])
 
+    def test_duration_cache_roundtrip_and_safety(self) -> None:
+        key = (str(paths.CLIPS_DIR / "clip.mp4"), 1_700_000_000_000_000_000, 1234)
+        cache = {key: 12.345, (str(paths.CLIPS_DIR / "bad.mp4"), 0, 1): 1.0}
+        self.assertTrue(gallery.save_duration_cache(cache))
+        path = paths.CACHE_DIR / gallery.DURATION_CACHE_NAME
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(gallery.load_duration_cache(), {key: 12.345})
+        path.write_text("{broken", encoding="utf-8")
+        self.assertEqual(gallery.load_duration_cache(), {})
+
     def test_probe_duration_and_thumbnail(self) -> None:
         if not make_test_clip(paths.CLIPS_DIR / "sample.mp4"):
             self.skipTest("ffmpeg/libx264 not available")
