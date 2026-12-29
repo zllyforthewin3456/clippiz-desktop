@@ -104,3 +104,4 @@
 102. Added `clippiz export-clips DEST CLIP... [--json]` to copy selected clips to a destination folder with a JSON metadata manifest.
 103. `clippiz categories list` now includes per-category total size plus persisted color/icon style in text and JSON output.
 104. `clippiz import` now accepts folders and imports their direct video files in sorted order (still rejecting symlinks).
+105. Added `clippiz duplicates [--json]` to detect byte-identical clips using size grouping and SHA-256 hashing.

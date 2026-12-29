@@ -1385,6 +1385,50 @@ def build_catalog() -> dict[str, Any]:
     }
 
 
+def cmd_duplicates(args: argparse.Namespace) -> int:
+    import hashlib
+
+    by_size: dict[int, list[tuple[Path, os.stat_result]]] = {}
+    for path, st in _list_clip_entries():
+        if st.st_size <= 0:
+            continue
+        by_size.setdefault(int(st.st_size), []).append((path, st))
+    groups: list[dict[str, Any]] = []
+    for size, items in by_size.items():
+        if len(items) < 2:
+            continue
+        by_hash: dict[str, list[Path]] = {}
+        for path, _st in items:
+            digest = hashlib.sha256()
+            try:
+                with open(path, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                        digest.update(chunk)
+            except OSError:
+                continue
+            by_hash.setdefault(digest.hexdigest(), []).append(path)
+        for digest, paths in by_hash.items():
+            if len(paths) >= 2:
+                groups.append(
+                    {
+                        "sha256": digest,
+                        "size": size,
+                        "paths": [str(path) for path in sorted(paths)],
+                    }
+                )
+    groups.sort(key=lambda item: (-len(item["paths"]), item["paths"][0]))
+    if getattr(args, "json", False):
+        print(json.dumps({"groups": groups}, indent=2))
+    elif not groups:
+        print("No duplicate clips found")
+    else:
+        for group in groups:
+            print(f"{len(group['paths'])} duplicates ({_fmt_size(int(group['size']))}):")
+            for path in group["paths"]:
+                print(f"  {path}")
+    return 0
+
+
 def cmd_export_catalog(args: argparse.Namespace) -> int:
     catalog = build_catalog()
     text = json.dumps(catalog, indent=2) + "\n"
@@ -2267,6 +2311,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("clips", nargs="+")
     p_exp.add_argument("--json", action="store_true", help="print JSON")
 
+    p_dups = sub.add_parser("duplicates", help="find byte-identical duplicate clips")
+    p_dups.add_argument("--json", action="store_true", help="print JSON")
+
     p_share = sub.add_parser("share", help="prepare a clip as shareable MP4")
     p_share.add_argument("clip", help="clip path or filename")
     p_share.add_argument("--json", action="store_true", help="print JSON")
@@ -2433,6 +2480,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "autostart": cmd_autostart,
         "export-catalog": cmd_export_catalog,
         "export-clips": cmd_export_clips,
+        "duplicates": cmd_duplicates,
         "share": cmd_share,
         "trash": cmd_trash,
         "restore-config": cmd_restore_config,

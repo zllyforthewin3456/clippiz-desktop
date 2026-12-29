@@ -302,6 +302,28 @@ class DaemonCliTests(unittest.TestCase):
         bad_dest.write_text("x", encoding="utf-8")
         self.assertEqual(self.run_cli("export-clips", str(bad_dest), str(a)).returncode, 2)
 
+    def test_duplicates_cli_finds_identical_clips(self) -> None:
+        clips = self.root / "clips"
+        (clips / "A").mkdir(parents=True, exist_ok=True)
+        (clips / "B").mkdir(parents=True, exist_ok=True)
+        one = clips / "A" / "one.mp4"
+        two = clips / "B" / "two.mp4"
+        unique = clips / "unique.mp4"
+        one.write_bytes(b"same-bytes")
+        two.write_bytes(b"same-bytes")
+        unique.write_bytes(b"different")
+        res = self.run_cli("duplicates", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        groups = json.loads(res.stdout)["groups"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["size"], len(b"same-bytes"))
+        self.assertEqual(groups[0]["paths"], [str(one), str(two)])
+        human = self.run_cli("duplicates")
+        self.assertIn("2 duplicates", human.stdout)
+        (two).unlink()
+        none = self.run_cli("duplicates")
+        self.assertIn("No duplicate clips", none.stdout)
+
     def test_export_catalog_command_writes_json(self) -> None:
         clips = self.root / "clips"
         (clips / "Funny").mkdir(parents=True, exist_ok=True)
