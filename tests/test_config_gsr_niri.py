@@ -215,6 +215,17 @@ class ConfigTests(IsolatedCase):
                 os.environ["CLIPPIZ_VENDOR_PACKAGE"] = old_vendor
             importlib.reload(paths)
 
+    def test_update_config_merges_atomically(self) -> None:
+        cfg = config.load_config()
+        updated = config.update_config(player_volume=55, player_muted=True)
+        self.assertEqual(updated["player_volume"], 55)
+        self.assertIs(updated["player_muted"], True)
+        self.assertEqual(updated["hotkey"], cfg["hotkey"])
+        updated = config.update_config(player_volume=150)
+        self.assertEqual(updated["player_volume"], 100)
+        self.assertIs(config.load_config()["player_muted"], True)
+        self.assertEqual(config.update_config()["player_volume"], 100)
+
     def test_save_load_roundtrip_and_normalization(self) -> None:
         cfg = config.load_config()
         cfg.update(

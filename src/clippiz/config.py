@@ -12,6 +12,7 @@ import re
 import shutil
 import string
 import tempfile
+import threading
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -742,6 +743,9 @@ def normalize_config(raw: object) -> dict:
     return cfg
 
 
+_CONFIG_LOCK = threading.RLock()
+
+
 def _backup_broken_config(path: Path) -> None:
     """Keep an invalid config for inspection, using a collision-resistant name."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -761,6 +765,11 @@ def _repair_with_defaults(path: Path) -> dict:
 
 def load_config() -> dict:
     """Load config from disk, normalizing it. Creates defaults on first run."""
+    with _CONFIG_LOCK:
+        return _load_config_unlocked()
+
+
+def _load_config_unlocked() -> dict:
     paths.ensure_dirs(tighten_runtime=False)
     path = paths.CONFIG_FILE
     if not path.exists():
@@ -782,6 +791,25 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> dict:
     """Validate and atomically write config. Returns the normalized dict."""
+    with _CONFIG_LOCK:
+        return _save_config_unlocked(cfg)
+
+
+def update_config(**updates: Any) -> dict:
+    """Atomically merge *updates* into the current config and save it.
+
+    Serializes read-modify-write cycles (for example debounced player volume
+    saves racing each other) so concurrent updates cannot drop each other.
+    """
+    if not updates:
+        return load_config()
+    with _CONFIG_LOCK:
+        cfg = _load_config_unlocked()
+        cfg.update(updates)
+        return _save_config_unlocked(cfg)
+
+
+def _save_config_unlocked(cfg: dict) -> dict:
     paths.ensure_dirs(tighten_runtime=False)
     cfg = normalize_config(cfg)
     path = paths.CONFIG_FILE

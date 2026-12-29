@@ -1070,12 +1070,7 @@ class PlayerWindow(Adw.Window):
 
     def _update_config(self, **updates: Any) -> None:
         try:
-            cfg = config.load_config()
-        except Exception:  # noqa: BLE001 - fall back to defaults, then apply
-            cfg = config.normalize_config({})
-        cfg.update(updates)
-        try:
-            config.save_config(cfg)
+            config.update_config(**updates)
         except Exception as exc:  # noqa: BLE001 - persistence must not break playback
             log.warning("Could not save player preferences: %s", exc)
 

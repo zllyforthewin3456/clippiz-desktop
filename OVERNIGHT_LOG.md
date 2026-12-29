@@ -20,3 +20,4 @@
 18. Added a library Import action (and safe copy helper) to copy external MP4/MKV/MOV/WebM clips into the current category without overwriting or following symlinks.
 19. Gallery refreshes now preserve the scroll position when clips/favorites change, and Esc clears search, then selection, then category filter in order.
 20. Expanded `clippiz clips` with `--category`, `--uncategorized`, `--search`, `--sort` (newest/oldest/name/size) and `--limit` for scriptable clip browsing.
+21. Added locked atomic `config.update_config()` merging and switched player preference writes to it, preventing concurrent volume/speed/loop saves from overwriting each other.
