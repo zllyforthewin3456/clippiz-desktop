@@ -298,6 +298,97 @@ def ensure_include(timeout: float = 5.0) -> tuple[bool, str]:
     return True, "Hotkey enabled automatically in niri"
 
 
+def remove_include(timeout: float = 5.0) -> tuple[bool, str]:
+    """Remove Clippiz's include line from the user's niri config safely."""
+    if not is_connected():
+        return True, "Hotkey include is not present in niri config"
+    cfg = paths.user_niri_config_file()
+    if not cfg.exists():
+        return True, "Hotkey include is not present in niri config"
+    try:
+        target = cfg.resolve() if cfg.is_symlink() else cfg
+        original = target.read_text(encoding="utf-8")
+        mode = stat.S_IMODE(target.stat().st_mode)
+    except OSError as exc:
+        return False, f"Could not read niri config: {exc}"
+    own = paths.NIRI_BINDS_FILE
+    try:
+        own_resolved = own.resolve()
+    except OSError:
+        own_resolved = own
+    kept_lines: list[str] = []
+    changed = False
+    for line in original.splitlines(keepends=True):
+        stripped = line.strip()
+        remove = False
+        if stripped.startswith("include") and (len(stripped) == 7 or stripped[7] in " \t"):
+            match = _QUOTED_RE.search(stripped)
+            if match:
+                raw = match.group(1).replace('\\"', '"').replace("\\\\", "\\")
+                candidate = Path(raw).expanduser()
+                if not candidate.is_absolute():
+                    candidate = target.parent / candidate
+                try:
+                    resolved = candidate.resolve()
+                except OSError:
+                    resolved = candidate
+                if candidate == own or resolved == own_resolved:
+                    remove = True
+        if remove:
+            changed = True
+        else:
+            kept_lines.append(line)
+    if not changed:
+        return True, "Hotkey include was already absent"
+    content = "".join(kept_lines)
+    tmp_path: Path | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".clippiz-niri-remove-", suffix=".kdl", dir=str(target.parent)
+        )
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, mode)
+        niri_bin = shutil.which("niri")
+        if niri_bin:
+            try:
+                result = subprocess.run(
+                    [niri_bin, "validate", "-c", str(tmp_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=max(0.1, float(timeout)),
+                    check=False,
+                    env={**os.environ, "NO_COLOR": "1"},
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                return False, f"Could not validate niri config: {exc}"
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                return False, f"niri rejected the updated config: {detail[:240]}"
+        backup = target.with_name(target.name + ".clippiz-backup")
+        if not backup.exists():
+            try:
+                shutil.copy2(target, backup)
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except OSError as exc:
+        return False, f"Could not update niri config: {exc}"
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    if is_connected():
+        return False, "Include line was removed but niri status still looks connected"
+    return True, "Hotkey include removed from niri config"
+
+
 def include_line() -> str:
     return f'include optional=true "{_kdl_escape(str(paths.NIRI_BINDS_FILE))}"'
 

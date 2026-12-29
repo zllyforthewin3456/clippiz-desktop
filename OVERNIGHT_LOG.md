@@ -113,3 +113,4 @@
 111. Added `clippiz categories style NAME [--color C] [--icon I]` to update existing category colors/icons from the CLI.
 112. Settings → About now has a Config folder row with an Open button for direct access to config.json and backups.
 113. `clippiz doctor` now reports active theme folder name/app name, whether theme.json loaded, and custom background image status.
+114. Added `niri.remove_include()` and `clippiz disable-hotkey [--json]` to safely remove Clippiz's include line with validation and backup.

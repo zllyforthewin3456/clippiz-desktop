@@ -411,6 +411,22 @@ def cmd_include_line(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_disable_hotkey(args: argparse.Namespace) -> int:
+    try:
+        ok, message = niri.remove_include()
+    except Exception as exc:
+        print(f"Could not disable hotkey: {exc}", file=sys.stderr)
+        return 1
+    if not ok:
+        print(message, file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"enabled": False, "message": message}, indent=2))
+    else:
+        print(message)
+    return 0
+
+
 def cmd_enable_hotkey(args: argparse.Namespace) -> int:
     cfg = config.load_config()
     hotkey = str(cfg.get("hotkey") or "")
@@ -2309,6 +2325,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_enable = sub.add_parser("enable-hotkey", help="add Clippiz include to niri config automatically")
     p_enable.add_argument("--json", action="store_true", help="print JSON")
+    p_disable = sub.add_parser("disable-hotkey", help="remove Clippiz include from niri config")
+    p_disable.add_argument("--json", action="store_true", help="print JSON")
 
     p_clips = sub.add_parser("clips", help="list/filter/sort saved clips")
     p_clips.add_argument("--json", action="store_true", help="print JSON")
@@ -2552,6 +2570,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "include-line": cmd_include_line,
         "hotkey-status": cmd_hotkey_status,
         "enable-hotkey": cmd_enable_hotkey,
+        "disable-hotkey": cmd_disable_hotkey,
         "clips": cmd_clips,
         "stats": cmd_stats,
         "import": cmd_import,

@@ -584,6 +584,27 @@ class NiriTests(IsolatedCase):
         self.assertEqual(status["binds_file"], str(paths.NIRI_BINDS_FILE))
         self.assertEqual(status["include_line"], f'include optional=true "{paths.NIRI_BINDS_FILE}"')
 
+    def test_remove_include_removes_only_clippiz_line(self) -> None:
+        niri.write_binds("Mod+Shift+S")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        cfg = niri_dir / "config.kdl"
+        cfg.write_text(
+            'input { }\ninclude optional=true "other.kdl"\n' + niri.include_line() + "\n",
+            encoding="utf-8",
+        )
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok, message = niri.remove_include()
+        self.assertTrue(ok, message)
+        text = cfg.read_text(encoding="utf-8")
+        self.assertNotIn("niri-binds.kdl", text)
+        self.assertIn('include optional=true "other.kdl"', text)
+        self.assertFalse(niri.is_connected())
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok2, message2 = niri.remove_include()
+        self.assertTrue(ok2)
+        self.assertIn("not present", message2.lower())
+
     def test_ensure_include_adds_line_backs_up_and_is_idempotent(self) -> None:
         niri.write_binds("Mod+Shift+S")
         niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
