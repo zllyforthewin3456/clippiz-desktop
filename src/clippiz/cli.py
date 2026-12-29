@@ -970,13 +970,30 @@ def cmd_categories(args: argparse.Namespace) -> int:
                 )
         return 0
     if action == "create":
+        color = getattr(args, "color", None)
+        icon = getattr(args, "icon", None)
         try:
+            if color:
+                if color not in categories.CATEGORY_COLOR_HEX:
+                    raise ValueError(f"Unknown category color: {color}")
+            if icon:
+                if icon not in categories.CATEGORY_ICON_NAMES:
+                    raise ValueError(f"Unknown category icon: {icon}")
             name = categories.create_category(args.name)
         except (ValueError, FileExistsError, OSError) as exc:
             print(f"Could not create category: {exc}", file=sys.stderr)
             return 1
+        if color or icon:
+            try:
+                categories.set_category_meta(name, color or "", icon or "")
+            except ValueError as exc:
+                print(f"Category created, but style failed: {exc}", file=sys.stderr)
+                return 1
         if as_json:
-            print(json.dumps({"created": name}, indent=2))
+            payload_cat: dict[str, Any] = {"created": name}
+            if color or icon:
+                payload_cat.update({"color": color or "", "icon": icon or ""})
+            print(json.dumps(payload_cat, indent=2))
         else:
             print(f"Created category: {name}")
         return 0
@@ -2440,6 +2457,8 @@ def build_parser() -> argparse.ArgumentParser:
     c_list.add_argument("--json", action="store_true", help="print JSON")
     c_new = cats_sub.add_parser("create", help="create a category")
     c_new.add_argument("name")
+    c_new.add_argument("--color", default=None, choices=tuple(categories.CATEGORY_COLOR_HEX))
+    c_new.add_argument("--icon", default=None, choices=tuple(categories.CATEGORY_ICON_NAMES))
     c_new.add_argument("--json", action="store_true", help="print JSON")
     c_ren = cats_sub.add_parser("rename", help="rename a category")
     c_ren.add_argument("old")

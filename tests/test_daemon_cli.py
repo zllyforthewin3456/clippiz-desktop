@@ -216,16 +216,21 @@ class DaemonCliTests(unittest.TestCase):
     def test_categories_cli_manages_folders_safely(self) -> None:
         clips = self.root / "clips"
         clips.mkdir(parents=True, exist_ok=True)
-        create = self.run_cli("categories", "create", "Funny", "--json")
+        bad_style = self.run_cli("categories", "create", "Bad", "--color", "nope")
+        self.assertEqual(bad_style.returncode, 2)
+        create = self.run_cli("categories", "create", "Funny", "--color", "green", "--icon", "game", "--json")
         self.assertEqual(create.returncode, 0, create.stderr)
         self.assertEqual(json.loads(create.stdout)["created"], "Funny")
+        self.assertEqual(json.loads(create.stdout)["color"], "green")
+        meta = json.loads((self.root / "config" / "category_meta.json").read_text())
+        self.assertEqual(meta["Funny"], {"color": "green", "icon": "game"})
         clip = clips / "Funny" / "clip.mp4"
         clip.write_bytes(b"x")
         listed = self.run_cli("categories", "list", "--json")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(
             json.loads(listed.stdout),
-            [{"name": "Funny", "clips": 1, "size": 1, "color": "blue", "icon": "folder"}],
+            [{"name": "Funny", "clips": 1, "size": 1, "color": "green", "icon": "game"}],
         )
         (self.root / "config").mkdir(parents=True, exist_ok=True)
         (self.root / "config" / "favorites.json").write_text(json.dumps(["Funny/clip.mp4"]), encoding="utf-8")

@@ -548,7 +548,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz trim CLIP START END [--output-dir DIR] [--json]` | Create a trimmed MP4 clip from START..END seconds |
 | `./clippiz merge CLIP... [--output-dir DIR] [--output-name NAME.mp4] [--json]` | Merge clips in order into a normalized MP4 |
 | `./clippiz duplicate CLIP [--name NAME] [--json]` | Copy a clip beside itself with collision-safe naming |
-| `./clippiz categories [list|create|rename|clear-empty|delete] ...` | List categories/counts or manage category folders safely |
+| `./clippiz categories [list|create --color --icon|rename|clear-empty|delete] ...` | Manage category folders, styles and counts |
 | `./clippiz encoders` | Show gsr codecs and available encoder choices |
 | `./clippiz doctor` | Environment/config check with warnings and failures |
 | `./clippiz --version` | Print version |
