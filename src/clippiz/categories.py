@@ -364,6 +364,8 @@ def import_clip(
     source_path: Path | str,
     category: Optional[str] = None,
     clips_dir: Optional[Path] = None,
+    *,
+    move: bool = False,
 ) -> Path:
     """Copy an external video clip into clips/ (or a category) safely.
 
@@ -386,6 +388,8 @@ def import_clip(
         if dest_dir.is_symlink() or not dest_dir.is_dir():
             raise FileNotFoundError(f"Category '{cleaned}' does not exist")
     root.mkdir(parents=True, exist_ok=True)
+    if move:
+        return safe_fs.move_no_replace(source, dest_dir)
     return safe_fs.copy_no_replace(source, dest_dir)
 
 

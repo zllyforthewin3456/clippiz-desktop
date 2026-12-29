@@ -1806,7 +1806,13 @@ def cmd_import(args: argparse.Namespace) -> int:
     errors: list[dict[str, str]] = []
     for source in sources:
         try:
-            imported.append(categories.import_clip(source, category))
+            imported.append(
+                categories.import_clip(
+                    source,
+                    category,
+                    move=bool(getattr(args, "move", False)),
+                )
+            )
         except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
             errors.append({"source": str(source), "error": str(exc)})
     if getattr(args, "json", False):
@@ -2374,6 +2380,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_import = sub.add_parser("import", help="copy external video clips or folders into the library")
     p_import.add_argument("files", nargs="+", help="video files or folders to import")
     p_import.add_argument("--category", default=None, help="destination category folder")
+    p_import.add_argument("--move", action="store_true", help="move source files instead of copying")
     p_import.add_argument("--json", action="store_true", help="print JSON")
 
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")

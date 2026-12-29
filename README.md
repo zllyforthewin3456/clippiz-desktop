@@ -524,7 +524,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz disable-hotkey [--json]` | Safely remove Clippiz's include line from niri config |
 | `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N] [--favorites] [--recent DAYS] [--older-than DAYS] [--min-size B] [--max-size B] [--with-duration] [--paths]` | List/filter/sort saved clips |
 | `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
-| `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
+| `./clippiz import FILE... [--category NAME] [--move] [--json]` | Copy or move external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
 | `./clippiz retention [--apply] [--json]` | Dry-run or apply configured clip retention/max-count rules |
 | `./clippiz trash [list|restore ID|empty --yes|prune --days N --yes] [--json]` | Manage reversibly deleted clips |

@@ -575,6 +575,12 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(folder.returncode, 0, folder.stderr)
         imported = [Path(p).name for p in json.loads(folder.stdout)["imported"]]
         self.assertEqual(imported, ["a.mkv", "b.mp4"])
+        moved_source = self.root / "to-move.mp4"
+        moved_source.write_bytes(b"moved")
+        moved = self.run_cli("import", str(moved_source), "--move", "--json")
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        self.assertFalse(moved_source.exists())
+        self.assertTrue((self.root / "clips" / "to-move.mp4").is_file())
 
     def test_frame_command_extracts_jpeg(self) -> None:
         clips = self.root / "clips"
