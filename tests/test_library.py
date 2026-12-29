@@ -154,6 +154,25 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual((self.clips / "clip.mp4").read_bytes(), b"existing-root")
         self.assertEqual(categories.list_categories(self.clips), [])
 
+    def test_prune_stale_category_meta(self) -> None:
+        meta_path = self.root / "config" / "category_meta.json"
+        categories.create_category("Keep", self.clips)
+        self.assertTrue(categories.set_category_meta("Keep", "green", "game", meta_path))
+        self.assertTrue(categories.set_category_meta("Gone", "red", "flag", meta_path))
+        self.assertEqual(
+            categories.load_category_meta(meta_path)["Gone"],
+            {"color": "red", "icon": "flag"},
+        )
+        removed = categories.prune_category_meta(clips_dir=self.clips, meta_path=meta_path)
+        self.assertEqual(removed, ["Gone"])
+        meta = categories.load_category_meta(meta_path)
+        self.assertIn("Keep", meta)
+        self.assertNotIn("Gone", meta)
+        # Second call is a no-op and keeps the existing file content untouched.
+        before = meta_path.read_text(encoding="utf-8")
+        self.assertEqual(categories.prune_category_meta(clips_dir=self.clips, meta_path=meta_path), [])
+        self.assertEqual(meta_path.read_text(encoding="utf-8"), before)
+
     def test_category_style_metadata(self) -> None:
         meta_path = self.root / "config" / "category_meta.json"
         self.assertEqual(categories.load_category_meta(meta_path), {})

@@ -174,6 +174,30 @@ def set_category_meta(
     return save_category_meta(meta, path)
 
 
+def prune_category_meta(
+    valid_names: Optional[set[str]] = None,
+    clips_dir: Optional[Path] = None,
+    meta_path: Optional[Path] = None,
+) -> list[str]:
+    """Remove stored color/icon styles for categories no longer on disk.
+
+    Returns the sorted list of removed category names. Does not write the meta
+    file when nothing needs pruning.
+    """
+    if valid_names is None:
+        valid_names = set(list_categories(clips_dir))
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    meta = load_category_meta(path)
+    stale = sorted(name for name in meta if name not in valid_names)
+    if not stale:
+        return []
+    for name in stale:
+        meta.pop(name, None)
+    if not save_category_meta(meta, path):
+        return []
+    return stale
+
+
 def delete_category_meta(
     name: str, meta_path: Optional[Path] = None
 ) -> bool:

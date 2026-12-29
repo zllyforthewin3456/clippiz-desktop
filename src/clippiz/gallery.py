@@ -2059,6 +2059,8 @@ class GalleryWindow(Adw.ApplicationWindow):
         else:
             all_clips = scan_clips()
             category_names = categories.list_categories()
+            if categories.prune_category_meta(set(category_names)):
+                _log_gui("Pruned stale category styles for missing folders")
             self._category_meta = categories.load_category_meta()
             self._last_clips_dir_sig = self._clips_directory_signature()
             self._clips_loaded = True
@@ -2693,6 +2695,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         for key in list(self._meta_cache):
             if key[0].startswith(prefix):
                 self._meta_cache.pop(key, None)
+        duration_pruned = False
+        for key in list(self._duration_cache):
+            if key[0].startswith(prefix):
+                self._duration_cache.pop(key, None)
+                duration_pruned = True
+        if duration_pruned:
+            self._schedule_duration_save()
 
     def _save_category_style(
         self, name: str, color: str, icon: str
