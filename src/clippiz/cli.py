@@ -1277,6 +1277,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
     removed_temps = maintenance.cleanup_stale_temp_files()
     removed_shares = share.prune_share_cache()
+    removed_trash = trash.prune_trash()
     pruned_categories = categories.prune_category_meta()
     removed_empty = categories.prune_empty_categories()
     if removed_empty:
@@ -1295,6 +1296,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     payload = {
         "temp_files": [str(path) for path in removed_temps],
         "share_cache": [str(path) for path in removed_shares],
+        "trash_expired": removed_trash,
         "category_styles": pruned_categories,
         "empty_categories": removed_empty,
         "player_positions": pruned_positions,
@@ -1306,6 +1308,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         return 0
     print(f"Removed stale temp files: {len(removed_temps)}")
     print(f"Removed stale share cache files: {len(removed_shares)}")
+    print(f"Pruned expired trash clips: {removed_trash}")
     print(f"Pruned category styles: {len(pruned_categories)}")
     print(f"Removed empty categories: {len(removed_empty)}")
     print(f"Pruned player positions: {len(pruned_positions)}")

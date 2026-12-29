@@ -66,6 +66,18 @@ class TrashTests(unittest.TestCase):
         self.assertTrue(outside.exists())
         self.assertEqual(trash.manifest_path(self.clips).stat().st_mode & 0o777, 0o600)
 
+    def test_prune_trash_expires_old_entries(self) -> None:
+        old = self.clips / "old.mp4"
+        new = self.clips / "new.mp4"
+        old.write_bytes(b"old")
+        new.write_bytes(b"new")
+        trash.move_clip_to_trash(old, clips_dir=self.clips, now=1000.0)
+        trash.move_clip_to_trash(new, clips_dir=self.clips, now=1000.0 + 20 * 86400)
+        removed = trash.prune_trash(30, clips_dir=self.clips, now=1000.0 + 35 * 86400)
+        self.assertEqual(removed, 1)
+        remaining = trash.list_trash(self.clips)
+        self.assertEqual([e["original"] for e in remaining], ["new.mp4"])
+
     def test_missing_manifest_entries_are_skipped(self) -> None:
         clip = self.clips / "clip.mp4"
         clip.write_bytes(b"x")

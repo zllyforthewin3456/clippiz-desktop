@@ -211,3 +211,39 @@ def empty_trash(clips_dir: Optional[Path] = None) -> int:
             continue
     _save_manifest([], root)
     return removed
+
+
+def prune_trash(
+    max_age_days: float = 30.0,
+    *,
+    clips_dir: Optional[Path] = None,
+    now: Optional[float] = None,
+) -> int:
+    """Permanently remove trash entries older than *max_age_days*."""
+    try:
+        age_days = max(0.0, float(max_age_days))
+    except (TypeError, ValueError):
+        age_days = 30.0
+    current = time.time() if now is None else float(now)
+    cutoff = current - age_days * 86400.0
+    root = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
+    folder = trash_dir(root)
+    entries = _load_manifest(root)
+    kept: list[dict[str, Any]] = []
+    removed = 0
+    for entry in entries:
+        if float(entry.get("deleted_at") or 0.0) >= cutoff:
+            kept.append(entry)
+            continue
+        stored = folder / entry["stored"]
+        try:
+            if stored.is_symlink() or not stored.is_file():
+                removed += 0  # drop stale manifest record below
+            else:
+                stored.unlink()
+                removed += 1
+        except OSError:
+            kept.append(entry)
+            continue
+    _save_manifest(kept, root)
+    return removed
