@@ -194,6 +194,35 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Funny/real.mp4", human.stdout)
         self.assertNotIn("secret-outside", human.stdout)
 
+    def test_clips_listing_filters_sorts_and_limits(self) -> None:
+        clips_dir = self.root / "clips"
+        funny = clips_dir / "Funny"
+        funny.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        specs = (
+            (clips_dir / "Alpha.mp4", 10, now - 30),
+            (clips_dir / "Beta.mkv", 30, now - 10),
+            (funny / "Clutch.webm", 20, now - 20),
+        )
+        for path, size, mtime in specs:
+            path.write_bytes(b"x" * size)
+            os.utime(path, (mtime, mtime))
+
+        def listed(*args: str) -> list[str]:
+            res = self.run_cli("clips", "--json", *args)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return [item["name"] for item in json.loads(res.stdout)]
+
+        self.assertEqual(listed(), ["Beta.mkv", "Clutch.webm", "Alpha.mp4"])
+        self.assertEqual(listed("--category", "funny"), ["Clutch.webm"])
+        self.assertEqual(listed("--uncategorized", "--sort", "oldest"), ["Alpha.mp4", "Beta.mkv"])
+        self.assertEqual(listed("--search", "clutch"), ["Clutch.webm"])
+        self.assertEqual(listed("--sort", "name_asc"), ["Alpha.mp4", "Beta.mkv", "Clutch.webm"])
+        self.assertEqual(listed("--sort", "largest"), ["Beta.mkv", "Clutch.webm", "Alpha.mp4"])
+        self.assertEqual(listed("--sort", "smallest"), ["Alpha.mp4", "Clutch.webm", "Beta.mkv"])
+        self.assertEqual(listed("--limit", "2"), ["Beta.mkv", "Clutch.webm"])
+        self.assertEqual(listed("--category", "Missing"), [])
+
     def test_save_hotkey_autostarts_daemon(self) -> None:
         self._install_fake_gsr()
         res = self.run_cli("save", "--quiet", timeout=40.0)

@@ -19,3 +19,4 @@
 17. Hotkey validation now detects active bindings already used elsewhere in the user's niri config (including included files) and rejects conflicts with the offending file path.
 18. Added a library Import action (and safe copy helper) to copy external MP4/MKV/MOV/WebM clips into the current category without overwriting or following symlinks.
 19. Gallery refreshes now preserve the scroll position when clips/favorites change, and Esc clears search, then selection, then category filter in order.
+20. Expanded `clippiz clips` with `--category`, `--uncategorized`, `--search`, `--sort` (newest/oldest/name/size) and `--limit` for scriptable clip browsing.

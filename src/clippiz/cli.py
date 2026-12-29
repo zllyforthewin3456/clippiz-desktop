@@ -490,8 +490,74 @@ def _list_clips() -> list[Path]:
     return [path for path, _st in _list_clip_entries()]
 
 
+def _filter_sort_clip_entries(
+    entries: list[tuple[Path, os.stat_result]],
+    *,
+    category: Optional[str] = None,
+    uncategorized: bool = False,
+    search: str = "",
+    sort_mode: str = "newest",
+    limit: Optional[int] = None,
+) -> list[tuple[Path, os.stat_result]]:
+    def clip_category(path: Path) -> str:
+        return "" if path.parent == paths.CLIPS_DIR else path.parent.name
+
+    result = list(entries)
+    if category is not None:
+        needle_cat = category.strip().casefold()
+        result = [
+            (path, st)
+            for path, st in result
+            if clip_category(path).casefold() == needle_cat
+        ]
+    elif uncategorized:
+        result = [(path, st) for path, st in result if not clip_category(path)]
+    needle = (search or "").strip().casefold()
+    if needle:
+        result = [
+            (path, st)
+            for path, st in result
+            if needle in path.name.casefold()
+            or needle in clip_category(path).casefold()
+        ]
+    if sort_mode == "oldest":
+        result.sort(key=lambda item: (item[1].st_mtime, item[0].name.casefold()))
+    elif sort_mode == "name_asc":
+        result.sort(key=lambda item: (item[0].name.casefold(), item[1].st_mtime))
+    elif sort_mode == "name_desc":
+        result.sort(
+            key=lambda item: (item[0].name.casefold(), item[1].st_mtime),
+            reverse=True,
+        )
+    elif sort_mode == "largest":
+        result.sort(
+            key=lambda item: (item[1].st_size, item[1].st_mtime, item[0].name.casefold()),
+            reverse=True,
+        )
+    elif sort_mode == "smallest":
+        result.sort(
+            key=lambda item: (item[1].st_size, -item[1].st_mtime, item[0].name.casefold())
+        )
+    else:
+        result.sort(
+            key=lambda item: (item[1].st_mtime, item[0].name.casefold()),
+            reverse=True,
+        )
+    if limit is not None:
+        result = result[: max(0, int(limit))]
+    return result
+
+
 def cmd_clips(args: argparse.Namespace) -> int:
-    clips = _list_clip_entries()
+    entries = _list_clip_entries()
+    clips = _filter_sort_clip_entries(
+        entries,
+        category=getattr(args, "category", None),
+        uncategorized=bool(getattr(args, "uncategorized", False)),
+        search=str(getattr(args, "search", "") or ""),
+        sort_mode=str(getattr(args, "sort", "newest") or "newest"),
+        limit=getattr(args, "limit", None),
+    )
     if getattr(args, "json", False):
         out = []
         for p, st in clips:
@@ -508,7 +574,16 @@ def cmd_clips(args: argparse.Namespace) -> int:
         print(json.dumps(out, indent=2))
         return 0
     if not clips:
-        print(f"No clips in {paths.CLIPS_DIR}")
+        filtered = any(
+            (
+                getattr(args, "category", None) is not None,
+                bool(getattr(args, "uncategorized", False)),
+                bool(getattr(args, "search", "")),
+                getattr(args, "limit", None) is not None,
+            )
+        )
+        prefix = "No matching clips in" if filtered else "No clips in"
+        print(f"{prefix} {paths.CLIPS_DIR}")
         return 0
     for p, st in clips:
         try:
@@ -798,8 +873,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_hk = sub.add_parser("hotkey-status", help="show niri hotkey include status")
     p_hk.add_argument("--json", action="store_true", help="print JSON")
 
-    p_clips = sub.add_parser("clips", help="list saved clips")
+    p_clips = sub.add_parser("clips", help="list/filter/sort saved clips")
     p_clips.add_argument("--json", action="store_true", help="print JSON")
+    p_clips.add_argument("--category", default=None, help="only clips in this category")
+    p_clips.add_argument(
+        "--uncategorized",
+        action="store_true",
+        help="only clips directly in the clips folder",
+    )
+    p_clips.add_argument("--search", default="", help="match clip name or category")
+    p_clips.add_argument(
+        "--sort",
+        choices=("newest", "oldest", "name_asc", "name_desc", "largest", "smallest"),
+        default="newest",
+        help="sort order (default: newest)",
+    )
+    p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
 
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     sub.add_parser("doctor", help="check the environment and configuration")

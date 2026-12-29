@@ -67,3 +67,26 @@ batch (2026-12-29).
   niri include installation (backup, validation failure safety, idempotence),
   stats cards, folder button and shortcut recorder dialog.
 - Full Linux test suite passes after the changes.
+
+## Overnight upgrade batch (branch `overnight-upgrades`, 20 commits)
+
+1. Persisted player playback speed and loop mode.
+2. Preserved/remapped player resume positions on rename, move, category rename/delete, and deletion.
+3. Hardened `clippiz clips` against symlinks and vanished files using stat snapshots.
+4. Pruned stale category styles and duration cache entries.
+5. Added configurable player Save Frame shortcut (default `C`).
+6. Added duration-based gallery sorting (longest/shortest) with auto reorder.
+7. Added Recent 7d gallery filter chip.
+8. Added batch favorite/unfavorite for selected clips.
+9. Added batch Copy Paths for selected clips.
+10. Added Ctrl+A select-all-visible and Ctrl+Shift+A clear-selection shortcuts.
+11. Added orphaned thumbnail cache garbage collection.
+12. Pruned stale player resume positions during gallery scans.
+13. Cleaned abandoned trim/merge/frame temp files in daemon housekeeping.
+14. Pruned stale share-cache MP4 conversions in daemon housekeeping.
+15. Added Duplicate action for per-app profiles.
+16. Updated favorite toggles in place without rebuilding the whole grid.
+17. Added niri hotkey conflict detection across included config files.
+18. Added safe in-app clip import (MP4/MKV/MOV/WebM) with no overwrite/symlink following.
+19. Preserved gallery scroll position on refresh and added Escape navigation.
+20. Expanded `clippiz clips` with category, uncategorized, search, sort and limit filters.
