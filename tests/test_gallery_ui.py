@@ -370,6 +370,8 @@ def after_boot():
             fail("hotkey stat card did not update")
         if not win._folder_btn.get_visible():
             fail("header clips folder button missing")
+        if "latest" not in (win._stat_clip_box.get_tooltip_text() or "").lower():
+            fail("latest capture stat card is not marked clickable")
         first_card = next(iter(win._cards_by_key.values()))
         print("card_width=", first_card.card.get_width(), flush=True)
         if first_card.card.get_width() > 340:

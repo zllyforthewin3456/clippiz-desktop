@@ -952,6 +952,10 @@ flowboxchild.clip-flow-child {
     color: rgba(219, 231, 245, 0.56);
     font-size: 0.78em;
 }
+.stat-card-action:hover {
+    border-color: rgba(75, 141, 212, 0.72);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(75, 141, 212, 0.16);
+}
 .clip-card-recent {
     border-color: rgba(46, 194, 126, 0.62);
     box-shadow: 0 0 0 1px rgba(46, 194, 126, 0.16), 0 10px 28px rgba(8, 30, 23, 0.45);
@@ -1702,6 +1706,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         stat_box, self._stat_clip_val, self._stat_clip_detail = make_stat_card(
             "LATEST CAPTURE"
         )
+        stat_box.add_css_class("stat-card-action")
+        stat_box.set_tooltip_text("Click to play the latest saved clip")
+        latest_click = Gtk.GestureClick()
+        latest_click.set_button(1)
+        latest_click.connect("released", lambda *_: self._play_latest_clip())
+        stat_box.add_controller(latest_click)
+        self._stat_clip_box = stat_box
         self._stats_row.append(stat_box)
         stat_box, self._stat_hotkey_val, self._stat_hotkey_detail = make_stat_card(
             "SAVE SHORTCUT"
@@ -4157,6 +4168,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._toast(f"Renamed clip to {cleaned}", 3000)
         self._refresh_clips(force=True)
         return True, ""
+
+    def _play_latest_clip(self) -> None:
+        if not getattr(self, "_all_clips", []):
+            self._toast("Save a clip first, then click here to play it", 3000)
+            return
+        self._play_clip(self._all_clips[0])
 
     def _play_clip(self, clip: Clip) -> None:
         if not clip.path.exists():

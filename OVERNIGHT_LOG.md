@@ -23,3 +23,4 @@
 21. Added locked atomic `config.update_config()` merging and switched player preference writes to it, preventing concurrent volume/speed/loop saves from overwriting each other.
 22. Added configurable player shortcuts for cycling playback speed (`S`) and toggling loop (`L`), with tooltips and Settings rows.
 23. Added configurable player volume Up/Down shortcuts that adjust volume in 5% steps with tooltip hints and persisted volume.
+24. The Latest Capture stat card is now clickable and opens the newest clip in the built-in player.
