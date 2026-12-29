@@ -185,6 +185,16 @@ def format_uptime(seconds: Any) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def format_clip_paths(paths: list[Path | str]) -> str:
+    """Return newline-separated absolute paths for clipboard copying."""
+    cleaned: list[str] = []
+    for raw in paths:
+        text = str(raw).strip()
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return "\n".join(cleaned)
+
+
 class Clip:
     """One saved clip on disk."""
 
@@ -3612,6 +3622,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         add_item("Share (copy MP4 to paste)", lambda: self._share_clip(clip))
         add_item("Open in folder", lambda: self._open_clip_location(clip))
         add_item("Copy path", lambda: self._copy_clip_path(clip))
+        add_item("Duplicate clip", lambda: self._duplicate_clip(clip))
         add_item("Rename…", lambda: self._prompt_rename_clip(clip))
         if self._is_favorite(clip):
             add_item("Remove from favorites", lambda: self._set_clip_favorite(clip, False))
@@ -4133,6 +4144,20 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast("Save a clip first, then click here to play it", 3000)
             return
         self._play_clip(self._all_clips[0])
+
+    def _duplicate_clip(self, clip: Clip) -> Optional[Path]:
+        if not clip.path.is_file() or clip.path.is_symlink():
+            self._toast("Clip file no longer exists", 3500)
+            self._refresh_clips(force=True)
+            return None
+        try:
+            target = safe_fs.copy_no_replace(clip.path, clip.path.parent)
+        except (OSError, ValueError) as exc:
+            self._toast(f"Could not duplicate {clip.name}: {exc}", 5000)
+            return None
+        self._toast(f"Duplicated clip as {target.name}", 3000)
+        self._refresh_clips(force=True)
+        return target
 
     def _play_clip(self, clip: Clip) -> None:
         if not clip.path.exists():

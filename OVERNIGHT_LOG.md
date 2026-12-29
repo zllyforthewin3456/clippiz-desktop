@@ -76,3 +76,4 @@
 74. Added configurable 60-second skip hotkeys (`Page_Up` / `Page_Down` by default) alongside the existing 10-second skips.
 75. Escaped quotes/backslashes in `niri.include_line()` to prevent malformed KDL or injection when the install path contains unusual characters.
 76. Scrolling the mouse wheel over the player stage adjusts volume in 5% steps with the same persisted/debounced path as the slider.
+77. Restored the clip-path formatter after the shared filename refactor and added a “Duplicate clip” context-menu action using collision-safe copy.
