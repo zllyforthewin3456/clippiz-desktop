@@ -67,6 +67,8 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(defaults["player_width"], config.PLAYER_DEFAULT_WIDTH)
         self.assertEqual(defaults["player_height"], config.PLAYER_DEFAULT_HEIGHT)
         self.assertIs(defaults["player_fullscreen"], False)
+        self.assertEqual(defaults["player_speed"], 1.0)
+        self.assertIs(defaults["player_loop"], False)
         for key in config.PLAYER_STATE_CONFIG_KEYS:
             self.assertNotIn(key, config.RESTART_KEYS)
 
@@ -77,6 +79,8 @@ class PlayerProbeTests(unittest.TestCase):
                 "player_width": "800",
                 "player_height": 99999,
                 "player_fullscreen": "1",
+                "player_speed": "1.5",
+                "player_loop": "yes",
             }
         )
         self.assertEqual(cooked["player_volume"], 100)
@@ -84,6 +88,8 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(cooked["player_width"], 800)
         self.assertEqual(cooked["player_height"], config.PLAYER_MAX_HEIGHT)
         self.assertIs(cooked["player_fullscreen"], True)
+        self.assertEqual(cooked["player_speed"], 1.5)
+        self.assertIs(cooked["player_loop"], True)
 
         clamped = config.normalize_config(
             {
@@ -92,6 +98,8 @@ class PlayerProbeTests(unittest.TestCase):
                 "player_width": 1,
                 "player_height": 1,
                 "player_fullscreen": "nope",
+                "player_speed": 3.0,
+                "player_loop": "off",
             }
         )
         self.assertEqual(clamped["player_volume"], 0)
@@ -99,6 +107,14 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(clamped["player_width"], config.PLAYER_MIN_WIDTH)
         self.assertEqual(clamped["player_height"], config.PLAYER_MIN_HEIGHT)
         self.assertIs(clamped["player_fullscreen"], False)
+        self.assertEqual(clamped["player_speed"], 1.0)
+        self.assertIs(clamped["player_loop"], False)
+
+        self.assertEqual(config.validate_player_speed(0.25), 0.25)
+        self.assertEqual(config.validate_player_speed("2"), 2.0)
+        for bad_speed in ("fast", float("nan"), 0.75, 3.0):
+            with self.assertRaises(ValueError):
+                config.validate_player_speed(bad_speed)
 
         invalid = config.normalize_config(
             {"player_volume": "loud", "player_muted": None, "player_width": None}
@@ -474,6 +490,8 @@ def check_seek():
         print("speeds:", labels, flush=True)
         if labels != ["1×", "1.5×", "2×", "0.25×", "0.5×", "1×"]:
             fail("speed cycle labels wrong: %r" % (labels,))
+        if cfg_value("player_speed") != 1.0:
+            fail("player_speed was not persisted: %r" % cfg_value("player_speed"))
         if "1×" not in (pw._speed_btn.get_tooltip_text() or ""):
             fail("speed tooltip missing current speed")
         if abs(pw.current_pos() - speed_pos) > 0.06:
@@ -522,6 +540,8 @@ def check_key_forward():
             fail("loop toggle did not turn on")
         if "on" not in (pw._loop_btn.get_tooltip_text() or "").lower():
             fail("loop tooltip did not reflect on state")
+        if cfg_value("player_loop") is not True:
+            fail("player_loop was not persisted")
         # Jump back to 2s, resume playback, verify progress advances again.
         pw._seek_to(2.0)
         pw._toggle_play()

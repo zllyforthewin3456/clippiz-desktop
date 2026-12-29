@@ -47,8 +47,8 @@ MAX_VIDEO_WIDTH = 960
 MAX_VIDEO_HEIGHT = 540
 SKIP_SECONDS = 10.0
 FALLBACK_FPS = 30.0
-PLAYBACK_SPEEDS = (0.25, 0.5, 1.0, 1.5, 2.0)
-DEFAULT_PLAYBACK_SPEED = 1.0
+PLAYBACK_SPEEDS = config.PLAYER_SPEED_CHOICES
+DEFAULT_PLAYBACK_SPEED = config.PLAYER_DEFAULT_SPEED
 POSITION_SAVE_INTERVAL = 1.0
 
 _CODEC_LABELS = {
@@ -1130,6 +1130,13 @@ class PlayerWindow(Adw.Window):
         self._volume = max(0, min(100, volume))
         self._muted = bool(cfg.get("player_muted", False))
         try:
+            self._speed = config.validate_player_speed(
+                cfg.get("player_speed", config.PLAYER_DEFAULT_SPEED)
+            )
+        except ValueError:
+            self._speed = config.PLAYER_DEFAULT_SPEED
+        self._loop = bool(cfg.get("player_loop", False))
+        try:
             width = int(cfg.get("player_width", config.PLAYER_DEFAULT_WIDTH))
         except (TypeError, ValueError, OverflowError):
             width = config.PLAYER_DEFAULT_WIDTH
@@ -1210,10 +1217,14 @@ class PlayerWindow(Adw.Window):
         )
 
     def _on_loop_toggled(self, button: Any) -> None:
-        self._loop = bool(button.get_active())
+        new_loop = bool(button.get_active())
+        changed = new_loop != self._loop
+        self._loop = new_loop
         self._loop_btn.set_tooltip_text(
             "Loop playback: on" if self._loop else "Loop playback: off"
         )
+        if changed:
+            self._update_config(player_loop=self._loop)
 
     def _cycle_speed(self) -> None:
         self._set_speed(next_playback_speed(self._speed))
@@ -1228,6 +1239,7 @@ class PlayerWindow(Adw.Window):
         if self._media_error is not None:
             self._speed = new_speed
             self._update_speed_ui()
+            self._update_config(player_speed=new_speed)
             return
         if abs(new_speed - self._speed) < 1e-9:
             self._update_speed_ui()
@@ -1236,6 +1248,7 @@ class PlayerWindow(Adw.Window):
         position = self.current_pos() if was_playing else self._pos_at_start
         self._speed = new_speed
         self._update_speed_ui()
+        self._update_config(player_speed=new_speed)
         if was_playing:
             self._play_from(position, playing=True)
         else:

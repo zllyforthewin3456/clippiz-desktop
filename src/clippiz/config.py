@@ -6,6 +6,7 @@ normalized on load/save so a bad value can't produce a broken command line.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -119,8 +120,10 @@ PLAYER_HOTKEY_CONFIG_KEYS = {
     *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
 }
 
-# Player window preferences (volume/mute and remembered window geometry).
+# Player window preferences (volume/mute/speed/loop and remembered geometry).
 # These only affect the local player window, never capture.
+PLAYER_SPEED_CHOICES = (0.25, 0.5, 1.0, 1.5, 2.0)
+PLAYER_DEFAULT_SPEED = 1.0
 PLAYER_DEFAULT_WIDTH = 1000
 PLAYER_DEFAULT_HEIGHT = 680
 PLAYER_MIN_WIDTH = 620
@@ -130,10 +133,26 @@ PLAYER_MAX_HEIGHT = 4320
 PLAYER_STATE_CONFIG_KEYS = {
     "player_volume",
     "player_muted",
+    "player_speed",
+    "player_loop",
     "player_width",
     "player_height",
     "player_fullscreen",
 }
+
+
+def validate_player_speed(value: object) -> float:
+    """Return a supported playback speed or raise ValueError."""
+    try:
+        speed = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Playback speed must be a number") from exc
+    if not math.isfinite(speed):
+        raise ValueError("Playback speed must be finite")
+    for choice in PLAYER_SPEED_CHOICES:
+        if abs(speed - choice) < 1e-9:
+            return choice
+    raise ValueError("Unsupported playback speed")
 
 SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
 
@@ -189,6 +208,8 @@ DEFAULTS: dict = {
     # Player window preferences: audio volume/mute and remembered geometry.
     "player_volume": 100,
     "player_muted": False,
+    "player_speed": PLAYER_DEFAULT_SPEED,
+    "player_loop": False,
     "player_width": PLAYER_DEFAULT_WIDTH,
     "player_height": PLAYER_DEFAULT_HEIGHT,
     "player_fullscreen": False,
@@ -641,6 +662,11 @@ def normalize_config(raw: object) -> dict:
 
     cfg["player_volume"] = _int_in(cfg.get("player_volume"), 0, 100, 100)
     cfg["player_muted"] = _bool(cfg.get("player_muted"), False)
+    try:
+        cfg["player_speed"] = validate_player_speed(cfg.get("player_speed"))
+    except ValueError:
+        cfg["player_speed"] = PLAYER_DEFAULT_SPEED
+    cfg["player_loop"] = _bool(cfg.get("player_loop"), False)
     cfg["player_width"] = _int_in(
         cfg.get("player_width"),
         PLAYER_MIN_WIDTH,
