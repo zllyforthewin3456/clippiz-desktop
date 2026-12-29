@@ -24,3 +24,4 @@
 22. Added configurable player shortcuts for cycling playback speed (`S`) and toggling loop (`L`), with tooltips and Settings rows.
 23. Added configurable player volume Up/Down shortcuts that adjust volume in 5% steps with tooltip hints and persisted volume.
 24. The Latest Capture stat card is now clickable and opens the newest clip in the built-in player.
+25. External video files can now be dragged from a file manager onto a category chip/section and are safely imported into that category.

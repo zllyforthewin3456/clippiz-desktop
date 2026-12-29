@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -281,6 +282,30 @@ def normalize_clip_filename(new_name: object, current_name: str) -> str:
     if Path(cleaned).suffix.lower() not in CLIP_EXTENSIONS:
         raise ValueError("Clip name must end with " + ", ".join(CLIP_EXTENSIONS))
     return cleaned
+
+
+def paths_from_uri_list(payload: str) -> list[Path]:
+    """Parse local file:// URIs from a drag-and-drop text/uri-list payload."""
+    if not isinstance(payload, str) or "\x00" in payload or len(payload) > 200000:
+        return []
+    paths: list[Path] = []
+    seen: set[str] = set()
+    for raw in payload.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parsed = urllib.parse.urlparse(line)
+        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+            continue
+        decoded = urllib.parse.unquote(parsed.path)
+        if not decoded:
+            continue
+        path = Path(decoded)
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+    return paths
 
 
 def format_clip_paths(paths: list[Path | str]) -> str:
@@ -3553,6 +3578,43 @@ class GalleryWindow(Adw.ApplicationWindow):
         target.connect("leave", on_leave)
         target.connect("drop", on_drop)
         widget.add_controller(target)
+        try:
+            file_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+
+            def on_file_drop(_target, value, _x, _y):
+                widget.remove_css_class(drop_class)
+                paths: list[Path] = []
+                try:
+                    for item in value.get_files():
+                        raw_path = item.get_path() if item is not None else None
+                        if raw_path:
+                            paths.append(Path(raw_path))
+                except Exception:  # noqa: BLE001 - bad drag payload
+                    return False
+                if not paths:
+                    return False
+                if category != "" and category not in self._categories:
+                    self._toast("That category no longer exists", 3500)
+                    return False
+                self._start_import_paths(paths, category)
+                return True
+
+            file_target.connect("enter", on_enter)
+            file_target.connect("leave", on_leave)
+            file_target.connect("drop", on_file_drop)
+            widget.add_controller(file_target)
+        except Exception as exc:  # noqa: BLE001 - older GTK/FileList unavailable
+            _log_gui(f"External file drop target unavailable: {exc!r}")
+
+    def _handle_external_drop(self, category: str, payload: str) -> bool:
+        paths = paths_from_uri_list(payload)
+        if not paths:
+            return False
+        if category != "" and category not in self._categories:
+            self._toast("That category no longer exists", 3500)
+            return False
+        self._start_import_paths(paths, category)
+        return True
 
     def _handle_clip_drop(self, category: str, payload: object) -> bool:
         if not isinstance(payload, str) or "\x00" in payload or len(payload) > 200000:
@@ -3560,9 +3622,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         try:
             data = json.loads(payload)
         except (TypeError, ValueError, json.JSONDecodeError):
-            return False
+            return self._handle_external_drop(category, payload)
         if not isinstance(data, dict):
-            return False
+            # Could be a text/uri-list dropped as plain text.
+            return self._handle_external_drop(category, payload)
         paths = data.get("paths")
         if not isinstance(paths, list):
             return False

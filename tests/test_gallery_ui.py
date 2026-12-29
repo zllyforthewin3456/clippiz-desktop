@@ -230,6 +230,21 @@ class GalleryNonGuiTests(unittest.TestCase):
             ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
         )
 
+    def test_paths_from_uri_list(self) -> None:
+        payload = (
+            "# comment\r\n"
+            "file:///tmp/my%20clip.mp4\r\n"
+            "file://localhost/tmp/second.mkv\r\n"
+            "https://example.com/ignore.mp4\r\n"
+            "file:///tmp/my%20clip.mp4\r\n"
+        )
+        self.assertEqual(
+            gallery.paths_from_uri_list(payload),
+            [Path("/tmp/my clip.mp4"), Path("/tmp/second.mkv")],
+        )
+        self.assertEqual(gallery.paths_from_uri_list("not a uri"), [])
+        self.assertEqual(gallery.paths_from_uri_list("file:///tmp/a\x00b.mp4"), [])
+
     def test_format_clip_paths_for_clipboard(self) -> None:
         self.assertEqual(
             gallery.format_clip_paths(["/clips/a.mp4", " /clips/b.mp4 ", "/clips/a.mp4", ""]),
