@@ -358,13 +358,23 @@ def after_boot():
         win._on_search_changed(win._search_entry)
         if len(win._clips) != 1:
             fail("clearing search did not restore clips")
-        # Multi-select toggle and clear.
+        # Multi-select toggle, batch favorite, and clear.
         first_card = next(iter(win._cards_by_key.values()))
         first_card.select_check.set_active(True)
         if len(win._selected_paths) != 1:
             fail("clip selection did not register")
         if not win._selection_bar.get_reveal_child():
             fail("selection action bar should be visible")
+        win._toggle_selected_favorites()
+        if not win._is_favorite(win._clips[0]):
+            fail("batch favorite did not favorite the selected clip")
+        if "Unfavorite" not in win._fav_sel_btn.get_label():
+            fail("batch favorite button did not switch to Unfavorite")
+        first_card = next(iter(win._cards_by_key.values()))
+        win._toggle_selected_favorites()
+        if win._is_favorite(win._clips[0]):
+            fail("batch unfavorite did not remove the star")
+        first_card = next(iter(win._cards_by_key.values()))
         win._clear_selection()
         if win._selected_paths or first_card.select_check.get_active():
             fail("clearing selection failed")

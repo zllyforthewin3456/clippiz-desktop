@@ -1723,6 +1723,14 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._merge_sel_btn.set_sensitive(False)
         self._merge_sel_btn.connect("clicked", lambda *_: self._merge_selected())
         selection_box.append(self._merge_sel_btn)
+        self._fav_sel_btn = Gtk.Button(label="★ Favorite")
+        self._fav_sel_btn.add_css_class("flat")
+        self._fav_sel_btn.add_css_class("selection-action")
+        self._fav_sel_btn.set_tooltip_text(
+            "Add all selected clips to Favorites, or remove them if already starred"
+        )
+        self._fav_sel_btn.connect("clicked", lambda *_: self._toggle_selected_favorites())
+        selection_box.append(self._fav_sel_btn)
         move_sel_btn = Gtk.Button(label="Move selected")
         move_sel_btn.add_css_class("flat")
         move_sel_btn.add_css_class("selection-action")
@@ -2318,6 +2326,38 @@ class GalleryWindow(Adw.ApplicationWindow):
         )
         self._refresh_clips(force=True)
 
+    def _toggle_selected_favorites(self) -> None:
+        clips = self._selected_clips()
+        if not clips:
+            self._toast("Select one or more clips first", 3000)
+            return
+        keys = [favorites.clip_key(clip.path) for clip in clips]
+        all_fav = all(key in self._favorites for key in keys)
+        desired = not all_fav
+        changed = 0
+        for key in keys:
+            if desired and key not in self._favorites:
+                self._favorites.add(key)
+                changed += 1
+            elif not desired and key in self._favorites:
+                self._favorites.discard(key)
+                changed += 1
+        if changed:
+            favorites.save_favorites(self._favorites)
+        noun = "clip" if len(clips) == 1 else "clips"
+        if changed:
+            self._toast(
+                f"{'Added' if desired else 'Removed'} {len(clips)} {noun} "
+                f"{'to' if desired else 'from'} favorites",
+                2500,
+            )
+        else:
+            self._toast(
+                f"Selected {noun} already {'favorites' if desired else 'not favorites'}",
+                2200,
+            )
+        self._refresh_clips(force=True)
+
     def _remap_favorite_key(self, old_key: str, new_key: str) -> None:
         if old_key == new_key or old_key not in self._favorites:
             return
@@ -2361,6 +2401,17 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._merge_sel_btn.set_sensitive(
                 count >= 2 and not self._merge_active
             )
+        except Exception:
+            pass
+        try:
+            selected = self._selected_clips()
+            all_fav = bool(selected) and all(
+                self._is_favorite(clip) for clip in selected
+            )
+            self._fav_sel_btn.set_label(
+                "☆ Unfavorite" if all_fav else "★ Favorite"
+            )
+            self._fav_sel_btn.set_sensitive(bool(selected))
         except Exception:
             pass
         for key, card in self._cards_by_key.items():
