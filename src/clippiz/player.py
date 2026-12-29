@@ -2091,6 +2091,9 @@ class PlayerWindow(Adw.Window):
         if action == "speed_next":
             self._cycle_speed()
             return True
+        if action == "speed_reset":
+            self._set_speed(1.0)
+            return True
         if action == "loop_toggle":
             self._loop_btn.set_active(not self._loop_btn.get_active())
             return True

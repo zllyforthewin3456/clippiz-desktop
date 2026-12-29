@@ -276,6 +276,8 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(defaults["player_hotkey_save_frame"], "C")
         self.assertEqual(defaults["player_hotkey_speed_next"], "S")
         self.assertEqual(defaults["player_hotkey_loop_toggle"], "L")
+        self.assertEqual(defaults["player_hotkey_speed_reset"], "1")
+        self.assertIn(("speed_reset", "Reset playback speed to 1x"), config.PLAYER_HOTKEY_ACTIONS)
         self.assertEqual(defaults["player_hotkey_volume_up"], "Up")
         self.assertEqual(defaults["player_hotkey_volume_down"], "Down")
         self.assertEqual(defaults["player_hotkey_skip_back_long"], "Page_Up")
