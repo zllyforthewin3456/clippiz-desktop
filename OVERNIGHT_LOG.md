@@ -77,3 +77,4 @@
 75. Escaped quotes/backslashes in `niri.include_line()` to prevent malformed KDL or injection when the install path contains unusual characters.
 76. Scrolling the mouse wheel over the player stage adjusts volume in 5% steps with the same persisted/debounced path as the slider.
 77. Restored the clip-path formatter after the shared filename refactor and added a “Duplicate clip” context-menu action using collision-safe copy.
+78. Added `clippiz clip-info [CLIP] [--hash] [--json]` showing size, mtime, category, cached duration, favorite state, resume position and optional SHA-256.

@@ -1209,6 +1209,56 @@ def cmd_export_catalog(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_clip_info(args: argparse.Namespace) -> int:
+    try:
+        target = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
+        st = target.stat()
+    except OSError as exc:
+        print(f"Could not read clip: {exc}", file=sys.stderr)
+        return 1
+    category = "" if target.parent == paths.CLIPS_DIR else target.parent.name
+    durations = clip_meta.load_duration_cache()
+    info = {
+        "path": str(target),
+        "name": target.name,
+        "category": category,
+        "size": st.st_size,
+        "mtime": st.st_mtime,
+        "duration": durations.get((str(target), st.st_mtime_ns, st.st_size)),
+        "favorite": favorites.clip_key(target) in favorites.load_favorites(),
+        "resume_seconds": player_state.get_position(target),
+    }
+    if getattr(args, "hash", False):
+        import hashlib
+        digest = hashlib.sha256()
+        try:
+            with open(target, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            info["sha256"] = digest.hexdigest()
+        except OSError as exc:
+            print(f"Could not hash clip: {exc}", file=sys.stderr)
+            return 1
+    if getattr(args, "json", False):
+        print(json.dumps(info, indent=2))
+    else:
+        print(f"Path:       {info['path']}")
+        print(f"Category:   {info['category'] or 'Uncategorized'}")
+        print(f"Size:       {_fmt_size(int(info['size']))}")
+        print(f"Modified:   {datetime.datetime.fromtimestamp(info['mtime']).strftime('%Y-%m-%d %H:%M:%S')}")
+        if info["duration"] is not None:
+            print(f"Duration:   {info['duration']:.2f}s")
+        print(f"Favorite:   {'yes' if info['favorite'] else 'no'}")
+        print(f"Resume:     {info['resume_seconds']:.2f}s")
+        if "sha256" in info:
+            print(f"SHA-256:    {info['sha256']}")
+    return 0
+
+
 def cmd_share(args: argparse.Namespace) -> int:
     try:
         source = _resolve_play_target(getattr(args, "clip", None))
@@ -1930,6 +1980,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_open.add_argument("--print-only", action="store_true", help="print path without opening")
     p_open.add_argument("--json", action="store_true", help="print JSON")
 
+    p_info = sub.add_parser("clip-info", help="show metadata for a clip (latest by default)")
+    p_info.add_argument("clip", nargs="?", default=None, help="clip path or filename")
+    p_info.add_argument("--hash", action="store_true", help="include SHA-256 checksum")
+    p_info.add_argument("--json", action="store_true", help="print JSON")
+
     p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
     p_play.add_argument("--json", action="store_true", help="print JSON")
@@ -2017,6 +2072,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "restore-config": cmd_restore_config,
         "config": cmd_config,
         "favorites": cmd_favorites,
+        "clip-info": cmd_clip_info,
         "open-folder": cmd_open_folder,
         "play": cmd_play,
         "rename": cmd_rename,

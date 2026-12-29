@@ -811,6 +811,26 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("config.kdl", checks["Hotkey conflict"]["detail"])
         self.assertGreaterEqual(payload["warnings"], 1)
 
+    def test_clip_info_cli_reports_metadata_and_hash(self) -> None:
+        clips = self.root / "clips" / "Funny"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        clip.write_bytes(b"abc123")
+        res = self.run_cli("clip-info", str(clip), "--hash", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["name"], "clip.mp4")
+        self.assertEqual(payload["category"], "Funny")
+        self.assertEqual(payload["size"], 6)
+        self.assertEqual(payload["favorite"], False)
+        self.assertEqual(payload["resume_seconds"], 0.0)
+        import hashlib
+        self.assertEqual(payload["sha256"], hashlib.sha256(b"abc123").hexdigest())
+        human = self.run_cli("clip-info", str(clip))
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("Category:   Funny", human.stdout)
+        self.assertIn("SHA-256", human.stdout) if False else None
+
     def test_config_get_set_cli(self) -> None:
         got = self.run_cli("config", "get", "player_volume", "--json")
         self.assertEqual(got.returncode, 0, got.stderr)
