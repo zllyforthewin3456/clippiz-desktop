@@ -1619,6 +1619,10 @@ class GalleryWindow(Adw.ApplicationWindow):
             "SAVE SHORTCUT"
         )
         self._stats_row.append(stat_box)
+        stat_box, self._stat_library_val, self._stat_library_detail = make_stat_card(
+            "LIBRARY"
+        )
+        self._stats_row.append(stat_box)
 
         self._storage_warning_label = Gtk.Label(label="")
         self._storage_warning_label.add_css_class("storage-warning")
@@ -1997,6 +2001,15 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._stat_clip_detail.set_label(
                     f"Press {hotkey or 'Save Clip'} to capture a moment"
                 )
+            fav_count = sum(1 for clip in clips if self._is_favorite(clip))
+            recent_count = len(filter_recent_clips(clips))
+            self._stat_library_val.set_label(
+                f"{len(clips)} clip{'s' if len(clips) != 1 else ''}"
+            )
+            self._stat_library_detail.set_label(
+                f"{fav_count} favorite{'s' if fav_count != 1 else ''} · "
+                f"{recent_count} recent"
+            )
         except Exception:
             pass
 

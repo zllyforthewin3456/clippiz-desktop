@@ -394,6 +394,8 @@ def after_boot():
             fail("replay buffer stat card did not update")
         if win._stat_hotkey_val.get_label() != config.DEFAULTS["hotkey"]:
             fail("hotkey stat card did not update")
+        if win._stat_library_val.get_label() != "1 clip":
+            fail("library stat card count wrong: " + win._stat_library_val.get_label())
         if not win._folder_btn.get_visible():
             fail("header clips folder button missing")
         if "latest" not in (win._stat_clip_box.get_tooltip_text() or "").lower():
