@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, desktop, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trim
+from . import __version__, categories, client, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -499,11 +499,15 @@ def _filter_sort_clip_entries(
     search: str = "",
     sort_mode: str = "newest",
     limit: Optional[int] = None,
+    favorites_only: bool = False,
 ) -> list[tuple[Path, os.stat_result]]:
     def clip_category(path: Path) -> str:
         return "" if path.parent == paths.CLIPS_DIR else path.parent.name
 
     result = list(entries)
+    if favorites_only:
+        fav_keys = favorites.load_favorites()
+        result = [(path, st) for path, st in result if favorites.clip_key(path) in fav_keys]
     if category is not None:
         needle_cat = category.strip().casefold()
         result = [
@@ -558,6 +562,7 @@ def cmd_clips(args: argparse.Namespace) -> int:
         search=str(getattr(args, "search", "") or ""),
         sort_mode=str(getattr(args, "sort", "newest") or "newest"),
         limit=getattr(args, "limit", None),
+        favorites_only=bool(getattr(args, "favorites", False)),
     )
     if getattr(args, "json", False):
         out = []
@@ -1251,6 +1256,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="sort order (default: newest)",
     )
     p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
+    p_clips.add_argument("--favorites", action="store_true", help="only favorite clips")
 
     p_stats = sub.add_parser("stats", help="show library size/category summary")
     p_stats.add_argument("--json", action="store_true", help="print JSON")

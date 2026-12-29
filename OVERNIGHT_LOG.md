@@ -48,3 +48,4 @@
 46. Added `clippiz merge CLIP... [--output-dir DIR] [--json]` using the existing normalized multi-clip merge pipeline.
 47. Added `clippiz duplicate CLIP [--name NAME] [--json]` for collision-safe clip copies beside the original.
 48. Added validated `clippiz restore-config [--json]` to restore `config.json.bak` safely (keeping the previous live config as the new backup).
+49. Added `clippiz clips --favorites` to filter the listing to starred clips using the same favorites store as the gallery.

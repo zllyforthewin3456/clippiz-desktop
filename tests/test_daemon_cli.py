@@ -220,6 +220,20 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Clips:       3", human.stdout)
         self.assertIn("Funny: 1", human.stdout)
 
+    def test_clips_listing_favorites_filter(self) -> None:
+        clips_dir = self.root / "clips"
+        (clips_dir / "Funny").mkdir(parents=True, exist_ok=True)
+        a = clips_dir / "a.mp4"
+        b = clips_dir / "Funny" / "b.mp4"
+        a.write_bytes(b"a")
+        b.write_bytes(b"b")
+        fav_file = self.root / "config" / "favorites.json"
+        fav_file.parent.mkdir(parents=True, exist_ok=True)
+        fav_file.write_text(json.dumps(["Funny/b.mp4"]), encoding="utf-8")
+        res = self.run_cli("clips", "--favorites", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([item["name"] for item in json.loads(res.stdout)], ["b.mp4"])
+
     def test_clips_listing_filters_sorts_and_limits(self) -> None:
         clips_dir = self.root / "clips"
         funny = clips_dir / "Funny"
