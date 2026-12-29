@@ -129,3 +129,4 @@
 127. `clippiz doctor` now reports trash status with restorable clip count/size and warns when Trash is non-empty.
 128. `maintenance.safe_cleanup()` and `clippiz cleanup` now report a combined `total_removed` count across all housekeeping categories.
 129. `clippiz share` now accepts multiple clips, preserving single-clip JSON output while adding batch `items`/`errors` and partial-failure reporting.
+130. Installer updates now replace the app `src/` tree completely so stale `__pycache__` bytecode and removed modules cannot mask newly installed versions.

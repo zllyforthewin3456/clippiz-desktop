@@ -270,8 +270,12 @@ if [ ! -x "$SRC/clippiz" ]; then
 fi
 
 if [ -d "$INSTALL_DIR" ]; then
-    # Merge new code/docs on top; runtime folders (config/clips/logs/cache/
-    # run/integrations) are not in the archive, so existing user data stays.
+    # Replace the app code tree completely so removed modules and stale
+    # __pycache__ bytecode cannot survive an update; runtime folders
+    # (config/clips/logs/cache/run/integrations) stay untouched.
+    if [ -d "$INSTALL_DIR/src" ]; then
+        find "$INSTALL_DIR/src" -depth -delete 2>/dev/null || true
+    fi
     cp -a -- "$SRC"/. "$INSTALL_DIR"/
     echo "Updated Clippiz in $INSTALL_DIR"
 else
