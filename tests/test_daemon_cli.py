@@ -168,6 +168,32 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Newer.mp4", res.stdout)
         self.assertNotIn("not_a_clip.txt", res.stdout)
 
+    def test_clips_listing_skips_symlinks_and_snapshots_stats(self) -> None:
+        clips_dir = self.root / "clips"
+        category = clips_dir / "Funny"
+        category.mkdir(parents=True, exist_ok=True)
+        real = category / "real.mp4"
+        real.write_bytes(b"real-clip")
+        outside = self.root / "outside.mp4"
+        outside.write_bytes(b"secret-outside")
+        alias_file = clips_dir / "alias.mp4"
+        alias_file.symlink_to(outside)
+        linked_category = clips_dir / "Linked"
+        linked_category.symlink_to(self.root, target_is_directory=True)
+        (self.root / "leak.mp4").write_bytes(b"leak")
+        (clips_dir / "note.txt").write_text("ignore", encoding="utf-8")
+        res = self.run_cli("clips", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        listed = json.loads(res.stdout)
+        self.assertEqual([item["name"] for item in listed], ["real.mp4"])
+        self.assertEqual(listed[0]["category"], "Funny")
+        self.assertEqual(listed[0]["size"], len(b"real-clip"))
+        self.assertGreater(listed[0]["mtime"], 0)
+        human = self.run_cli("clips")
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("Funny/real.mp4", human.stdout)
+        self.assertNotIn("secret-outside", human.stdout)
+
     def test_save_hotkey_autostarts_daemon(self) -> None:
         self._install_fake_gsr()
         res = self.run_cli("save", "--quiet", timeout=40.0)

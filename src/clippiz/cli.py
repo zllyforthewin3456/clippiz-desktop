@@ -24,6 +24,7 @@ import datetime
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -431,38 +432,69 @@ def cmd_hotkey_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _list_clips() -> list[Path]:
-    if not paths.CLIPS_DIR.is_dir():
-        return []
-    clips: list[Path] = []
+def _list_clip_entries() -> list[tuple[Path, os.stat_result]]:
+    """Return regular clip files and their lstat snapshots, newest first.
+
+    Symlinks are ignored both for clip files and category folders, and stats
+    are captured once so concurrent deletes/renames cannot crash listing.
+    """
+    root = paths.CLIPS_DIR
     try:
-        entries = list(paths.CLIPS_DIR.iterdir())
+        if not root.is_dir() or root.is_symlink():
+            return []
+        entries = list(root.iterdir())
     except OSError:
         return []
+    found: list[tuple[Path, os.stat_result]] = []
+
+    def add(path: Path) -> None:
+        if path.suffix.lower() not in CLIP_EXTENSIONS:
+            return
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return
+        if stat.S_ISREG(st.st_mode):
+            found.append((path, st))
+
     for entry in entries:
         try:
-            if entry.is_file() and entry.suffix.lower() in CLIP_EXTENSIONS:
-                clips.append(entry)
-            elif (
-                entry.is_dir()
-                and not entry.is_symlink()
-                and not entry.name.startswith(".")
-            ):
-                for child in entry.iterdir():
-                    if child.is_file() and child.suffix.lower() in CLIP_EXTENSIONS:
-                        clips.append(child)
+            st = os.lstat(entry)
         except OSError:
             continue
-    clips.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return clips
+        if stat.S_ISREG(st.st_mode):
+            add(entry)
+        elif (
+            stat.S_ISDIR(st.st_mode)
+            and not stat.S_ISLNK(st.st_mode)
+            and not entry.name.startswith(".")
+        ):
+            try:
+                children = list(entry.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                add(child)
+    found.sort(
+        key=lambda item: (
+            item[1].st_mtime,
+            item[0].name.casefold(),
+            str(item[0]),
+        ),
+        reverse=True,
+    )
+    return found
+
+
+def _list_clips() -> list[Path]:
+    return [path for path, _st in _list_clip_entries()]
 
 
 def cmd_clips(args: argparse.Namespace) -> int:
-    clips = _list_clips()
+    clips = _list_clip_entries()
     if getattr(args, "json", False):
         out = []
-        for p in clips:
-            st = p.stat()
+        for p, st in clips:
             category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
             out.append(
                 {
@@ -478,14 +510,13 @@ def cmd_clips(args: argparse.Namespace) -> int:
     if not clips:
         print(f"No clips in {paths.CLIPS_DIR}")
         return 0
-    for p in clips:
+    for p, st in clips:
         try:
-            st = p.stat()
             when = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
             category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
             display = f"{category}/{p.name}" if category else p.name
             print(f"{when}  {_fmt_size(st.st_size):>10}  {display}")
-        except OSError:
+        except (OSError, ValueError, OverflowError):
             continue
     return 0
 
