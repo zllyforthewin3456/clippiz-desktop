@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QFrame,
     QHBoxLayout,
@@ -32,6 +33,17 @@ ROLE_DURATION = int(Qt.ItemDataRole.UserRole) + 4
 ROLE_ACCENT = int(Qt.ItemDataRole.UserRole) + 5
 ROLE_FILENAME = int(Qt.ItemDataRole.UserRole) + 6
 ROLE_GLYPH = int(Qt.ItemDataRole.UserRole) + 7
+CLIPS_MIME = "application/x-clippiz-clips"
+
+
+def _mime_has_clips(mime) -> bool:
+    if mime is None:
+        return False
+    return bool(
+        mime.hasFormat(CLIPS_MIME)
+        or mime.hasUrls()
+        or mime.hasText()
+    )
 
 
 class FlowLayout(QLayout):
@@ -124,10 +136,43 @@ def _cover_pixmap(source: QPixmap, width: int, height: int) -> QPixmap:
 
 class ClickableLabel(QLabel):
     clicked = Signal()
+    dragStarted = Signal()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._press_pos: Optional[QPoint] = None
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if (
+            self._press_pos is not None
+            and event.buttons() & Qt.MouseButton.LeftButton
+        ):
+            distance = (
+                event.position().toPoint() - self._press_pos
+            ).manhattanLength()
+            if distance >= QApplication.startDragDistance():
+                self._press_pos = None
+                self.dragStarted.emit()
+                return
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
+        was_click = (
+            self._press_pos is not None
+            and event.button() == Qt.MouseButton.LeftButton
+        )
+        self._press_pos = None
+        if was_click:
             self.clicked.emit()
+            event.accept()
+            return
         super().mouseReleaseEvent(event)
 
 
@@ -141,14 +186,18 @@ class RailChipButton(QPushButton):
         count: int,
         value: str,
         parent=None,
+        *,
+        window_ref=None,
     ) -> None:
         super().__init__(parent)
+        self.window_ref = window_ref
         self.category_value = value
         self._label_text = label
         self.setObjectName("railChip")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(32)
+        self.setAcceptDrops(True)
         self.setToolTip(f"Show {label} ({count})")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
@@ -172,6 +221,83 @@ class RailChipButton(QPushButton):
     def set_count(self, count: int) -> None:
         self._count.setText(str(count))
         self.setToolTip(f"Show {self._label_text} ({count})")
+
+    def _set_drop_active(self, active: bool) -> None:
+        theme.set_dynamic_property(self, "dropActive", bool(active))
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if _mime_has_clips(event.mimeData()):
+            self._set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if _mime_has_clips(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self._set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        self._set_drop_active(False)
+        handler = getattr(self.window_ref, "_handle_qdrop", None)
+        if callable(handler) and handler(self.category_value, event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+
+class CategoryHeader(QFrame):
+    """Clickable category section header that also accepts dropped clips/files."""
+
+    def __init__(self, grid: "ClipGrid", category: str) -> None:
+        super().__init__(grid.content)
+        self.grid = grid
+        self.category = category
+        self.setObjectName("categorySectionHeader")
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _set_drop_active(self, active: bool) -> None:
+        theme.set_dynamic_property(self, "dropActive", bool(active))
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            handler = getattr(
+                self.grid.window_ref, "_on_category_chip_clicked", None
+            )
+            if callable(handler):
+                handler(self.category)
+        super().mouseReleaseEvent(event)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if _mime_has_clips(event.mimeData()):
+            self._set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if _mime_has_clips(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self._set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        self._set_drop_active(False)
+        handler = getattr(self.grid.window_ref, "_handle_qdrop", None)
+        if callable(handler) and handler(self.category, event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
 
 
 class ClipItem:
@@ -260,7 +386,12 @@ class ClipCard(QFrame):
         self._thumb.setStyleSheet("background: transparent; border: none;")
         self._thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._thumb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._thumb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._thumb.setToolTip(
+            f"Play {self.clip.name} — drag to a category chip to move it"
+        )
         self._thumb.clicked.connect(lambda: self.grid._play(self.item))
+        self._thumb.dragStarted.connect(self._start_drag)
         self._thumb_layout.addWidget(self._thumb)
 
         # Overlay badges/selection are absolutely positioned inside the thumb.
@@ -369,6 +500,11 @@ class ClipCard(QFrame):
         super().resizeEvent(event)
         self._layout_overlays()
         self._update_elided_text()
+
+    def _start_drag(self) -> None:
+        starter = getattr(self.grid, "start_drag", None)
+        if callable(starter):
+            starter(self.item)
 
     def _layout_overlays(self) -> None:
         w, h = self._thumb_frame.width(), self._thumb_frame.height()
@@ -500,6 +636,76 @@ class ClipGrid(QScrollArea):
         self._empty_subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_subtitle_label.setWordWrap(True)
         empty_layout.addWidget(self._empty_subtitle_label)
+
+        # Library empty state actions (Linux Adw.StatusPage parity).
+        self._empty_library_actions = QWidget(self._empty)
+        library_actions = QVBoxLayout(self._empty_library_actions)
+        library_actions.setContentsMargins(0, 6, 0, 0)
+        library_actions.setSpacing(8)
+        library_actions.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        primary_row = QHBoxLayout()
+        primary_row.setSpacing(8)
+        primary_row.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_save_btn = QPushButton("Save Clip", self._empty_library_actions)
+        self._empty_save_btn.setObjectName("primaryButton")
+        self._empty_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_save_btn.clicked.connect(
+            lambda: self.window_ref._on_save_clip()
+        )
+        primary_row.addWidget(self._empty_save_btn)
+        self._empty_import_btn = QPushButton(
+            "Import clips…", self._empty_library_actions
+        )
+        self._empty_import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_import_btn.clicked.connect(
+            lambda: self.window_ref._prompt_import_clips()
+        )
+        primary_row.addWidget(self._empty_import_btn)
+        library_actions.addLayout(primary_row)
+        secondary_row = QHBoxLayout()
+        secondary_row.setSpacing(8)
+        secondary_row.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_folder_btn = QPushButton(
+            "Open clips folder", self._empty_library_actions
+        )
+        self._empty_folder_btn.setObjectName("flatButton")
+        self._empty_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_folder_btn.clicked.connect(
+            lambda: self.window_ref._open_clips_folder()
+        )
+        secondary_row.addWidget(self._empty_folder_btn)
+        self._empty_settings_btn = QPushButton(
+            "Capture settings", self._empty_library_actions
+        )
+        self._empty_settings_btn.setObjectName("flatButton")
+        self._empty_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_settings_btn.clicked.connect(
+            lambda: self.window_ref._on_settings()
+        )
+        secondary_row.addWidget(self._empty_settings_btn)
+        library_actions.addLayout(secondary_row)
+        self._empty_hint_label = QLabel(
+            "Ctrl+S saves a clip from this window", self._empty_library_actions
+        )
+        self._empty_hint_label.setObjectName("emptyHint")
+        self._empty_hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        library_actions.addWidget(self._empty_hint_label)
+        empty_layout.addWidget(self._empty_library_actions)
+
+        # Filtered/search empty state action.
+        self._empty_filtered_actions = QWidget(self._empty)
+        filtered_actions = QHBoxLayout(self._empty_filtered_actions)
+        filtered_actions.setContentsMargins(0, 6, 0, 0)
+        filtered_actions.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self._empty_clear_btn = QPushButton("Show all clips", self._empty_filtered_actions)
+        self._empty_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_clear_btn.clicked.connect(
+            lambda: self.window_ref._clear_empty_filter()
+        )
+        filtered_actions.addWidget(self._empty_clear_btn)
+        empty_layout.addWidget(self._empty_filtered_actions)
+        self._empty_filtered_actions.setVisible(False)
+
         self._root.addWidget(self._empty)
         self._root.addStretch(1)
         self._sections_layout: Optional[QVBoxLayout] = None
@@ -511,6 +717,7 @@ class ClipGrid(QScrollArea):
         self._signals_blocked = False
         self._empty_title = "No clips yet"
         self._empty_subtitle = "Save a clip to see it here."
+        self._empty_filtered = False
         self._empty_visible = True
 
     # compatibility / configuration helpers
@@ -534,6 +741,11 @@ class ClipGrid(QScrollArea):
 
     def _show_menu(self, item: ClipItem, global_pos: QPoint) -> None:
         self.window_ref._show_clip_context_menu(item.clip, global_pos)
+
+    def start_drag(self, item: ClipItem) -> None:
+        handler = getattr(self.window_ref, "_start_clip_drag", None)
+        if callable(handler):
+            handler(item.clip)
 
     # QListWidget-like proxy API
     def count(self) -> int:
@@ -671,11 +883,32 @@ class ClipGrid(QScrollArea):
         self._notify_selection()
 
     # content build
-    def set_empty_state(self, title: str, subtitle: str) -> None:
+    def set_empty_state(
+        self,
+        title: str,
+        subtitle: str,
+        *,
+        filtered: bool = False,
+        clear_label: str = "",
+    ) -> None:
         self._empty_title = str(title)
         self._empty_subtitle = str(subtitle)
+        self._empty_filtered = bool(filtered)
         self._empty_title_label.setText(self._empty_title)
         self._empty_subtitle_label.setText(self._empty_subtitle)
+        if hasattr(self, "_empty_library_actions"):
+            self._empty_library_actions.setVisible(not self._empty_filtered)
+            self._empty_filtered_actions.setVisible(self._empty_filtered)
+            self._empty_clear_btn.setText(str(clear_label or "Show all clips"))
+
+    def set_empty_hint(self, text: str) -> None:
+        if hasattr(self, "_empty_hint_label"):
+            self._empty_hint_label.setText(str(text))
+
+    def set_empty_library_subtitle(self, text: str) -> None:
+        self._empty_subtitle = str(text)
+        if not getattr(self, "_empty_filtered", False):
+            self._empty_subtitle_label.setText(self._empty_subtitle)
 
     def _clear_sections(self) -> None:
         if self._sections_layout is not None:
@@ -726,11 +959,7 @@ class ClipGrid(QScrollArea):
             section_layout = QVBoxLayout(section)
             section_layout.setContentsMargins(0, 0, 0, 0)
             section_layout.setSpacing(8)
-            header = QFrame(section)
-            header.setObjectName("categorySectionHeader")
-            header.setStyleSheet(
-                f"QFrame#categorySectionHeader {{ border: none; border-bottom: 1px solid {theme.active_theme()['border']}; }}"
-            )
+            header = CategoryHeader(self, category)
             header_layout = QHBoxLayout(header)
             header_layout.setContentsMargins(0, 4, 0, 5)
             header_layout.setSpacing(7)
@@ -743,8 +972,14 @@ class ClipGrid(QScrollArea):
                 glyph = "▸"
             icon_label = QLabel(glyph, header)
             icon_label.setStyleSheet(f"color: {accent}; font-size: 10pt; font-weight: 700;")
+            icon_label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
             header_layout.addWidget(icon_label)
             title = QLabel(category or "Uncategorized", header)
+            title.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
             title.setObjectName("sectionHeaderTitle")
             title.setToolTip(
                 f"Drop clips here or click to filter {category or 'Uncategorized'}"
@@ -754,6 +989,9 @@ class ClipGrid(QScrollArea):
                 f"{len(items)} clip" + ("" if len(items) == 1 else "s"), header
             )
             count.setObjectName("sectionHeaderCount")
+            count.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
             header_layout.addWidget(count)
             header_layout.addStretch(1)
             section_layout.addWidget(header)

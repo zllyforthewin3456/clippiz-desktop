@@ -216,5 +216,99 @@ class MaintenanceTests(unittest.TestCase):
         )
 
 
+    def test_safe_cleanup_extended_caches_metadata_and_favorites(self) -> None:
+        from clippiz_win import favorites, library, player_state, share, trash
+
+        now = time.time()
+        clip = self.clips / "Keep.mp4"
+        clip.write_bytes(b"keep")
+        clip_in_cat = self.clips / "Funny" / "Clip.mp4"
+        clip_in_cat.parent.mkdir()
+        clip_in_cat.write_bytes(b"clip")
+        empty_category = self.clips / "Empty"
+        empty_category.mkdir()
+
+        stale_temp = self.clips / ".trim-stale.mp4"
+        stale_temp.write_bytes(b"x")
+        os.utime(stale_temp, (now - 7200, now - 7200))
+
+        trash_source = self.clips / "TrashMe.mp4"
+        trash_source.write_bytes(b"t")
+        trash.move_clip_to_trash(
+            trash_source, clips_dir=self.clips, now=100.0
+        )
+
+        share_dir = self.root / "share"
+        share_dir.mkdir()
+        old_share = share_dir / "old.mp4"
+        old_share.write_bytes(b"share")
+        os.utime(old_share, (now - 30 * 86400, now - 30 * 86400))
+        keep_share = share_dir / "new.mp4"
+        keep_share.write_bytes(b"new")
+        os.utime(keep_share, (now, now))
+
+        meta_path = self.root / "category_meta.json"
+        library.save_category_meta(
+            {"Funny": {"color": "green", "icon": "star"}, "Gone": {"color": "red"}},
+            meta_path,
+        )
+
+        thumbs_dir = self.root / "thumbs"
+        thumbs_dir.mkdir()
+        orphan_thumb = thumbs_dir / "orphan.jpg"
+        orphan_thumb.write_bytes(b"jpg")
+        import hashlib
+
+        st = clip.stat()
+        valid_name = (
+            hashlib.sha1(
+                f"{clip.resolve()}|{st.st_mtime_ns}|{st.st_size}|320".encode()
+            ).hexdigest()
+            + ".jpg"
+        )
+        valid_thumb = thumbs_dir / valid_name
+        valid_thumb.write_bytes(b"valid")
+
+        positions = self.root / "positions.json"
+        player_state.save_position(clip, 5.0, positions)
+        player_state.save_position(self.clips / "Gone.mp4", 6.0, positions)
+
+        fav_path = self.root / "favorites.json"
+        favorites.save_favorites({"Keep.mp4", "Gone.mp4"}, fav_path)
+
+        counts = maintenance.safe_cleanup(
+            self.clips,
+            max_temp_age_seconds=3600,
+            now=now,
+            positions_path=positions,
+            category_meta_path=meta_path,
+            favorites_path=fav_path,
+            share_dir=share_dir,
+            thumbs_dir=thumbs_dir,
+        )
+        self.assertEqual(counts["temp_files"], 1)
+        self.assertEqual(counts["trash"], 1)
+        self.assertEqual(counts["share_files"], 1)
+        self.assertEqual(counts["empty_categories"], 1)
+        self.assertEqual(counts["category_styles"], 1)
+        self.assertEqual(counts["positions"], 1)
+        self.assertEqual(counts["thumbnails"], 1)
+        self.assertEqual(counts["favorites"], 1)
+        self.assertFalse(stale_temp.exists())
+        self.assertFalse(empty_category.exists())
+        self.assertFalse(old_share.exists())
+        self.assertTrue(keep_share.exists())
+        self.assertFalse(orphan_thumb.exists())
+        self.assertTrue(valid_thumb.exists())
+        self.assertEqual(
+            list(player_state.load_positions(positions)), [str(clip)]
+        )
+        self.assertEqual(favorites.load_favorites(fav_path), {"Keep.mp4"})
+        self.assertEqual(
+            library.load_category_meta(meta_path),
+            {"Funny": {"color": "green", "icon": "star"}},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

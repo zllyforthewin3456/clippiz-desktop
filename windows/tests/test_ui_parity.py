@@ -834,10 +834,17 @@ class WindowsUiParityTests(unittest.TestCase):
                 window._category_combo.setCurrentIndex(
                     window._category_combo.findData("Funny")
                 )
-                with mock.patch.object(
-                    main_window_module.QInputDialog,
-                    "getText",
-                    return_value=("Clutch", True),
+                with (
+                    mock.patch.object(
+                        main_window_module.RenameCategoryDialog,
+                        "exec",
+                        return_value=main_window_module.QDialog.DialogCode.Accepted,
+                    ),
+                    mock.patch.object(
+                        main_window_module.RenameCategoryDialog,
+                        "result_name",
+                        return_value="Clutch",
+                    ),
                 ):
                     window._on_rename_category()
                 self.assertEqual(window._gallery_filter, "Clutch")
@@ -962,10 +969,17 @@ class WindowsUiParityTests(unittest.TestCase):
                     settings.assert_called_once_with(initial_tab="hotkey")
 
                 # New category and move-to-category prompts.
-                with mock.patch.object(
-                    main_window_module.QInputDialog,
-                    "getText",
-                    return_value=("Highlights", True),
+                with (
+                    mock.patch.object(
+                        main_window_module.NewCategoryDialog,
+                        "exec",
+                        return_value=main_window_module.QDialog.DialogCode.Accepted,
+                    ),
+                    mock.patch.object(
+                        main_window_module.NewCategoryDialog,
+                        "result_category",
+                        return_value=("Highlights", "blue", "folder"),
+                    ),
                 ):
                     window._on_new_category()
                 self.assertIn("Highlights", library.list_categories(clips))
@@ -981,10 +995,17 @@ class WindowsUiParityTests(unittest.TestCase):
                         .endswith("Replay.mp4")
                     )
                 )
-                with mock.patch.object(
-                    main_window_module.QInputDialog,
-                    "getItem",
-                    return_value=("Highlights", True),
+                with (
+                    mock.patch.object(
+                        main_window_module.MoveTargetDialog,
+                        "exec",
+                        return_value=main_window_module.QDialog.DialogCode.Accepted,
+                    ),
+                    mock.patch.object(
+                        main_window_module.MoveTargetDialog,
+                        "result_target",
+                        return_value="Highlights",
+                    ),
                 ):
                     window._move_selected_clip()
                 self.assertTrue((clips / "Highlights" / "Replay.mp4").is_file())
@@ -994,10 +1015,17 @@ class WindowsUiParityTests(unittest.TestCase):
                 self.assertIsNotNone(moved_back)
                 # Move prompt path for an individual clip.
                 target_clip = moved_back.clip
-                with mock.patch.object(
-                    main_window_module.QInputDialog,
-                    "getItem",
-                    return_value=("Uncategorized", True),
+                with (
+                    mock.patch.object(
+                        main_window_module.MoveTargetDialog,
+                        "exec",
+                        return_value=main_window_module.QDialog.DialogCode.Accepted,
+                    ),
+                    mock.patch.object(
+                        main_window_module.MoveTargetDialog,
+                        "result_target",
+                        return_value="",
+                    ),
                 ):
                     window._move_clip_to_prompt(target_clip)
                 self.assertTrue((clips / "Replay.mp4").is_file())
@@ -1006,10 +1034,17 @@ class WindowsUiParityTests(unittest.TestCase):
                 window._last_clip_signature = None
                 window._refresh_clips(force=True)
                 clip_obj = next(c for c in window._clips if c.name == "Replay.mp4")
-                with mock.patch.object(
-                    main_window_module.QInputDialog,
-                    "getText",
-                    return_value=("Renamed", True),
+                with (
+                    mock.patch.object(
+                        main_window_module.RenameClipDialog,
+                        "exec",
+                        return_value=main_window_module.QDialog.DialogCode.Accepted,
+                    ),
+                    mock.patch.object(
+                        main_window_module.RenameClipDialog,
+                        "result_name",
+                        return_value="Renamed",
+                    ),
                 ):
                     window._prompt_rename_clip(clip_obj)
                 self.assertTrue((clips / "Renamed.mp4").is_file())
@@ -1362,6 +1397,449 @@ class WindowsUiParityTests(unittest.TestCase):
                 self.assertTrue(controller.disconnected if hasattr(controller, "disconnected") else True)
             finally:
                 self._close_window(window)
+
+
+    def test_empty_state_actions_clear_filter_and_count_pill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            window, _controller, clips, _cfg_path = self._make_window(root)
+            try:
+                grid = window._clip_list
+                self.assertFalse(grid._empty_library_actions.isHidden())
+                self.assertTrue(grid._empty_filtered_actions.isHidden())
+                self.assertIn("Ctrl+S", grid._empty_hint_label.text())
+                self.assertIn("Ctrl+Shift+S", grid._empty_hint_label.text())
+                self.assertIn("Ctrl+Shift+S", grid._empty_subtitle_label.text())
+                self.assertIn("60 seconds", grid._empty_subtitle_label.text())
+
+                with mock.patch.object(window, "_on_save_clip") as save:
+                    grid._empty_save_btn.click()
+                    save.assert_called_once()
+                with mock.patch.object(window, "_prompt_import_clips") as import_clips:
+                    grid._empty_import_btn.click()
+                    import_clips.assert_called_once()
+                with mock.patch.object(window, "_open_clips_folder") as open_folder:
+                    grid._empty_folder_btn.click()
+                    open_folder.assert_called_once()
+                with mock.patch.object(window, "_on_settings") as settings:
+                    grid._empty_settings_btn.click()
+                    settings.assert_called_once_with()
+
+                for name in ("Alpha.mp4", "Beta.mp4", "Gamma.mp4"):
+                    (clips / name).write_bytes(b"video")
+                (clips / "Empty").mkdir()
+                window._last_clip_signature = None
+                window._populate_categories()
+                window._refresh_clips(force=True)
+                self.assertEqual(grid.count(), 3)
+
+                window._search_edit.setText("Alpha")
+                window._search_debounce_timer.stop()
+                window._apply_search_change()
+                self.assertEqual(grid.count(), 1)
+                self.assertEqual(window._count_pill.text(), "1 of 3 clips")
+                window._category_combo.setCurrentIndex(
+                    window._category_combo.findData(config.GALLERY_FILTER_ALL)
+                )
+                window._search_edit.setText("no-such-clip")
+                window._search_debounce_timer.stop()
+                window._apply_search_change()
+                self.assertEqual(grid.count(), 0)
+                self.assertTrue(grid._empty_library_actions.isHidden())
+                self.assertFalse(grid._empty_filtered_actions.isHidden())
+                self.assertEqual(grid._empty_clear_btn.text(), "Clear search")
+                grid._empty_clear_btn.click()
+                self.assertEqual(window._search_edit.text(), "")
+                self.assertEqual(grid.count(), 3)
+
+                window._category_combo.setCurrentIndex(
+                    window._category_combo.findData("Empty")
+                )
+                self.assertEqual(grid.count(), 0)
+                self.assertFalse(grid._empty_filtered_actions.isHidden())
+                self.assertEqual(grid._empty_clear_btn.text(), "Show all clips")
+                self.assertTrue(grid._empty_library_actions.isHidden())
+                grid._empty_clear_btn.click()
+                self.assertEqual(window._gallery_filter, config.GALLERY_FILTER_ALL)
+                self.assertEqual(grid.count(), 3)
+            finally:
+                self._close_window(window)
+
+    def test_status_rail_spinner_banner_and_stop_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            window, controller, _clips, _cfg_path = self._make_window(root)
+            try:
+                window._hotkey_registered = False
+                window._refresh_hotkey_banner()
+                self.assertFalse(window._hotkey_banner.isHidden())
+                self.assertIn("Ctrl+Shift+S", window._hotkey_banner.text())
+                window._hotkey_registered = True
+                window._refresh_hotkey_banner()
+                self.assertTrue(window._hotkey_banner.isHidden())
+                window._hotkey_registered = False
+                window._refresh_hotkey_banner()
+
+                window._apply_status(
+                    {
+                        "state": "running",
+                        "message": "recording",
+                        "connected": True,
+                        "last_error": "",
+                    }
+                )
+                self.assertFalse(window._stop_btn.isHidden())
+                self.assertTrue(window._retry_btn.isHidden())
+                self.assertEqual(window._stop_btn.text(), "Stop capture")
+                self.assertTrue(window._save_btn.isEnabled())
+                self.assertFalse(window._spinner.isSpinning())
+
+                window._apply_status(
+                    {
+                        "state": "starting",
+                        "message": "Starting capture…",
+                        "connected": False,
+                        "last_error": "",
+                    }
+                )
+                self.assertFalse(window._stop_btn.isHidden())
+                self.assertFalse(window._spinner.isHidden())
+                self.assertTrue(window._spinner.isSpinning())
+
+                window._apply_status(
+                    {
+                        "state": "error",
+                        "message": "boom",
+                        "last_error": "gdigrab failed",
+                        "connected": False,
+                    }
+                )
+                self.assertTrue(window._stop_btn.isHidden())
+                self.assertFalse(window._retry_btn.isHidden())
+                self.assertEqual(window._retry_btn.text(), "Retry capture")
+                self.assertIn("gdigrab failed", window._status_label.text())
+
+                window._apply_status(
+                    {
+                        "state": "connected",
+                        "message": "Capture stopped",
+                        "connected": False,
+                        "last_error": "",
+                    }
+                )
+                self.assertEqual(window._retry_btn.text(), "Start capture")
+                self.assertFalse(window._save_btn.isEnabled())
+
+                window._apply_status(
+                    {
+                        "state": "disconnected",
+                        "message": "Built-in capture is not running.",
+                        "connected": False,
+                        "last_error": "",
+                    }
+                )
+                self.assertTrue(window._save_btn.isEnabled())
+
+                window._saving = True
+                window._sync_busy_ui()
+                self.assertTrue(window._spinner.isSpinning())
+                self.assertFalse(window._save_btn.isEnabled())
+                self.assertIn("Saving", window._save_btn.text())
+                window._saving = False
+                window._sync_busy_ui()
+                self.assertTrue(window._save_btn.isEnabled())
+                self.assertIn("Save Clip", window._save_btn.text())
+
+                controller.state = "running"
+                controller.message = "recording"
+                window._apply_status(controller.status())
+                window._stop_btn.click()
+                self.assertEqual(len(controller.stop_calls), 1)
+                self.assertTrue(window._stop_btn.isHidden())
+                self.assertFalse(window._retry_btn.isHidden())
+                window._retry_btn.click()
+                self.assertEqual(len(controller.start_calls), 1)
+                self.assertFalse(window._stop_btn.isHidden())
+                self.assertTrue(window._retry_btn.isHidden())
+            finally:
+                self._close_window(window)
+
+    def test_drag_drop_move_external_import_and_uri_list(self) -> None:
+        import json
+
+        from PySide6.QtCore import QMimeData, QUrl
+        from clippiz_win.ui.clip_grid import CLIPS_MIME, CategoryHeader
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            window, _controller, clips, _cfg_path = self._make_window(root)
+            try:
+                (clips / "Funny").mkdir()
+                clip = clips / "Replay.mp4"
+                clip.write_bytes(b"video")
+                window._last_clip_signature = None
+                window._populate_categories()
+                window._refresh_clips(force=True)
+                self.assertTrue(
+                    any(btn.acceptDrops() for btn in window._chip_buttons)
+                )
+                headers = window._clip_list.findChildren(CategoryHeader)
+                self.assertTrue(headers)
+                self.assertTrue(headers[0].acceptDrops())
+
+                payload = json.dumps({"paths": [str(clip)]})
+                self.assertTrue(window._handle_clip_drop("Funny", payload))
+                moved = clips / "Funny" / "Replay.mp4"
+                self.assertTrue(moved.is_file())
+                self.assertFalse(clip.exists())
+                self.assertIn("Moved 1 clip to Funny", window.statusBar().currentMessage())
+
+                # Moving back to Uncategorized via empty target.
+                self.assertTrue(
+                    window._handle_clip_drop(
+                        "", json.dumps({"paths": [str(moved)]})
+                    )
+                )
+                self.assertTrue(clip.is_file())
+                self.assertFalse(moved.exists())
+
+                # Invalid/unknown targets and payloads are handled safely.
+                self.assertFalse(window._handle_clip_drop("Missing", payload))
+                self.assertFalse(
+                    window._handle_clip_drop(
+                        "Funny", json.dumps({"paths": [str(clips / "Gone.mp4")]})
+                    )
+                )
+                self.assertFalse(window._handle_clip_drop("Funny", "{not json"))
+
+                # External drop copies files into the target category.
+                external = root / "External.mp4"
+                external.write_bytes(b"external")
+                self.assertTrue(window._handle_external_drop("Funny", [external]))
+                self.assertTrue((clips / "Funny" / "External.mp4").is_file())
+                self.assertTrue(external.is_file())
+
+                # QMimeData URL drop path imports too.
+                external2 = root / "External2.mp4"
+                external2.write_bytes(b"external2")
+                mime = QMimeData()
+                mime.setUrls([QUrl.fromLocalFile(str(external2))])
+                self.assertTrue(window._handle_qdrop("", mime))
+                self.assertTrue((clips / "External2.mp4").is_file())
+
+                # URI list helper parses local file:// URIs.
+                parsed = main_window_module.paths_from_uri_list(
+                    external.as_uri()
+                )
+                self.assertEqual(parsed, [external])
+                self.assertEqual(
+                    main_window_module.paths_from_uri_list("https://example.com/x"),
+                    [],
+                )
+
+                # Drag payload uses selected clips and our MIME type.
+                window._last_clip_signature = None
+                window._refresh_clips(force=True)
+                item = window._clip_list.item_by_path(str(clip))
+                self.assertIsNotNone(item)
+                item.setSelected(True)
+                captured: dict = {}
+
+                class _FakeDrag:
+                    def __init__(self, _parent):
+                        pass
+
+                    def setMimeData(self, data):
+                        captured["mime"] = data
+
+                    def setPixmap(self, pixmap):
+                        captured["pixmap"] = pixmap
+
+                    def exec(self, *args):
+                        captured["exec"] = args
+                        return 0
+
+                with mock.patch.object(main_window_module, "QDrag", _FakeDrag):
+                    window._start_clip_drag(item.clip)
+                self.assertEqual(captured["exec"], (Qt.DropAction.MoveAction,))
+                dragged = captured["mime"]
+                self.assertTrue(dragged.hasFormat(CLIPS_MIME))
+                dragged_payload = json.loads(
+                    bytes(dragged.data(CLIPS_MIME)).decode("utf-8")
+                )
+                self.assertEqual(dragged_payload["paths"], [str(clip)])
+            finally:
+                self._close_window(window)
+
+    def test_player_loading_audio_seek_preview_and_error_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clip = root / "Clip.mp4"
+            clip.write_bytes(b"video")
+            cfg_path = root / "config.json"
+            config.save_config({}, cfg_path)
+            positions = root / "positions.json"
+            media = {
+                "width": 1280,
+                "height": 720,
+                "fps": 25.0,
+                "video_codec": "h264",
+                "audio_codec": "aac",
+                "has_audio": True,
+                "duration": 60.0,
+            }
+            with mock.patch.object(
+                player_module.player_utils, "probe_media", return_value=media
+            ):
+                player = PlayerWindow(
+                    clip, config_path=cfg_path, positions_path=positions
+                )
+                try:
+                    self.assertFalse(player._loading.isHidden())
+                    self.assertTrue(player._spinner.isSpinning())
+                    self.assertTrue(player._stage_play_btn.isHidden())
+                    self.assertEqual(player._skip_back_btn.text(), "10")
+                    self.assertEqual(player._skip_forward_btn.text(), "10")
+                    self.assertTrue(player._volume_label.isHidden())
+                    self.assertFalse(player._volume_slider.isHidden())
+                    self.assertFalse(player._mute_btn.isHidden())
+
+                    player._on_duration(60000)
+                    player._on_media_status(
+                        player_module.QMediaPlayer.MediaStatus.LoadedMedia
+                    )
+                    self.assertTrue(player._loading.isHidden())
+                    self.assertFalse(player._spinner.isSpinning())
+                    self.assertFalse(player._stage_play_btn.isHidden())
+
+                    player._on_position(2000)
+                    player._on_slider_hovered(30000)
+                    self.assertIn("0:30 / 1:00", player._time_label.text())
+                    player._on_slider_hover_ended()
+                    self.assertIn("0:02 / 1:00", player._time_label.text())
+                    with mock.patch.object(player._player, "setPosition") as seek:
+                        player._on_slider_moved(45000)
+                        self.assertIn("0:45 / 1:00", player._time_label.text())
+                        seek.assert_not_called()
+                        player._slider.blockSignals(True)
+                        player._slider.setValue(45000)
+                        player._slider.blockSignals(False)
+                        player._on_slider_released()
+                        seek.assert_called_once_with(45000)
+
+                    player._on_error("decode failed")
+                    self.assertTrue(player._loading.isHidden())
+                    self.assertFalse(player._play_btn.isEnabled())
+                    self.assertFalse(player._slider.isEnabled())
+                    self.assertIn("decode failed", player._status_label.text())
+                    self.assertTrue(player._stage_play_btn.isHidden())
+                finally:
+                    player.close()
+                    player.deleteLater()
+                    self.app.processEvents()
+
+            no_audio_media = dict(media, has_audio=False)
+            with mock.patch.object(
+                player_module.player_utils,
+                "probe_media",
+                return_value=no_audio_media,
+            ):
+                silent = PlayerWindow(
+                    clip, config_path=cfg_path, positions_path=positions
+                )
+                try:
+                    self.assertTrue(silent._volume_slider.isHidden())
+                    self.assertTrue(silent._mute_btn.isHidden())
+                finally:
+                    silent.close()
+                    silent.deleteLater()
+                    self.app.processEvents()
+
+    def test_linux_category_rename_and_move_dialogs(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+        from clippiz_win.ui.category_style_dialog import (
+            NewCategoryDialog,
+            RenameCategoryDialog,
+        )
+        from clippiz_win.ui.move_dialog import MoveTargetDialog
+        from clippiz_win.ui.rename_clip_dialog import RenameClipDialog
+
+        new_dialog = NewCategoryDialog(["Existing"])
+        try:
+            new_dialog._name.setText(" . ")
+            new_dialog._on_accept()
+            self.assertTrue(new_dialog._error_label.isVisible() or bool(new_dialog._error_label.text()))
+            self.assertIsNone(new_dialog.result_category())
+            new_dialog._name.setText("Existing")
+            new_dialog._on_accept()
+            self.assertIn("already exists", new_dialog._error_label.text())
+            new_dialog._name.setText("Highlights")
+            new_dialog._color.setCurrentIndex(
+                new_dialog._color.findData("green")
+            )
+            new_dialog._icon.setCurrentIndex(new_dialog._icon.findData("star"))
+            new_dialog._on_accept()
+            self.assertEqual(
+                new_dialog.result_category(), ("Highlights", "green", "star")
+            )
+        finally:
+            new_dialog.deleteLater()
+
+        rename_dialog = RenameCategoryDialog("Funny", ["Funny", "Other"])
+        try:
+            rename_dialog._name.setText("Other")
+            rename_dialog._on_accept()
+            self.assertIn("already exists", rename_dialog._error_label.text())
+            self.assertIsNone(rename_dialog.result_name())
+            rename_dialog._name.setText("Clutch")
+            rename_dialog._on_accept()
+            self.assertEqual(rename_dialog.result_name(), "Clutch")
+        finally:
+            rename_dialog.deleteLater()
+
+        clip_dialog = RenameClipDialog(
+            "Clip.mp4",
+            checker=lambda name: (
+                (False, "taken") if name == "Taken.mp4" else (True, "")
+            ),
+        )
+        try:
+            clip_dialog._name_edit.setText("Taken.mp4")
+            clip_dialog._on_accept()
+            self.assertEqual(clip_dialog._error_label.text(), "taken")
+            self.assertIsNone(clip_dialog.result_name())
+            clip_dialog._name_edit.setText("Renamed")
+            clip_dialog._on_accept()
+            self.assertEqual(clip_dialog.result_name(), "Renamed.mp4")
+        finally:
+            clip_dialog.deleteLater()
+
+        move_dialog = MoveTargetDialog(
+            "Move clip",
+            "Clip.mp4",
+            [
+                ("Uncategorized", "", True),
+                ("Funny", "Funny", True),
+                ("Current", "Current", False),
+            ],
+            allow_new=True,
+        )
+        try:
+            rows = [
+                b
+                for b in move_dialog.findChildren(QPushButton)
+                if b.objectName() == "moveRow"
+            ]
+            self.assertEqual(len(rows), 4)
+            self.assertFalse(rows[2].isEnabled())
+            rows[1].click()
+            self.assertEqual(move_dialog.result_target(), "Funny")
+            rows[3].click()
+            self.assertEqual(
+                move_dialog.result_target(), MoveTargetDialog.NEW_CATEGORY
+            )
+        finally:
+            move_dialog.deleteLater()
 
 
 if __name__ == "__main__":

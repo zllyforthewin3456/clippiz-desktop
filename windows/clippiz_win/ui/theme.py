@@ -12,7 +12,7 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -300,6 +300,14 @@ QFrame#selectionBar {
     border: 1px solid $selected_border;
     border-radius: 8px;
 }
+QFrame#categorySectionHeader {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid $hairline;
+}
+QFrame#categorySectionHeader[dropActive="true"] {
+    border-bottom-color: $accent_bright;
+}
 QFrame#clipCard {
     background-color: $surface_alt;
     border: 1px solid $hairline;
@@ -381,6 +389,7 @@ QLabel#clipBadge { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
 QLabel#clipNewBadge { font-size: 7.2pt; font-weight: 700; }
 QLabel#emptyTitle { font-size: 15pt; font-weight: 650; }
 QLabel#emptySubtitle { color: $muted; font-size: 9.5pt; }
+QLabel#emptyHint { color: $muted; font-size: 8.3pt; font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
 QLabel#storageWarning {
     color: $warning;
     background-color: $surface;
@@ -421,6 +430,12 @@ QLabel#toast[kind="error"] { border-color: $error; color: $error; }
 QLabel#playerTitle { font-size: 9.8pt; font-weight: 600; }
 QLabel#playerTime { font-size: 8.8pt; color: $text; font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
 QLabel#playerFrame, QLabel#inspectorCaption { color: $muted; font-size: 8.1pt; }
+QLabel#playerLoadingLabel { font-size: 10.5pt; font-weight: 650; }
+QLabel#playerLoadingDetail {
+    color: $muted;
+    font-size: 8.3pt;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+}
 QLabel#playerError {
     color: $error;
     background-color: $video_scrim;
@@ -498,6 +513,10 @@ QPushButton#railChip:checked {
     background-color: $selected_fill;
     border-color: $selected_border;
 }
+QPushButton#railChip[dropActive="true"] {
+    background-color: $selected_fill;
+    border-color: $accent_bright;
+}
 QPushButton#chip {
     background-color: transparent;
     border: 1px solid transparent;
@@ -507,6 +526,17 @@ QPushButton#chip {
 }
 QPushButton#chip:hover { background-color: $surface_alt; }
 QPushButton#chip:checked { background-color: $selected_fill; border-color: $selected_border; }
+QPushButton#moveRow {
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid $hairline;
+    border-radius: 0;
+    padding: 4px;
+    text-align: left;
+}
+QPushButton#moveRow:hover { background-color: $surface_alt; }
+QPushButton#moveRow:disabled { background-color: transparent; }
+QLabel#moveArrow { color: $muted; font-size: 13pt; font-weight: 600; }
 QPushButton#selectionAction {
     background-color: transparent;
     border-color: transparent;
@@ -1133,6 +1163,70 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
 
 
 # ------------------------------------------------------------------- widgets
+class BusySpinner(QWidget):
+    """Small rotating-arc busy indicator matching the Linux GTK spinner."""
+
+    def __init__(self, parent=None, diameter: int = 16) -> None:
+        super().__init__(parent)
+        self._diameter = max(10, int(diameter))
+        self.setFixedSize(self._diameter, self._diameter)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._angle = 0
+        self._running = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._advance)
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._timer.start()
+        self.update()
+
+    def stop(self) -> None:
+        self._running = False
+        self._timer.stop()
+        self.update()
+
+    def setRunning(self, running: bool) -> None:  # noqa: N802
+        if running:
+            self.start()
+        else:
+            self.stop()
+
+    def isSpinning(self) -> bool:  # noqa: N802
+        return self._running
+
+    def _advance(self) -> None:
+        self._angle = (self._angle + 30) % 360
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 (Qt API)
+        palette = active_theme()
+        accent = QColor(
+            str(palette.get("accent_bright") or palette.get("accent") or "#355c87")
+        )
+        track = QColor(str(palette.get("border") or "#30363d"))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        width = max(1.8, self._diameter * 0.14)
+        margin = self._diameter * 0.16
+        rect = QRectF(
+            margin,
+            margin,
+            self._diameter - 2 * margin,
+            self._diameter - 2 * margin,
+        )
+        base_pen = QPen(track, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setPen(base_pen)
+        painter.drawArc(rect, 0, 360 * 16)
+        arc_pen = QPen(accent, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setPen(arc_pen)
+        painter.drawArc(rect, (-self._angle) * 16, 110 * 16)
+        painter.end()
+
+
 class AmbientWidget(QWidget):
     """Root background: flat dark slate, or the custom theme image if set."""
 

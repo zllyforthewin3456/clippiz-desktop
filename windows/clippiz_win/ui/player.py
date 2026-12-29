@@ -34,6 +34,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QStyle,
+    QStyleOptionSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -81,6 +83,85 @@ class _FrameJob(QRunnable):
                 self.signals.finished.emit(result, "")
             except RuntimeError:
                 pass
+
+
+class SeekSlider(QSlider):
+    """Click-anywhere, drag-to-scrub seek bar with hover time preview."""
+
+    hovered = Signal(int)
+    hoverEnded = Signal()
+
+    def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None) -> None:
+        super().__init__(orientation, parent)
+        self.setMouseTracking(True)
+
+    def _value_at(self, x: float) -> int:
+        if self.maximum() <= self.minimum():
+            return self.minimum()
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        style = self.style()
+        groove = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderGroove,
+            self,
+        )
+        handle = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider,
+            option,
+            QStyle.SubControl.SC_SliderHandle,
+            self,
+        )
+        span = max(1, groove.width() - handle.width())
+        pos = int(x - (groove.x() + handle.width() / 2))
+        return int(
+            QStyle.sliderValueFromPosition(
+                self.minimum(),
+                self.maximum(),
+                max(0, min(span, pos)),
+                span,
+                option.upsideDown,
+            )
+        )
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.maximum() > self.minimum()
+        ):
+            event.accept()
+            self.setSliderDown(True)
+            value = self._value_at(event.position().x())
+            self.setValue(value)
+            self.sliderMoved.emit(value)
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        value = self._value_at(event.position().x())
+        if event.buttons() & Qt.MouseButton.LeftButton and self.isSliderDown():
+            event.accept()
+            self.setValue(value)
+            self.sliderMoved.emit(value)
+            return
+        self.hovered.emit(value)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if event.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
+            event.accept()
+            value = self._value_at(event.position().x())
+            self.setValue(value)
+            self.sliderMoved.emit(value)
+            self.setSliderDown(False)
+            self.sliderReleased.emit()
+            return
+        super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self.hoverEnded.emit()
+        super().leaveEvent(event)
 
 
 def _make_key_names() -> dict[int, str]:
@@ -138,6 +219,8 @@ class PlayerWindow(QDialog):
         self._position_ms = 0
         self._media_error: Optional[str] = None
         self._media_info: dict = {}
+        self._has_audio = True
+        self._media_ready = False
         self._fps = FALLBACK_FPS
         self._volume = 100
         self._muted = False
@@ -210,6 +293,7 @@ class PlayerWindow(QDialog):
         self._player.setSource(QUrl.fromLocalFile(str(self.clip_path)))
         if self._fullscreen:
             QTimer.singleShot(0, self._restore_fullscreen)
+        self._apply_audio_visibility()
         QTimer.singleShot(200, self._begin_initial_playback)
 
     # ------------------------------------------------------------------ UI
@@ -230,6 +314,7 @@ class PlayerWindow(QDialog):
         hl.addWidget(logo)
         self._title_label = QLabel(self.clip_path.name, header)
         self._title_label.setObjectName("playerTitle")
+        self._title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._title_label.setToolTip(self.clip_path.name)
         self._title_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
@@ -292,12 +377,43 @@ class PlayerWindow(QDialog):
         self._video.installEventFilter(self)
         stage.installEventFilter(self)
         stage_layout.addWidget(self._video, 0, 0)
+
+        # Centered loading overlay shown until the first media frame arrives.
+        self._loading = QWidget(stage)
+        self._loading.setObjectName("playerLoading")
+        self._loading.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        loading_layout = QVBoxLayout(self._loading)
+        loading_layout.setContentsMargins(0, 0, 0, 0)
+        loading_layout.setSpacing(6)
+        loading_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._spinner = theme.BusySpinner(self._loading, 32)
+        loading_layout.addWidget(
+            self._spinner, 0, Qt.AlignmentFlag.AlignHCenter
+        )
+        loading_label = QLabel("Loading clip…", self._loading)
+        loading_label.setObjectName("playerLoadingLabel")
+        loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        loading_layout.addWidget(loading_label)
+        self._loading_detail = QLabel(self.clip_path.name, self._loading)
+        self._loading_detail.setObjectName("playerLoadingDetail")
+        self._loading_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._loading_detail.setMaximumWidth(420)
+        loading_layout.addWidget(self._loading_detail)
+        stage_layout.addWidget(
+            self._loading, 0, 0, Qt.AlignmentFlag.AlignCenter
+        )
+        self._spinner.start()
+        self._loading.setVisible(True)
+
         self._stage_play_btn = QPushButton(stage)
         self._stage_play_btn.setObjectName("stagePlayButton")
         self._stage_play_btn.setIcon(theme.icon("play", "#f0f4f9", 22))
         self._stage_play_btn.setToolTip("Play")
         self._stage_play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._stage_play_btn.clicked.connect(self._toggle_play)
+        self._stage_play_btn.setVisible(False)
         stage_layout.addWidget(
             self._stage_play_btn, 0, 0, Qt.AlignmentFlag.AlignCenter
         )
@@ -340,11 +456,13 @@ class PlayerWindow(QDialog):
         timeline.addWidget(self._frame_label)
         controls_layout.addLayout(timeline)
 
-        self._slider = QSlider(Qt.Orientation.Horizontal, controls)
+        self._slider = SeekSlider(Qt.Orientation.Horizontal, controls)
         self._slider.setObjectName("playerSeek")
         self._slider.setRange(0, 0)
         self._slider.sliderMoved.connect(self._on_slider_moved)
         self._slider.sliderReleased.connect(self._on_slider_released)
+        self._slider.hovered.connect(self._on_slider_hovered)
+        self._slider.hoverEnded.connect(self._on_slider_hover_ended)
         controls_layout.addWidget(self._slider)
 
         row = QHBoxLayout()
@@ -361,7 +479,9 @@ class PlayerWindow(QDialog):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             return button
 
-        self._skip_back_btn = control_button("skip-back", "Back 10 seconds")
+        self._skip_back_btn = control_button(
+            "skip-back", "Back 10 seconds", text=str(int(SKIP_SECONDS))
+        )
         self._skip_back_btn.clicked.connect(lambda: self._skip(-SKIP_SECONDS))
         row.addWidget(self._skip_back_btn)
 
@@ -373,7 +493,9 @@ class PlayerWindow(QDialog):
         self._play_btn.clicked.connect(self._toggle_play)
         row.addWidget(self._play_btn)
 
-        self._skip_forward_btn = control_button("skip-forward", "Forward 10 seconds")
+        self._skip_forward_btn = control_button(
+            "skip-forward", "Forward 10 seconds", text=str(int(SKIP_SECONDS))
+        )
         self._skip_forward_btn.clicked.connect(lambda: self._skip(SKIP_SECONDS))
         row.addWidget(self._skip_forward_btn)
 
@@ -404,6 +526,7 @@ class PlayerWindow(QDialog):
         self._volume_label = QLabel(f"{self._volume}%", controls)
         self._volume_label.setObjectName("playerMeta")
         self._volume_label.setMinimumWidth(34)
+        self._volume_label.setVisible(False)
         row.addWidget(self._volume_label)
 
         self._mute_btn = control_button("mute" if self._muted else "volume", "Mute")
@@ -531,9 +654,30 @@ class PlayerWindow(QDialog):
             except (TypeError, ValueError):
                 fps = 0.0
             self._fps = fps if fps > 0 else FALLBACK_FPS
+            self._has_audio = bool(info.get("has_audio", True))
             self._media_info_text = (
                 player_utils.format_media_info(info) or "Media info unavailable"
             )
+
+    def _apply_audio_visibility(self) -> None:
+        if not hasattr(self, "_volume_slider"):
+            return
+        available = bool(self._has_audio)
+        self._volume_slider.setVisible(available)
+        self._mute_btn.setVisible(available)
+        self._volume_label.setVisible(False)
+
+    def _hide_loading(self) -> None:
+        if hasattr(self, "_spinner"):
+            self._spinner.stop()
+        if hasattr(self, "_loading"):
+            self._loading.setVisible(False)
+
+    def _finish_loading(self) -> None:
+        self._hide_loading()
+        if not self._media_ready:
+            self._media_ready = True
+        self._update_play_controls()
 
     def _read_preferences(self, cfg: dict) -> None:
         self._volume = max(
@@ -587,6 +731,7 @@ class PlayerWindow(QDialog):
         if hasattr(self, "_player"):
             self._player.setPlaybackRate(float(self._speed))
         self._updating_controls = False
+        self._apply_audio_visibility()
         self._update_fullscreen_ui()
         self._update_time_label()
 
@@ -656,11 +801,14 @@ class PlayerWindow(QDialog):
             + self._shortcut_hint("speed_next")
             + " (click to cycle)"
         )
-        self._volume_slider.setToolTip(
-            f"Volume: {self._volume}%"
-            + self._shortcut_hint("volume_up")
-            + self._shortcut_hint("volume_down")
-        )
+        hint_down = self._shortcut_hint("volume_down").strip(" ()")
+        hint_up = self._shortcut_hint("volume_up").strip(" ()")
+        if hint_down or hint_up:
+            label = f"{self._volume}% ({hint_down}/{hint_up})".strip("/")
+            volume_tip = f"Volume: {label}"
+        else:
+            volume_tip = f"Volume: {self._volume}%"
+        self._volume_slider.setToolTip(volume_tip)
 
     def reload_preferences(self, cfg: Optional[dict] = None) -> None:
         cfg = cfg if cfg is not None else config.load_config(self._config_path)
@@ -707,7 +855,11 @@ class PlayerWindow(QDialog):
         self._set_position_ms(self._resume_target_ms)
 
     def _begin_initial_playback(self) -> None:
-        if self._closing or self._initial_playback_started:
+        if (
+            self._closing
+            or self._initial_playback_started
+            or self._media_error is not None
+        ):
             return
         self._initial_playback_started = True
         if self._duration_ms > 0 and not self._resume_applied:
@@ -728,6 +880,7 @@ class PlayerWindow(QDialog):
             QMediaPlayer.MediaStatus.BufferingMedia,
             QMediaPlayer.MediaStatus.BufferedMedia,
         ):
+            self._finish_loading()
             if not self._initial_playback_started and self._duration_ms > 0:
                 self._begin_initial_playback()
         elif status == QMediaPlayer.MediaStatus.EndOfMedia:
@@ -748,28 +901,31 @@ class PlayerWindow(QDialog):
         player_state.clear_position(self.clip_path, self._positions_path)
 
     def _on_position(self, position: int) -> None:
+        if self._slider.isSliderDown():
+            return
         self._position_ms = max(0, int(position))
-        if not self._slider.isSliderDown():
-            self._slider.blockSignals(True)
-            self._slider.setValue(
-                min(self._position_ms, self._duration_ms or self._position_ms)
-            )
-            self._slider.blockSignals(False)
+        self._slider.blockSignals(True)
+        self._slider.setValue(
+            min(self._position_ms, self._duration_ms or self._position_ms)
+        )
+        self._slider.blockSignals(False)
         self._update_time_label()
         if self._playing and time.monotonic() - self._last_position_save >= 5.0:
             self._remember_position()
 
-    def _update_time_label(self) -> None:
+    def _update_time_label(self, position_ms: Optional[int] = None) -> None:
         if not hasattr(self, "_time_label"):
             return
+        shown_ms = self._position_ms if position_ms is None else int(position_ms)
+        shown_ms = max(0, min(shown_ms, self._duration_ms or shown_ms))
         self._time_label.setText(
-            f"{format_clock(self._position_ms)} / {format_clock(self._duration_ms)}"
+            f"{format_clock(shown_ms)} / {format_clock(self._duration_ms)}"
         )
         if hasattr(self, "_frame_label"):
             show = self._fps > 0
             self._frame_label.setVisible(show)
             if show:
-                seconds = self._position_ms / 1000.0
+                seconds = shown_ms / 1000.0
                 index = int(seconds * self._fps)
                 duration_s = self._duration_ms / 1000.0
                 if duration_s > 0:
@@ -777,14 +933,22 @@ class PlayerWindow(QDialog):
                 self._frame_label.setText(f"Frame ≈ {index + 1:,}")
 
     def _on_slider_moved(self, value: int) -> None:
-        self._position_ms = max(0, int(value))
+        preview = max(0, min(int(value), self._duration_ms or int(value)))
+        self._update_time_label(preview)
+
+    def _on_slider_hovered(self, value: int) -> None:
+        self._update_time_label(max(0, int(value)))
+
+    def _on_slider_hover_ended(self) -> None:
         self._update_time_label()
-        self._player.setPosition(int(value))
 
     def _on_slider_released(self) -> None:
-        value = int(self._slider.value())
+        value = max(0, int(self._slider.value()))
+        if self._duration_ms > 0:
+            value = min(value, self._duration_ms)
         self._position_ms = value
         self._player.setPosition(value)
+        self._update_time_label()
         self._remember_position()
 
     def _update_play_controls(self) -> None:
@@ -795,7 +959,11 @@ class PlayerWindow(QDialog):
         self._stage_play_btn.setIcon(
             theme.icon("pause" if self._playing else "play", "#f0f4f9", 22)
         )
-        self._stage_play_btn.setVisible(not self._playing)
+        self._stage_play_btn.setVisible(
+            not self._playing
+            and self._media_ready
+            and self._media_error is None
+        )
         self._stage_play_btn.setToolTip(
             ("Pause" if self._playing else "Play")
             + self._shortcut_hint("play_pause")
@@ -803,6 +971,8 @@ class PlayerWindow(QDialog):
 
     def _on_state(self, state) -> None:
         self._playing = state == QMediaPlayer.PlaybackState.PlayingState
+        if self._playing and not self._media_ready:
+            self._finish_loading()
         self._update_play_controls()
         self._update_hotkey_tooltips()
         if not self._playing and self._initial_playback_started:
@@ -811,6 +981,10 @@ class PlayerWindow(QDialog):
     def _on_error(self, *args) -> None:
         detail = " ".join(str(arg) for arg in args if arg not in (None, ""))
         self._media_error = detail or "playback error"
+        self._media_ready = False
+        self._hide_loading()
+        if hasattr(self, "_stage_play_btn"):
+            self._stage_play_btn.setVisible(False)
         self._status_label.setStyleSheet(f"color: {theme.ERROR};")
         self._status_label.setText(
             "Could not play this clip in the built-in player"
@@ -818,6 +992,22 @@ class PlayerWindow(QDialog):
             + ". Try opening it externally."
         )
         self._status_label.setVisible(True)
+        for widget in (
+            getattr(self, "_skip_back_btn", None),
+            getattr(self, "_play_btn", None),
+            getattr(self, "_skip_forward_btn", None),
+            getattr(self, "_frame_back_btn", None),
+            getattr(self, "_frame_forward_btn", None),
+            getattr(self, "_speed_btn", None),
+            getattr(self, "_volume_slider", None),
+            getattr(self, "_mute_btn", None),
+            getattr(self, "_save_frame_btn", None),
+            getattr(self, "_loop_btn", None),
+            getattr(self, "_fullscreen_btn", None),
+            getattr(self, "_slider", None),
+        ):
+            if widget is not None:
+                widget.setEnabled(False)
 
     # ----------------------------------------------------------- controls
     def _set_position_ms(self, position_ms: int) -> None:
@@ -847,6 +1037,8 @@ class PlayerWindow(QDialog):
         self._remember_position()
 
     def _toggle_play(self) -> None:
+        if self._media_error is not None:
+            return
         if self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self._player.pause()
         else:
@@ -1123,13 +1315,26 @@ class PlayerWindow(QDialog):
         self._status_label.setStyleSheet(f"color: {color};")
         self._status_label.setText(message)
         self._status_label.setVisible(True)
-        if not error:
-            QTimer.singleShot(2200, self._hide_status)
+        QTimer.singleShot(
+            5000 if error else 2200,
+            lambda expected=message: self._hide_status_if(expected),
+        )
 
     def _hide_status(self) -> None:
         if self._closing or self._saving_frame:
             return
         if hasattr(self, "_status_label") and self._media_error is None:
+            self._status_label.setVisible(False)
+
+    def _hide_status_if(self, expected: str) -> None:
+        if self._closing or self._saving_frame:
+            return
+        if self._media_error is not None:
+            return
+        if (
+            hasattr(self, "_status_label")
+            and self._status_label.text() == expected
+        ):
             self._status_label.setVisible(False)
 
     # ------------------------------------------------------------ frame UI
@@ -1166,16 +1371,22 @@ class PlayerWindow(QDialog):
         if self._closing:
             return
         if error or result is None:
+            message = f"Could not save frame: {error or 'unknown error'}"
             self._status_label.setStyleSheet(f"color: {theme.ERROR};")
-            self._status_label.setText(
-                f"Could not save frame: {error or 'unknown error'}"
-            )
+            self._status_label.setText(message)
             self._status_label.setVisible(True)
+            QTimer.singleShot(
+                6000, lambda expected=message: self._hide_status_if(expected)
+            )
         else:
             self._last_saved_frame = Path(result)
+            message = f"Frame saved: {Path(result).name}"
             self._status_label.setStyleSheet(f"color: {theme.SUCCESS};")
-            self._status_label.setText(f"Frame saved: {Path(result).name}")
+            self._status_label.setText(message)
             self._status_label.setVisible(True)
+            QTimer.singleShot(
+                4000, lambda expected=message: self._hide_status_if(expected)
+            )
 
     def _open_external(self) -> None:
         try:

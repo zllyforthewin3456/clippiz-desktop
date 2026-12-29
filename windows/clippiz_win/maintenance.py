@@ -229,10 +229,15 @@ def safe_cleanup(
     max_temp_age_seconds: float = 3600.0,
     now: Optional[float] = None,
     positions_path: Optional[Path | str] = None,
+    category_meta_path: Optional[Path | str] = None,
+    favorites_path: Optional[Path | str] = None,
+    share_dir: Optional[Path | str] = None,
+    thumbs_dir: Optional[Path | str] = None,
 ) -> dict[str, int]:
-    """Clean stale hidden temp files, expired trash, orphan thumbnail/cache files."""
+    """Run safe housekeeping: temp files, share cache, trash, metadata/caches."""
+    import hashlib
     import stat
-    from . import trash
+    from . import favorites, library, paths, player_state, share, trash
 
     root = Path(clips_dir)
     counts = {"temp_files": 0, "trash": 0}
@@ -268,16 +273,109 @@ def safe_cleanup(
                 counts["temp_files"] += 1
             except OSError:
                 continue
+    counts["share_files"] = 0
+    if share_dir is not None:
+        try:
+            counts["share_files"] = len(
+                share.prune_share_cache(Path(share_dir))
+            )
+        except Exception:
+            counts["share_files"] = 0
     try:
         counts["trash"] = trash.prune_trash(30.0, clips_dir=root, now=current)
     except Exception:
-        pass
+        counts["trash"] = 0
+
+    # Prune stale category styles, then remove empty category folders and
+    # their now-orphaned style entries (matches Linux safe_cleanup).
+    counts["category_styles"] = 0
+    counts["empty_categories"] = 0
     try:
-        clips = _iter_clips(root)
-        from . import player_state
-        player_state.prune_missing_positions(
-            [path for path, _mtime in clips], positions_path
-        )
+        shared_categories = library._require_categories()
+        removed_styles: list[str] = []
+        if category_meta_path is not None:
+            meta_path = Path(category_meta_path)
+            valid_categories = set(library.list_categories(root))
+            removed_styles = shared_categories.prune_category_meta(
+                valid_names=valid_categories,
+                clips_dir=root,
+                meta_path=meta_path,
+            )
+        removed_empty = shared_categories.prune_empty_categories(root)
+        counts["empty_categories"] = len(removed_empty)
+        if removed_empty and category_meta_path is not None:
+            remaining = set(library.list_categories(root))
+            removed_styles = sorted(
+                set(removed_styles)
+                | set(
+                    shared_categories.prune_category_meta(
+                        valid_names=remaining,
+                        clips_dir=root,
+                        meta_path=Path(category_meta_path),
+                    )
+                )
+            )
+        counts["category_styles"] = len(removed_styles)
     except Exception:
         pass
+
+    entries = _iter_clips(root)
+    clip_paths = [path for path, _mtime in entries]
+    counts["positions"] = 0
+    if positions_path is not None:
+        try:
+            counts["positions"] = len(
+                player_state.prune_missing_positions(clip_paths, positions_path)
+            )
+        except Exception:
+            counts["positions"] = 0
+
+    # Orphan thumbnail JPEGs.
+    counts["thumbnails"] = 0
+    if thumbs_dir is not None:
+        valid_thumbs: set[str] = set()
+        for clip_path, _mtime in entries:
+            try:
+                st = clip_path.stat()
+                key_data = (
+                    f"{clip_path.resolve()}|{st.st_mtime_ns}|{st.st_size}|320"
+                )
+                valid_thumbs.add(
+                    hashlib.sha1(key_data.encode("utf-8")).hexdigest() + ".jpg"
+                )
+            except OSError:
+                continue
+        thumb_folder = Path(thumbs_dir)
+        try:
+            if not thumb_folder.is_symlink() and thumb_folder.is_dir():
+                for entry in list(thumb_folder.iterdir()):
+                    try:
+                        if (
+                            entry.is_symlink()
+                            or not entry.is_file()
+                            or entry.suffix.lower() != ".jpg"
+                        ):
+                            continue
+                        if entry.name in valid_thumbs:
+                            continue
+                        entry.unlink()
+                        counts["thumbnails"] += 1
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    # Missing favorites entries.
+    counts["favorites"] = 0
+    if favorites_path is not None:
+        try:
+            fav_path = Path(favorites_path)
+            fav_before = favorites.load_favorites(fav_path)
+            fav_after = favorites.prune_missing(fav_before, root)
+            pruned = sorted(fav_before - fav_after)
+            if pruned:
+                favorites.save_favorites(fav_after, fav_path)
+            counts["favorites"] = len(pruned)
+        except Exception:
+            pass
     return counts

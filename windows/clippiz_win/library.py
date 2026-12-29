@@ -161,6 +161,10 @@ def category_style(meta: dict, name: str) -> tuple[str, str]:
     return _require_categories().category_style(meta, name)
 
 
+def validate_category_name(name: object) -> str:
+    return _require_categories().validate_category_name(name)
+
+
 def category_colors():
     return getattr(_require_categories(), "CATEGORY_COLORS", ())
 

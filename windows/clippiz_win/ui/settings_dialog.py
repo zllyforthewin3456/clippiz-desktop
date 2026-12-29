@@ -55,7 +55,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("settingsWindow")
         self.setWindowTitle(f"{theme.active_app_name()} Settings")
-        self.setMinimumSize(760, 560)
+        self.setMinimumSize(760, 520)
         self.resize(1060, 760)
         self._base_cfg = deepcopy(cfg)
         self._result = deepcopy(cfg)
@@ -70,6 +70,8 @@ class SettingsDialog(QDialog):
         self._saved_window_id = int(cfg.get("capture_window_id") or 0)
         self._saved_window_title = str(cfg.get("capture_window_title") or "")
         self._positions_path = getattr(parent, "player_positions_path", None)
+        self._category_meta_path = getattr(parent, "category_meta_path", None)
+        self._favorites_path = getattr(parent, "favorites_path", None)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1514,7 +1516,12 @@ class SettingsDialog(QDialog):
     def _run_storage_cleanup(self) -> None:
         try:
             counts = maintenance.safe_cleanup(
-                self._clips_path(), positions_path=self._positions_path
+                self._clips_path(),
+                positions_path=self._positions_path,
+                category_meta_path=self._category_meta_path,
+                favorites_path=self._favorites_path,
+                share_dir=paths.cache_dir() / "share",
+                thumbs_dir=paths.thumbs_dir(),
             )
         except Exception as exc:
             self._storage_cleanup_btn.setToolTip(f"Cleanup failed: {exc}")
@@ -1522,8 +1529,11 @@ class SettingsDialog(QDialog):
         self._refresh_library_usage()
         self._refresh_trash_row()
         self._storage_cleanup_btn.setToolTip(
-            f"Cleaned {counts.get('temp_files', 0)} temp file(s) and "
-            f"{counts.get('trash', 0)} expired Trash item(s)."
+            f"Cleaned {counts.get('temp_files', 0)} temp file(s), "
+            f"{counts.get('trash', 0)} expired Trash item(s), "
+            f"{counts.get('share_files', 0)} old share file(s), "
+            f"{counts.get('thumbnails', 0)} orphan thumbnail(s) and "
+            f"{counts.get('empty_categories', 0)} empty category folder(s)."
         )
 
     def _open_logs_folder(self) -> None:

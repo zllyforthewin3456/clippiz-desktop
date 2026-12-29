@@ -510,10 +510,17 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(len(window._selected_clips()), 2)
             self.assertIn("2 clips selected", window._selection_label.text())
             self.assertTrue(window._batch_move_btn.isEnabled())
-            with mock.patch.object(
-                main_window_module.QInputDialog,
-                "getItem",
-                return_value=("Funny", True),
+            with (
+                mock.patch.object(
+                    main_window_module.MoveTargetDialog,
+                    "exec",
+                    return_value=main_window_module.QDialog.DialogCode.Accepted,
+                ),
+                mock.patch.object(
+                    main_window_module.MoveTargetDialog,
+                    "result_target",
+                    return_value="Funny",
+                ),
             ):
                 window._move_selected_clips()
             self.assertFalse(a.exists())
@@ -852,10 +859,17 @@ class UiSmokeTests(unittest.TestCase):
                 self.assertIn(wanted, labels)
 
             # Renaming the category remaps favorite keys.
-            with mock.patch.object(
-                main_window_module.QInputDialog,
-                "getText",
-                return_value=("Clutch", True),
+            with (
+                mock.patch.object(
+                    main_window_module.RenameCategoryDialog,
+                    "exec",
+                    return_value=main_window_module.QDialog.DialogCode.Accepted,
+                ),
+                mock.patch.object(
+                    main_window_module.RenameCategoryDialog,
+                    "result_name",
+                    return_value="Clutch",
+                ),
             ):
                 window._on_rename_category()
             self.assertEqual(
@@ -1085,10 +1099,17 @@ class UiSmokeTests(unittest.TestCase):
 
             # Renaming the category moves its style metadata.
             window._category_combo.setCurrentIndex(funny_index)
-            with mock.patch.object(
-                main_window_module.QInputDialog,
-                "getText",
-                return_value=("Clutch", True),
+            with (
+                mock.patch.object(
+                    main_window_module.RenameCategoryDialog,
+                    "exec",
+                    return_value=main_window_module.QDialog.DialogCode.Accepted,
+                ),
+                mock.patch.object(
+                    main_window_module.RenameCategoryDialog,
+                    "result_name",
+                    return_value="Clutch",
+                ),
             ):
                 window._on_rename_category()
             self.assertEqual(

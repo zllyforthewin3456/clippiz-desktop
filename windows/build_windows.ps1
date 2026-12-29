@@ -91,8 +91,10 @@ python -m PyInstaller `
     --hidden-import "clippiz_win.ui.hotkey_filter" `
     --hidden-import "clippiz_win.ui.main_window" `
     --hidden-import "clippiz_win.ui.message_dialogs" `
+    --hidden-import "clippiz_win.ui.move_dialog" `
     --hidden-import "clippiz_win.ui.player" `
     --hidden-import "clippiz_win.ui.profile_dialog" `
+    --hidden-import "clippiz_win.ui.rename_clip_dialog" `
     --hidden-import "clippiz_win.ui.settings_dialog" `
     --hidden-import "clippiz_win.ui.theme" `
     --hidden-import "clippiz_win.ui.trim_dialog" `
