@@ -127,6 +127,34 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(outside.exists())
         self.assertTrue(link.is_symlink())
 
+    def test_cleanup_stale_temp_files(self) -> None:
+        now = time.time()
+        old_tmp = self._clip(".trim-old.mp4", 0, now)
+        old_tmp2 = self._clip("Funny/.merge-old.mp4", 0, now)
+        fresh_tmp = self._clip(".frame-fresh.jpg", 0, now)
+        old_real = self._clip(".trim-not-ours.txt", 0, now)
+        outside = self.root / "outside.mp4"
+        outside.write_bytes(b"outside")
+        link = self.clips / ".frame-link.jpg"
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            pass
+        old_stamp = now - 7200
+        for target in (old_tmp, old_tmp2, old_real):
+            os.utime(target, (old_stamp, old_stamp))
+        removed = maintenance.cleanup_stale_temp_files(
+            self.clips, max_age_seconds=3600, now=now
+        )
+        self.assertEqual(set(removed), {old_tmp, old_tmp2, old_real})
+        self.assertFalse(old_tmp.exists())
+        self.assertFalse(old_tmp2.exists())
+        self.assertFalse(old_real.exists())
+        self.assertTrue(fresh_tmp.exists())
+        self.assertTrue(outside.exists())
+        if link.is_symlink():
+            self.assertTrue(link.is_symlink())
+
     def test_disk_space_warning(self) -> None:
         usage = SimpleNamespace(
             total=100 * 1024**3,

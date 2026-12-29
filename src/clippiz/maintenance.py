@@ -5,7 +5,9 @@ one-level category folder. Symlinks and arbitrary folders are never removed.
 """
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import time
 from pathlib import Path
 from typing import Optional
@@ -108,6 +110,67 @@ def enforce_retention(
         except OSError:
             continue
     return deleted
+
+
+def cleanup_stale_temp_files(
+    clips_dir: Optional[Path] = None,
+    *,
+    max_age_seconds: float = 3600.0,
+    now: Optional[float] = None,
+) -> list[Path]:
+    """Remove abandoned hidden temp files left by interrupted clip operations.
+
+    Only regular files named like Clippiz's own ``.trim-*``, ``.merge-*`` and
+    ``.frame-*`` temporaries in the clips root or one-level categories are
+    removed, and only when older than *max_age_seconds*.
+    """
+    root = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return []
+    except OSError:
+        return []
+    current = time.time() if now is None else float(now)
+    try:
+        cutoff_age = max(0.0, float(max_age_seconds))
+    except (TypeError, ValueError):
+        cutoff_age = 3600.0
+    prefixes = (".trim-", ".merge-", ".frame-")
+    folders: list[Path] = [root]
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        children = []
+    for entry in children:
+        try:
+            if entry.is_symlink() or not entry.is_dir() or entry.name.startswith("."):
+                continue
+        except OSError:
+            continue
+        folders.append(entry)
+    removed: list[Path] = []
+    for folder in folders:
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.name.startswith(prefixes):
+                continue
+            try:
+                st = os.lstat(entry)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            if current - st.st_mtime < cutoff_age:
+                continue
+            try:
+                entry.unlink()
+                removed.append(entry)
+            except OSError:
+                continue
+    return removed
 
 
 def disk_space(clips_dir: Optional[Path] = None) -> Optional[shutil._ntuple_diskusage]:

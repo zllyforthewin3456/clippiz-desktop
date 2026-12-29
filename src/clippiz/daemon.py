@@ -328,6 +328,16 @@ class CaptureDaemon:
                 len(removed),
                 ", ".join(p.name for p in removed[:5]),
             )
+        try:
+            stale = maintenance.cleanup_stale_temp_files()
+            if stale:
+                log.info(
+                    "Housekeeping (%s) removed %d stale temp file(s)",
+                    reason,
+                    len(stale),
+                )
+        except Exception:  # noqa: BLE001 - cleanup must never break capture
+            log.debug("Stale temp cleanup failed (%s)", reason, exc_info=True)
         warning = maintenance.disk_space_warning(self.cfg)
         if warning:
             log.warning("Storage (%s): %s", reason, warning)
