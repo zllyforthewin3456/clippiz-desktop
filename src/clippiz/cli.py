@@ -943,6 +943,18 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             warn("niri binds file missing", "it is written when the daemon starts")
     except Exception as exc:
         warn("niri hotkey status", str(exc))
+    try:
+        hotkey = str(cfg.get("hotkey") or "")
+        conflicts = niri.find_hotkey_conflicts(hotkey) if hotkey else []
+        if conflicts:
+            warn(
+                "Hotkey conflict",
+                f"{hotkey} is also bound in " + ", ".join(str(p) for p in conflicts[:3]),
+            )
+        elif hotkey:
+            ok("Hotkey conflict check", f"{hotkey} is not bound in other niri config files")
+    except Exception as exc:
+        warn("Hotkey conflict check", str(exc))
 
     # Daemon state
     status = _daemon_status_or_none(timeout=1.5)

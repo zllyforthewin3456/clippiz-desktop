@@ -315,6 +315,22 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(text.returncode, 0, text.stderr)
         self.assertIn("Removed stale temp files: 0", text.stdout)
 
+    def test_doctor_reports_hotkey_conflict(self) -> None:
+        xdg = self.root / "xdg-config" / "niri"
+        xdg.mkdir(parents=True, exist_ok=True)
+        (xdg / "config.kdl").write_text(
+            "binds {\n    Mod+Shift+S { spawn \"other-app\"; }\n}\n",
+            encoding="utf-8",
+        )
+        res = self.run_cli("doctor", "--json")
+        payload = json.loads(res.stdout)
+        checks = {item["label"]: item for item in payload["checks"]}
+        self.assertIn("Hotkey conflict", checks)
+        self.assertEqual(checks["Hotkey conflict"]["level"], "warn")
+        self.assertIn("Mod+Shift+S", checks["Hotkey conflict"]["detail"])
+        self.assertIn("config.kdl", checks["Hotkey conflict"]["detail"])
+        self.assertGreaterEqual(payload["warnings"], 1)
+
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")
         payload = json.loads(res.stdout)
