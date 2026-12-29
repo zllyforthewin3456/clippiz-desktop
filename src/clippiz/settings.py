@@ -2338,10 +2338,7 @@ class SettingsWindow(Adw.Window):
         if not entries:
             self._toast("Trash is empty", 2500)
             return
-        restored = 0
-        for entry in reversed(entries):
-            if trash.restore_trash_entry(str(entry.get("id") or "")) is not None:
-                restored += 1
+        restored = len(trash.restore_all())
         self._refresh_trash_row()
         self._refresh_library_usage()
         self._toast(

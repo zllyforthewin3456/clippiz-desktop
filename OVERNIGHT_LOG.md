@@ -115,3 +115,4 @@
 113. `clippiz doctor` now reports active theme folder name/app name, whether theme.json loaded, and custom background image status.
 114. Added `niri.remove_include()` and `clippiz disable-hotkey [--json]` to safely remove Clippiz's include line with validation and backup.
 115. Added `favorites.toggle_favorite()` and `clippiz favorites toggle CLIP [--json]` for one-command star toggling.
+116. Added `trash.restore_all()` and routed the Settings Trash restore-all action through it for consistent oldest-first collision-safe restores.

@@ -247,3 +247,14 @@ def prune_trash(
             continue
     _save_manifest(kept, root)
     return removed
+
+
+def restore_all(clips_dir: Optional[Path] = None) -> list[Path]:
+    """Restore every visible trash entry, oldest-first; returns restored paths."""
+    entries = list(reversed(list_trash(clips_dir)))
+    restored: list[Path] = []
+    for entry in entries:
+        path = restore_trash_entry(str(entry.get("id") or ""), clips_dir=clips_dir)
+        if path is not None:
+            restored.append(path)
+    return restored

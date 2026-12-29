@@ -66,6 +66,19 @@ class TrashTests(unittest.TestCase):
         self.assertTrue(outside.exists())
         self.assertEqual(trash.manifest_path(self.clips).stat().st_mode & 0o777, 0o600)
 
+    def test_restore_all_restores_entries(self) -> None:
+        one = self.clips / "one.mp4"
+        two = self.clips / "two.mp4"
+        one.write_bytes(b"1")
+        two.write_bytes(b"2")
+        trash.move_clip_to_trash(one, clips_dir=self.clips)
+        trash.move_clip_to_trash(two, clips_dir=self.clips)
+        restored = trash.restore_all(self.clips)
+        self.assertEqual(set(restored), {one, two})
+        self.assertTrue(one.is_file())
+        self.assertTrue(two.is_file())
+        self.assertEqual(trash.list_trash(self.clips), [])
+
     def test_prune_trash_expires_old_entries(self) -> None:
         old = self.clips / "old.mp4"
         new = self.clips / "new.mp4"
