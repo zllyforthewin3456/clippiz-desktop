@@ -782,6 +782,16 @@ class SettingsWindow(Adw.Window):
         self._config_row.add_suffix(config_btn)
         about_group.add(self._config_row)
 
+        self._diagnostics_row = Adw.ActionRow()
+        self._diagnostics_row.set_title("Diagnostics")
+        self._diagnostics_row.set_subtitle("Version, recorder, paths, theme and capture status")
+        diag_btn = Gtk.Button(label="Copy")
+        diag_btn.set_valign(Gtk.Align.CENTER)
+        diag_btn.add_css_class("flat")
+        diag_btn.connect("clicked", lambda *_: self._copy_diagnostics())
+        self._diagnostics_row.add_suffix(diag_btn)
+        about_group.add(self._diagnostics_row)
+
         upgrades_row = Adw.ActionRow()
         upgrades_row.set_title("Upgrades & changelog")
         upgrades_row.set_subtitle("View what changed in recent Clippiz updates")
@@ -2426,6 +2436,36 @@ class SettingsWindow(Adw.Window):
             )
         except OSError as exc:
             self._toast(f"Could not open logs folder: {exc}", 4500)
+
+    def _diagnostics_text(self) -> str:
+        status = None
+        try:
+            status = client.daemon_status(timeout=0.5)
+        except Exception:
+            status = None
+        state = str(status.get("state") or "offline") if isinstance(status, dict) else "offline"
+        lines = [
+            f"{theme.active_app_name()} {__version__}",
+            f"gpu-screen-recorder {self._gsr_version}",
+            f"root={paths.ROOT}",
+            f"clips={paths.CLIPS_DIR}",
+            f"config={paths.CONFIG_FILE}",
+            f"theme={theme.active_theme().get('name') or 'Default'}",
+            f"capture_state={state}",
+            f"hotkey={self._cfg.get('hotkey') or ''}",
+        ]
+        return "\n".join(lines)
+
+    def _copy_diagnostics(self) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy diagnostics", 3000)
+            return
+        try:
+            display.get_clipboard().set(GObject.Value(str, self._diagnostics_text()))
+            self._toast("Diagnostics copied to clipboard", 2500)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not copy diagnostics: {exc}", 4500)
 
     def _open_config_folder(self) -> None:
         try:

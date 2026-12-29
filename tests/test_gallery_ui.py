@@ -527,6 +527,11 @@ def after_boot():
             fail("settings logs row missing")
         if sw._config_row is None or "config" not in (sw._config_row.get_subtitle() or ""):
             fail("settings config row missing")
+        if sw._diagnostics_row is None or "Version" not in (sw._diagnostics_row.get_subtitle() or ""):
+            fail("settings diagnostics row missing")
+        if "Clippiz" not in sw._diagnostics_text():
+            fail("diagnostics text missing app name")
+        sw._copy_diagnostics()
         sw._restore_trash_all()
         conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
         conflict_cfg.parent.mkdir(parents=True, exist_ok=True)
