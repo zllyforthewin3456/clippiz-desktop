@@ -591,6 +591,20 @@ try:
             time.sleep(0.15)
         raise AssertionError("menu label %r missing: %s" % (label, text))
 
+    def wait_save_idle(timeout=8.0):
+        deadline = time.monotonic() + timeout
+        current = {}
+        while time.monotonic() < deadline:
+            res = cli("status", "--json")
+            try:
+                current = json.loads(res.stdout)
+            except ValueError:
+                current = {}
+            if current.get("state") == "running" and not current.get("save_in_progress"):
+                return current
+            time.sleep(0.1)
+        raise AssertionError("tray save did not finish: %r" % (current,))
+
     labels = wait_label("Stop Capture")
     assert "Save Clip" in labels, labels
     menu_event(5)  # Stop Capture
@@ -605,6 +619,7 @@ try:
     while time.monotonic() < deadline and not os.listdir(clips_dir):
         time.sleep(0.1)
     assert os.listdir(clips_dir), "tray Save Clip did not create a clip"
+    wait_save_idle()
     menu_event(9)  # Save last 30 seconds
     req_log = os.path.join(root, "gsr-requests.log")
     deadline = time.monotonic() + 8.0
@@ -626,6 +641,7 @@ try:
             break
         time.sleep(0.1)
     assert found_30, "tray Save last 30 seconds did not send seconds=30"
+    wait_save_idle()
     labels = menu_text()
     assert "Replay_" in (prop(name, "ToolTip").stdout or ""), prop(name, "ToolTip").stdout
 

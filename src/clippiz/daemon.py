@@ -1366,8 +1366,8 @@ class CaptureDaemon:
             return clip
         finally:
             with self._state_lock:
+                self._save_lock.release()
                 self._save_in_progress = False
-            self._save_lock.release()
 
     def reload(self) -> dict:
         new_cfg = config.load_config()
