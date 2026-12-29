@@ -28,12 +28,13 @@ source=("$pkgname::git+${url}.git#branch=main")
 sha256sums=('SKIP')
 
 pkgver() {
-    cd "$srcdir/$pkgname"
-    git describe --long --tags --abbrev=7 2>/dev/null \
-        | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
-        || printf '0.1.1.r%s.g%s' \
-            "$(git rev-list --count HEAD)" \
-            "$(git rev-parse --short=7 HEAD)"
+    cd "$srcdir/$pkgname" || return 1
+    local version count revision
+    version=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' src/clippiz/__init__.py)
+    [[ -n "$version" ]] || return 1
+    count=$(git rev-list --count HEAD) || return 1
+    revision=$(git rev-parse --short=7 HEAD) || return 1
+    printf '%s.r%s.g%s\n' "$version" "$count" "$revision"
 }
 
 package() {
