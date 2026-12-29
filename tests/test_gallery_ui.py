@@ -520,6 +520,18 @@ def after_boot():
             )
         )
         sw._rebuild_profile_rows()
+        sw._duplicate_profile(0)
+        if len(sw._profiles) != 2 or sw._profiles[1].get("name") != "Game copy":
+            fail("duplicate profile did not create a named copy")
+        if sw._profiles[1].get("match_app_id") != "game*" or sw._profiles[1].get("fps") != 30:
+            fail("duplicate profile did not copy settings")
+        sw._duplicate_profile(0)
+        if sw._profiles[1].get("name") != "Game copy 2":
+            fail("duplicate profile naming collision was not handled")
+        sw._delete_profile(1)
+        sw._delete_profile(1)
+        if len(sw._profiles) != 1:
+            fail("cleanup of duplicated profiles failed")
         custom_sound = paths.ROOT / "custom_sound.mp3"
         custom_sound.write_bytes(b"ID3 fake mp3 sample")
         if not sw._set_custom_sound_path(str(custom_sound)):

@@ -1025,6 +1025,12 @@ class SettingsWindow(Adw.Window):
             edit_btn.connect(
                 "clicked", lambda _b, i=index: self._open_profile_dialog(i)
             )
+            dup_btn = Gtk.Button(label="Duplicate")
+            dup_btn.add_css_class("flat")
+            dup_btn.set_tooltip_text("Create an editable copy of this app profile")
+            dup_btn.connect(
+                "clicked", lambda _b, i=index: self._duplicate_profile(i)
+            )
             delete_btn = Gtk.Button(label="Delete")
             delete_btn.add_css_class("flat")
             delete_btn.set_tooltip_text("Remove this app profile")
@@ -1032,10 +1038,36 @@ class SettingsWindow(Adw.Window):
                 "clicked", lambda _b, i=index: self._delete_profile(i)
             )
             buttons.append(edit_btn)
+            buttons.append(dup_btn)
             buttons.append(delete_btn)
             row.add_suffix(buttons)
             self._profiles_group.add(row)
             self._profile_widgets.append(row)
+
+    def _duplicate_profile(self, index: int) -> None:
+        if not (0 <= index < len(self._profiles)):
+            return
+        if len(self._profiles) >= config.APP_PROFILE_MAX_COUNT:
+            self._toast(
+                f"Maximum of {config.APP_PROFILE_MAX_COUNT} app profiles reached",
+                4000,
+            )
+            return
+        copy = dict(self._profiles[index])
+        base_name = str(copy.get("name") or "App profile").strip() or "App profile"
+        candidate = f"{base_name} copy"
+        existing = {str(p.get("name") or "") for p in self._profiles}
+        number = 2
+        while candidate in existing:
+            candidate = f"{base_name} copy {number}"
+            number += 1
+        copy["name"] = candidate
+        self._profiles.insert(index + 1, copy)
+        self._rebuild_profile_rows()
+        self._toast(
+            f"Duplicated app profile as “{candidate}” — click Apply to save",
+            3500,
+        )
 
     def _delete_profile(self, index: int) -> None:
         if not (0 <= index < len(self._profiles)):
