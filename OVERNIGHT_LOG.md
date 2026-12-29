@@ -46,3 +46,4 @@
 44. Added `clippiz frame CLIP [POSITION] [--json]` to export a JPEG still through the existing safe frame extractor.
 45. Added `clippiz trim CLIP START END [--json]` for non-destructive frame-accurate trimming from the CLI.
 46. Added `clippiz merge CLIP... [--output-dir DIR] [--json]` using the existing normalized multi-clip merge pipeline.
+47. Added `clippiz duplicate CLIP [--name NAME] [--json]` for collision-safe clip copies beside the original.

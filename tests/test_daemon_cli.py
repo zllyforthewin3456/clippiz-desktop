@@ -347,6 +347,23 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertTrue(renamed.exists())
 
+    def test_duplicate_command_copies_without_overwrite(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        source = clips / "clip.mp4"
+        source.write_bytes(b"clip-bytes")
+        res = self.run_cli("duplicate", str(source), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        first = Path(json.loads(res.stdout)["path"])
+        self.assertEqual(first.name, "clip (2).mp4")
+        self.assertEqual(first.read_bytes(), b"clip-bytes")
+        named = self.run_cli("duplicate", str(source), "--name", "copy", "--json")
+        self.assertEqual(named.returncode, 0, named.stderr)
+        second = Path(json.loads(named.stdout)["path"])
+        self.assertEqual(second.name, "copy.mp4")
+        self.assertTrue(second.is_file())
+        self.assertTrue(source.is_file())
+
     def test_merge_command_combines_two_clips(self) -> None:
         clips = self.root / "clips"
         clips.mkdir(parents=True, exist_ok=True)

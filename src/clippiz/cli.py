@@ -620,6 +620,26 @@ def _resolve_play_target(raw: str | None) -> Path:
     return clips[0]
 
 
+def cmd_duplicate(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    requested = getattr(args, "name", None) or source.name
+    try:
+        cleaned = normalize_clip_filename(requested, source.name)
+        target = safe_fs.copy_no_replace(source, source.parent, cleaned)
+    except (ValueError, FileExistsError, OSError) as exc:
+        print(f"Could not duplicate clip: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"source": str(source), "path": str(target)}, indent=2))
+    else:
+        print(str(target))
+    return 0
+
+
 def cmd_merge(args: argparse.Namespace) -> int:
     sources: list[Path] = []
     for raw in args.clips:
@@ -1260,6 +1280,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge.add_argument("--output-dir", default=None, help="destination folder")
     p_merge.add_argument("--json", action="store_true", help="print JSON")
 
+    p_dup = sub.add_parser("duplicate", help="copy a clip beside itself safely")
+    p_dup.add_argument("clip", help="clip path or filename")
+    p_dup.add_argument("--name", default=None, help="optional destination filename")
+    p_dup.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1293,6 +1318,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "frame": cmd_frame,
         "trim": cmd_trim,
         "merge": cmd_merge,
+        "duplicate": cmd_duplicate,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }
