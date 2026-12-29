@@ -1,6 +1,6 @@
 # Clippiz
 
-**Clippiz is a local-only game clipping app for Arch Linux + niri: one hotkey saves the last minute of gameplay to an MP4, then a native gallery lets you find, trim, merge, and share it.**
+**Clippiz is a local-only game clipping app for Arch Linux + niri: one hotkey saves the last moment of gameplay to an MP4, then a native gallery lets you find, trim, merge, and share it.**
 
 It keeps a configurable replay buffer in RAM using the vendored
 `gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4 when
