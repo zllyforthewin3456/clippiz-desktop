@@ -948,6 +948,24 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Category:   Funny", human.stdout)
         self.assertIn("SHA-256", human.stdout) if False else None
 
+    def test_theme_status_cli_reads_theme_folder(self) -> None:
+        theme_dir = self.root / "theme"
+        theme_dir.mkdir(parents=True, exist_ok=True)
+        (theme_dir / "theme.json").write_text(
+            json.dumps({"name": "Ocean", "app_name": "My Clips", "accent": "#1ea8d8"}),
+            encoding="utf-8",
+        )
+        res = self.run_cli("theme-status", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["name"], "Ocean")
+        self.assertEqual(payload["app_name"], "My Clips")
+        self.assertEqual(payload["accent"], "#1ea8d8")
+        self.assertIs(payload["manifest_exists"], True)
+        text = self.run_cli("theme-status")
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("name=Ocean", text.stdout)
+
     def test_config_get_set_cli(self) -> None:
         got = self.run_cli("config", "get", "player_volume", "--json")
         self.assertEqual(got.returncode, 0, got.stderr)

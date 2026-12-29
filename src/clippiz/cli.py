@@ -781,6 +781,33 @@ def cmd_open_folder(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_theme_status(args: argparse.Namespace) -> int:
+    from . import theme as theme_mod
+
+    palette = theme_mod.reload_theme()
+    fields = (
+        "name",
+        "app_name",
+        "accent",
+        "accent_bright",
+        "accent_dark",
+        "background",
+        "surface",
+        "text",
+        "icon_path",
+        "background_image",
+        "manifest_exists",
+        "theme_dir",
+    )
+    payload = {key: palette.get(key) for key in fields}
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2))
+    else:
+        for key in fields:
+            print(f"{key}={payload[key]}")
+    return 0
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     action = getattr(args, "settings_action", None) or "get"
     cfg = config.load_config()
@@ -2102,6 +2129,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore_cfg = sub.add_parser("restore-config", help="restore config.json.bak")
     p_restore_cfg.add_argument("--json", action="store_true", help="print JSON")
 
+    p_theme = sub.add_parser("theme-status", help="show active theme folder settings")
+    p_theme.add_argument("--json", action="store_true", help="print JSON")
+
     p_cfg = sub.add_parser("config", help="get or set one config value")
     cfg_sub = p_cfg.add_subparsers(dest="settings_action")
     cfg_list = cfg_sub.add_parser("list", help="print all config values")
@@ -2238,6 +2268,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "trash": cmd_trash,
         "restore-config": cmd_restore_config,
         "config": cmd_config,
+        "theme-status": cmd_theme_status,
         "favorites": cmd_favorites,
         "clip-info": cmd_clip_info,
         "open-folder": cmd_open_folder,
