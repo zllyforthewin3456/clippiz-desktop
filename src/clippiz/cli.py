@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, autostart, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trash, trim
+from . import __version__, autostart, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, media, merge, niri, paths, player_state, safe_fs, share, trash, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -1041,6 +1041,35 @@ def cmd_trim(args: argparse.Namespace) -> int:
         return 1
     if getattr(args, "json", False):
         print(json.dumps({"source": str(source), "path": str(result)}, indent=2))
+    else:
+        print(str(result))
+    return 0
+
+
+def cmd_thumbnail(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if getattr(args, "output", None):
+        dest = Path(args.output).expanduser()
+    else:
+        dest = source.with_name(f"{source.stem}-thumb.jpg")
+    if dest.is_symlink() or dest.is_dir():
+        print("Output thumbnail path is not a regular file path", file=sys.stderr)
+        return 1
+    duration = media.probe_duration(source)
+    try:
+        result = media.generate_thumbnail(source, dest, duration)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Could not generate thumbnail: {exc}", file=sys.stderr)
+        return 1
+    if result is None:
+        print("Could not generate thumbnail (ffmpeg missing or decode failed)", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"source": str(source), "thumbnail": str(result)}, indent=2))
     else:
         print(str(result))
     return 0
@@ -2094,6 +2123,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_move.add_argument("category", nargs="?", default="", help="destination category (empty = Uncategorized)")
     p_move.add_argument("--json", action="store_true", help="print JSON")
 
+    p_thumb = sub.add_parser("thumbnail", help="generate a JPEG thumbnail for a clip")
+    p_thumb.add_argument("clip", help="clip path or filename")
+    p_thumb.add_argument("--output", default=None, help="output JPEG path")
+    p_thumb.add_argument("--json", action="store_true", help="print JSON")
+
     p_frame = sub.add_parser("frame", help="extract a JPEG frame from a clip")
     p_frame.add_argument("clip", help="clip path or filename")
     p_frame.add_argument("position", type=float, nargs="?", default=0.0, help="seconds")
@@ -2177,6 +2211,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "play": cmd_play,
         "rename": cmd_rename,
         "move": cmd_move,
+        "thumbnail": cmd_thumbnail,
         "frame": cmd_frame,
         "trim": cmd_trim,
         "merge": cmd_merge,

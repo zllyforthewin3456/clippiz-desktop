@@ -632,6 +632,34 @@ class DaemonCliTests(unittest.TestCase):
             self.env["PATH"] = old_path
         self.assertEqual(bad_name.returncode, 1)
 
+    def test_thumbnail_command_generates_jpeg(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        create = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=0.4:size=160x90:rate=15",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                str(clip),
+            ],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if create.returncode != 0:
+            self.skipTest("ffmpeg/libx264 not available")
+        out = self.root / "thumb.jpg"
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            res = self.run_cli("thumbnail", str(clip), "--output", str(out), "--json")
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["thumbnail"], str(out))
+        self.assertTrue(out.is_file())
+        self.assertTrue(out.read_bytes().startswith(b"\xff\xd8"))
+
     def test_trim_command_creates_new_clip(self) -> None:
         clips = self.root / "clips"
         clips.mkdir(parents=True, exist_ok=True)
