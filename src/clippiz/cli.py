@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, desktop, frame, gsr, maintenance, niri, paths, player_state, safe_fs, share
+from . import __version__, categories, client, config, desktop, frame, gsr, maintenance, niri, paths, player_state, safe_fs, share, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -618,6 +618,24 @@ def _resolve_play_target(raw: str | None) -> Path:
     if not clips:
         raise FileNotFoundError(f"No clips in {paths.CLIPS_DIR}")
     return clips[0]
+
+
+def cmd_trim(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
+        result = trim.trim_clip(source, start=float(args.start), end=float(args.end))
+    except (ValueError, trim.TrimError) as exc:
+        print(f"Could not trim clip: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"source": str(source), "path": str(result)}, indent=2))
+    else:
+        print(str(result))
+    return 0
 
 
 def cmd_frame(args: argparse.Namespace) -> int:
@@ -1210,6 +1228,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_frame.add_argument("position", type=float, nargs="?", default=0.0, help="seconds")
     p_frame.add_argument("--json", action="store_true", help="print JSON")
 
+    p_trim = sub.add_parser("trim", help="trim a clip to a new MP4")
+    p_trim.add_argument("clip", help="clip path or filename")
+    p_trim.add_argument("start", type=float, help="start seconds")
+    p_trim.add_argument("end", type=float, help="end seconds")
+    p_trim.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1241,6 +1265,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "rename": cmd_rename,
         "move": cmd_move,
         "frame": cmd_frame,
+        "trim": cmd_trim,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }

@@ -347,6 +347,35 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertTrue(renamed.exists())
 
+    def test_trim_command_creates_new_clip(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "source.mp4"
+        create = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=1.0:size=160x90:rate=15",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                str(clip),
+            ],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if create.returncode != 0:
+            self.skipTest("ffmpeg/libx264 not available")
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            res = self.run_cli("trim", str(clip), "0.1", "0.5", "--json")
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(res.returncode, 0, res.stderr)
+        output = Path(json.loads(res.stdout)["path"])
+        self.assertEqual(output.name, "source-trimmed.mp4")
+        self.assertTrue(output.is_file())
+        self.assertTrue(clip.is_file())
+        bad = self.run_cli("trim", str(clip), "0.8", "0.2")
+        self.assertEqual(bad.returncode, 1)
+
     def test_play_command_launches_external_player_for_latest_clip(self) -> None:
         clips = self.root / "clips" / "Funny"
         clips.mkdir(parents=True, exist_ok=True)

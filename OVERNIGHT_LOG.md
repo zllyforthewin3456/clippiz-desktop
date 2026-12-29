@@ -44,3 +44,4 @@
 42. Added `clippiz rename CLIP NEW_NAME [--json]` using shared filename validation and collision-safe no-overwrite rename.
 43. Added `clippiz move CLIP [CATEGORY] [--json]` for safe category moves from scripts and terminals.
 44. Added `clippiz frame CLIP [POSITION] [--json]` to export a JPEG still through the existing safe frame extractor.
+45. Added `clippiz trim CLIP START END [--json]` for non-destructive frame-accurate trimming from the CLI.
