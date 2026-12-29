@@ -94,3 +94,4 @@
 92. Added `merge_clips(..., output_filename=...)` and `clippiz merge --output-name NAME.mp4` with extension validation and collision-safe naming.
 93. Added atomic `player_state.clear_all_positions()` and switched `clippiz positions clear --all` to use it.
 94. Settings → Storage now has a “Clear player resume positions” button backed by atomic player-state clearing.
+95. Extracted ffprobe duration and ffmpeg thumbnail generation into shared `media.py`, re-exported by the gallery for existing tests/UI.

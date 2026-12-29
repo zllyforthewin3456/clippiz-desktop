@@ -35,6 +35,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trash, trim  # noqa: E402
 from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache, thumbnail_cache_name  # noqa: E402
+from .media import generate_thumbnail, probe_duration  # noqa: E402
 from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
@@ -346,104 +347,6 @@ def prune_thumbnail_cache(
         except OSError:
             continue
     return removed
-
-
-def probe_duration(path: Path) -> Optional[float]:
-    """Return media duration in seconds via ffprobe, or None."""
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
-        return None
-    cmd = [
-        ffprobe,
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        str(path),
-    ]
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    for line in (result.stdout or "").splitlines():
-        try:
-            value = float(line.strip())
-        except ValueError:
-            continue
-        if math.isfinite(value) and value > 0:
-            return value
-    return None
-
-
-def generate_thumbnail(
-    clip_path: Path, dest: Path, duration: Optional[float] = None
-) -> Optional[Path]:
-    """Extract a JPEG thumbnail with ffmpeg into *dest*. Returns dest or None."""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        return None
-    try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return None
-    tmp = dest.with_name(f".{dest.stem}.{os.getpid()}.{threading.get_ident()}.jpg")
-    seeks: list[float]
-    if duration is not None and duration > 2.0:
-        seeks = [min(1.0, max(0.2, duration * 0.25)), 0.0]
-    elif duration is not None:
-        seeks = [0.0]
-    else:
-        seeks = [0.5, 0.0]
-    for seek in seeks:
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
-        if seek > 0:
-            cmd += ["-ss", f"{seek:.3f}"]
-        cmd += [
-            "-i",
-            str(clip_path),
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale='min(320,iw)':-2",
-            "-q:v",
-            "3",
-            str(tmp),
-        ]
-        try:
-            result = subprocess.run(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            continue
-        try:
-            if result.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-                try:
-                    os.chmod(tmp, 0o600)
-                except OSError:
-                    pass
-                os.replace(tmp, dest)
-                paths.tighten_file(dest, 0o600)
-                return dest
-        except OSError:
-            pass
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-    return None
 
 
 # ------------------------------------------------------------------- CSS
