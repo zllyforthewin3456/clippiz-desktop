@@ -50,3 +50,4 @@
 48. Added validated `clippiz restore-config [--json]` to restore `config.json.bak` safely (keeping the previous live config as the new backup).
 49. Added `clippiz clips --favorites` to filter the listing to starred clips using the same favorites store as the gallery.
 50. Added `clippiz clips --recent DAYS` to filter clips by modification age, complementing the gallery Recent filter.
+51. Added `clippiz categories` subcommands (list/create/rename/delete) with clip counts, safe collision handling, JSON output and explicit `--yes` for deletion.

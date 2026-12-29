@@ -194,6 +194,30 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Funny/real.mp4", human.stdout)
         self.assertNotIn("secret-outside", human.stdout)
 
+    def test_categories_cli_manages_folders_safely(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        create = self.run_cli("categories", "create", "Funny", "--json")
+        self.assertEqual(create.returncode, 0, create.stderr)
+        self.assertEqual(json.loads(create.stdout)["created"], "Funny")
+        clip = clips / "Funny" / "clip.mp4"
+        clip.write_bytes(b"x")
+        listed = self.run_cli("categories", "list", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(json.loads(listed.stdout), [{"name": "Funny", "clips": 1}])
+        rename = self.run_cli("categories", "rename", "Funny", "Gaming", "--json")
+        self.assertEqual(rename.returncode, 0, rename.stderr)
+        self.assertEqual(json.loads(rename.stdout)["name"], "Gaming")
+        self.assertTrue((clips / "Gaming" / "clip.mp4").is_file())
+        refused = self.run_cli("categories", "delete", "Gaming")
+        self.assertEqual(refused.returncode, 2)
+        deleted = self.run_cli("categories", "delete", "Gaming", "--yes", "--json")
+        self.assertEqual(deleted.returncode, 0, deleted.stderr)
+        payload = json.loads(deleted.stdout)
+        self.assertEqual(payload["deleted"], "Gaming")
+        self.assertEqual(payload["moved_to_uncategorized"], [str(clips / "clip.mp4")])
+        self.assertTrue((clips / "clip.mp4").is_file())
+
     def test_stats_command_reports_library_summary(self) -> None:
         clips_dir = self.root / "clips"
         funny = clips_dir / "Funny"

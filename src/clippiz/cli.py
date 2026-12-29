@@ -611,6 +611,78 @@ def cmd_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_categories(args: argparse.Namespace) -> int:
+    action = getattr(args, "categories_action", None) or "list"
+    as_json = bool(getattr(args, "json", False))
+    if action == "list":
+        names = categories.list_categories()
+        counts: dict[str, int] = {name: 0 for name in names}
+        for path, _st in _list_clip_entries():
+            if path.parent != paths.CLIPS_DIR and path.parent.name in counts:
+                counts[path.parent.name] += 1
+        if as_json:
+            print(
+                json.dumps(
+                    [{"name": name, "clips": counts[name]} for name in names],
+                    indent=2,
+                )
+            )
+        elif not names:
+            print("No categories")
+        else:
+            for name in names:
+                print(f"{name}: {counts[name]}")
+        return 0
+    if action == "create":
+        try:
+            name = categories.create_category(args.name)
+        except (ValueError, FileExistsError, OSError) as exc:
+            print(f"Could not create category: {exc}", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps({"created": name}, indent=2))
+        else:
+            print(f"Created category: {name}")
+        return 0
+    if action == "rename":
+        try:
+            renamed = categories.rename_category(args.old, args.new)
+        except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+            print(f"Could not rename category: {exc}", file=sys.stderr)
+            return 1
+        categories.rename_category_meta(args.old, renamed)
+        if as_json:
+            print(json.dumps({"old": args.old, "name": renamed}, indent=2))
+        else:
+            print(f"Renamed category: {args.old} -> {renamed}")
+        return 0
+    if action == "delete":
+        if not args.yes:
+            print("Refusing to delete a category without --yes (clips move to Uncategorized)", file=sys.stderr)
+            return 2
+        try:
+            moved = categories.delete_category(args.name)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            print(f"Could not delete category: {exc}", file=sys.stderr)
+            return 1
+        categories.delete_category_meta(args.name)
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "deleted": args.name,
+                        "moved_to_uncategorized": [str(path) for path in moved],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print(f"Deleted category: {args.name} (moved {len(moved)} clip(s) to Uncategorized)")
+        return 0
+    print(f"Unknown categories action: {action}", file=sys.stderr)
+    return 2
+
+
 def _resolve_play_target(raw: str | None) -> Path:
     if raw:
         candidate = Path(str(raw)).expanduser()
@@ -1312,6 +1384,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge.add_argument("--output-dir", default=None, help="destination folder")
     p_merge.add_argument("--json", action="store_true", help="print JSON")
 
+    p_cats = sub.add_parser("categories", help="list/manage clip categories")
+    cats_sub = p_cats.add_subparsers(dest="categories_action")
+    c_list = cats_sub.add_parser("list", help="list categories and clip counts")
+    c_list.add_argument("--json", action="store_true", help="print JSON")
+    c_new = cats_sub.add_parser("create", help="create a category")
+    c_new.add_argument("name")
+    c_new.add_argument("--json", action="store_true", help="print JSON")
+    c_ren = cats_sub.add_parser("rename", help="rename a category")
+    c_ren.add_argument("old")
+    c_ren.add_argument("new")
+    c_ren.add_argument("--json", action="store_true", help="print JSON")
+    c_del = cats_sub.add_parser("delete", help="delete a category, moving clips to Uncategorized")
+    c_del.add_argument("name")
+    c_del.add_argument("--yes", action="store_true", help="confirm deletion")
+    c_del.add_argument("--json", action="store_true", help="print JSON")
+
     p_dup = sub.add_parser("duplicate", help="copy a clip beside itself safely")
     p_dup.add_argument("clip", help="clip path or filename")
     p_dup.add_argument("--name", default=None, help="optional destination filename")
@@ -1351,6 +1439,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "frame": cmd_frame,
         "trim": cmd_trim,
         "merge": cmd_merge,
+        "categories": cmd_categories,
         "duplicate": cmd_duplicate,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
