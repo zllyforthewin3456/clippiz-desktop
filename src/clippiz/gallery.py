@@ -2068,6 +2068,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             option.add_css_class("category-chip")
             label = Gtk.Label(label=name, xalign=0.0, wrap=True)
             label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            label.set_max_width_chars(32)
             option.set_child(label)
             option.set_tooltip_text(name)
             if value == self._active_category:
