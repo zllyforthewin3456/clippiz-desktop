@@ -1202,6 +1202,12 @@ class PlayerWindow(Adw.Window):
         )
         self._update_fullscreen_ui()
         self._update_mute_ui()
+        self._frame_back_btn.set_tooltip_text(
+            "Previous frame" + self._shortcut_hint("frame_back")
+        )
+        self._frame_forward_btn.set_tooltip_text(
+            "Next frame" + self._shortcut_hint("frame_forward")
+        )
         self._update_frame_save_ui()
         self._update_loop_ui()
         self._update_speed_ui()
@@ -2072,6 +2078,12 @@ class PlayerWindow(Adw.Window):
             return True
         if action == "skip_forward_long":
             self._skip(LONG_SKIP_SECONDS)
+            return True
+        if action == "frame_back":
+            self._step_frame(-1)
+            return True
+        if action == "frame_forward":
+            self._step_frame(1)
             return True
         if action == "mute":
             self._toggle_mute()

@@ -31,6 +31,8 @@ PLAYER_HOTKEY_ACTIONS = [
     ("skip_forward", "Skip forward 10 seconds"),
     ("skip_back_long", "Skip back 60 seconds"),
     ("skip_forward_long", "Skip forward 60 seconds"),
+    ("frame_back", "Previous frame"),
+    ("frame_forward", "Next frame"),
     ("mute", "Mute / Unmute"),
     ("volume_down", "Volume down"),
     ("volume_up", "Volume up"),
@@ -48,6 +50,8 @@ PLAYER_HOTKEY_DEFAULTS = {
     "skip_forward": "Right",
     "skip_back_long": "Page_Up",
     "skip_forward_long": "Page_Down",
+    "frame_back": "Comma",
+    "frame_forward": "Period",
     "mute": "M",
     "volume_down": "Down",
     "volume_up": "Up",
@@ -61,7 +65,8 @@ PLAYER_HOTKEY_DEFAULTS = {
 }
 _PLAYER_KEY_NAMES = (
     ["None", "Space", "Left", "Right", "Up", "Down", "Home", "End",
-     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab"]
+     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab",
+     "Comma", "Period"]
     + [chr(code) for code in range(ord("A"), ord("Z") + 1)]
     + [str(digit) for digit in range(10)]
     + [f"F{number}" for number in range(1, 13)]
@@ -101,6 +106,8 @@ _PLAYER_KEY_ALIASES: dict[str, str] = {
     "backspace": "BackSpace",
     "back_space": "BackSpace",
     "tab": "Tab",
+    "comma": "Comma",
+    "period": "Period",
 }
 for _letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
     _PLAYER_KEY_ALIASES[_letter] = _letter

@@ -282,6 +282,10 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(defaults["player_hotkey_volume_down"], "Down")
         self.assertEqual(defaults["player_hotkey_skip_back_long"], "Page_Up")
         self.assertEqual(defaults["player_hotkey_skip_forward_long"], "Page_Down")
+        self.assertEqual(defaults["player_hotkey_frame_back"], "Comma")
+        self.assertEqual(defaults["player_hotkey_frame_forward"], "Period")
+        self.assertEqual(config.validate_player_hotkey("comma"), "Comma")
+        self.assertEqual(config.validate_player_hotkey("period"), "Period")
         self.assertIn(("skip_back_long", "Skip back 60 seconds"), config.PLAYER_HOTKEY_ACTIONS)
         self.assertIn(("skip_forward_long", "Skip forward 60 seconds"), config.PLAYER_HOTKEY_ACTIONS)
         self.assertIn(

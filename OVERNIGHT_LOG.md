@@ -122,3 +122,4 @@
 120. Added `clippiz clips --paths` for clean newline-separated full paths suitable for shells and scripting.
 121. Gallery now watches the clips directory with a debounced Gio.FileMonitor for near-instant refresh of external file changes, falling back to polling if monitoring fails.
 122. `clippiz import` and `categories.import_clip` now support `--move` to relocate source files into the library without overwrite.
+123. Added configurable previous/next frame player hotkeys (`Comma`/`Period` by default) with button tooltip hints and validation aliases.
