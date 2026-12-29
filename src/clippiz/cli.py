@@ -856,6 +856,31 @@ def cmd_config(args: argparse.Namespace) -> int:
         else:
             print(payload, end="")
         return 0
+    if action == "diff":
+        source = Path(args.file).expanduser()
+        try:
+            raw = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"Could not read config file: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(raw, dict):
+            print("Config file must contain a JSON object", file=sys.stderr)
+            return 1
+        other = config.normalize_config(raw)
+        changes = []
+        for key in sorted(set(cfg) | set(other)):
+            old_val = cfg.get(key)
+            new_val = other.get(key)
+            if old_val != new_val:
+                changes.append({"key": key, "current": old_val, "file": new_val})
+        if getattr(args, "json", False):
+            print(json.dumps({"file": str(source), "changed": changes}, indent=2))
+        elif not changes:
+            print("No differences")
+        else:
+            for item in changes:
+                print(f"{item['key']}: {item['current']!r} -> {item['file']!r}")
+        return 0
     if action == "import":
         source = Path(args.file).expanduser()
         try:
@@ -2148,6 +2173,9 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_reset.add_argument("--json", action="store_true", help="print JSON")
     cfg_export = cfg_sub.add_parser("export", help="print or write config JSON")
     cfg_export.add_argument("file", nargs="?", default=None)
+    cfg_diff = cfg_sub.add_parser("diff", help="compare a config JSON file with current settings")
+    cfg_diff.add_argument("file")
+    cfg_diff.add_argument("--json", action="store_true", help="print JSON")
     cfg_import = cfg_sub.add_parser("import", help="validate and load a config JSON file")
     cfg_import.add_argument("file")
     cfg_import.add_argument("--json", action="store_true", help="print JSON")

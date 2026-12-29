@@ -98,3 +98,4 @@
 96. Added `clippiz thumbnail CLIP [--output FILE] [--json]` using the shared ffmpeg thumbnail generator with output-path validation.
 97. Added `clippiz enable-hotkey [--json]` to write binds and auto-add the validated Clippiz include line to niri config.
 98. Added `clippiz theme-status [--json]` to inspect active theme folder fields, derived colors and asset paths.
+99. Added `clippiz config diff FILE [--json]` to show normalized setting differences between an exported config and the current config.

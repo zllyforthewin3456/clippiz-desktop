@@ -1008,6 +1008,16 @@ class DaemonCliTests(unittest.TestCase):
         imported = self.run_cli("config", "import", str(export_path), "--json")
         self.assertEqual(imported.returncode, 0, imported.stderr)
         self.assertEqual(json.loads(imported.stdout)["player_volume"], 100)
+        changed = self.root / "changed.json"
+        changed.write_text(json.dumps({"player_volume": 12, "fps": 60}), encoding="utf-8")
+        diff = self.run_cli("config", "diff", str(changed), "--json")
+        self.assertEqual(diff.returncode, 0, diff.stderr)
+        diff_payload = json.loads(diff.stdout)
+        keys = [item["key"] for item in diff_payload["changed"]]
+        self.assertEqual(keys, ["player_volume"])
+        self.assertEqual(diff_payload["changed"][0]["file"], 12)
+        same = self.run_cli("config", "diff", str(export_path))
+        self.assertIn("No differences", same.stdout)
         bad_file = self.root / "bad-import.json"
         bad_file.write_text("[1,2]", encoding="utf-8")
         self.assertEqual(self.run_cli("config", "import", str(bad_file)).returncode, 1)

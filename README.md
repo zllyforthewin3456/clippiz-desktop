@@ -532,7 +532,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz autostart [status|on|off] [--json]` | Inspect or toggle the XDG login autostart entry |
 | `./clippiz positions [list|clear CLIP|clear --all --yes] [--json]` | Inspect or clear saved player resume positions |
 | `./clippiz restore-config [--json]` | Restore settings from `config/config.json.bak` |
-| `./clippiz config list|get KEY|set KEY VALUE|reset|export|import [--json]` | Inspect, update, reset or back up settings |
+| `./clippiz config list|get KEY|set KEY VALUE|reset|export|import|diff FILE [--json]` | Inspect, update, reset, compare or back up settings |
 | `./clippiz theme-status [--json]` | Show active theme name/app_name/colors/icon/background paths |
 | `./clippiz favorites [list|add CLIP|remove CLIP] [--json]` | Manage starred clips from the CLI |
 | `./clippiz open-folder [--category NAME] [--print-only]` | Open the clips/category folder in the file manager |
