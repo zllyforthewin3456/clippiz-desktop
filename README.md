@@ -540,7 +540,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz theme-status [--json]` | Show active theme name/app_name/colors/icon/background paths |
 | `./clippiz favorites [list|add CLIP|remove CLIP|toggle CLIP] [--json]` | Manage starred clips from the CLI |
 | `./clippiz open-folder [--category NAME] [--print-only]` | Open the clips/category folder in the file manager |
-| `./clippiz play [CLIP] [--loop] [--json]` | Play a clip (newest by default) in an external player |
+| `./clippiz play [CLIP] [--loop] [--mute] [--json]` | Play a clip (newest by default) in an external player |
 | `./clippiz clip-info [CLIP] [--hash] [--json]` | Show path, size, duration, category, favorite, resume time and optional SHA-256 |
 | `./clippiz rename CLIP NEW_NAME [--json]` | Safely rename a clip without overwriting an existing file |
 | `./clippiz move CLIP [CATEGORY] [--json]` | Move a clip into a category (omit category for Uncategorized) |

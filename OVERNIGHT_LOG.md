@@ -124,3 +124,4 @@
 122. `clippiz import` and `categories.import_clip` now support `--move` to relocate source files into the library without overwrite.
 123. Added configurable previous/next frame player hotkeys (`Comma`/`Period` by default) with button tooltip hints and validation aliases.
 124. Settings → About now has Diagnostics → Copy, copying version, recorder version, paths, theme name, hotkey and live capture state for support/debugging.
+125. Added `--mute` to `clippiz play` and audio-disable flags to the shared external player command builder for ffplay/mpv.

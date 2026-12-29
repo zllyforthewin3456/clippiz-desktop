@@ -77,6 +77,14 @@ class DesktopTests(unittest.TestCase):
             clip, ffplay="", mpv="/usr/bin/mpv", xdg_open="", loop=True
         )
         self.assertIn("--loop=inf", loop_mpv)
+        muted_ff = desktop.external_player_command(
+            clip, ffplay="/usr/bin/ffplay", mpv="", xdg_open="", muted=True
+        )
+        self.assertIn("-an", muted_ff)
+        muted_mpv = desktop.external_player_command(
+            clip, ffplay="", mpv="/usr/bin/mpv", xdg_open="", muted=True
+        )
+        self.assertIn("--no-audio", muted_mpv)
 
     def test_reveal_returns_false_without_gdbus_or_on_spawn_error(self) -> None:
         clip = self.root / "clip.mp4"
