@@ -525,7 +525,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
 | `./clippiz restore-config [--json]` | Restore settings from `config/config.json.bak` |
-| `./clippiz config get KEY [--json]` / `config set KEY VALUE [--json]` | Read or validate/update one setting |
+| `./clippiz config list|get KEY|set KEY VALUE [--json]` | Inspect or validate/update settings |
 | `./clippiz favorites [list|add CLIP|remove CLIP] [--json]` | Manage starred clips from the CLI |
 | `./clippiz open-folder [--category NAME] [--print-only]` | Open the clips/category folder in the file manager |
 | `./clippiz play [CLIP] [--json]` | Play a clip (newest by default) in an external player |

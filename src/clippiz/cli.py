@@ -738,6 +738,15 @@ def cmd_open_folder(args: argparse.Namespace) -> int:
 def cmd_config(args: argparse.Namespace) -> int:
     action = getattr(args, "settings_action", None) or "get"
     cfg = config.load_config()
+    if action == "list":
+        if getattr(args, "json", False):
+            print(json.dumps(cfg, indent=2, sort_keys=True))
+        else:
+            for key in sorted(cfg):
+                value = cfg[key]
+                text = json.dumps(value) if isinstance(value, (dict, list)) else str(value)
+                print(f"{key}={text}")
+        return 0
     if action == "get":
         key = args.key
         if key not in config.DEFAULTS:
@@ -1569,6 +1578,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cfg = sub.add_parser("config", help="get or set one config value")
     cfg_sub = p_cfg.add_subparsers(dest="settings_action")
+    cfg_list = cfg_sub.add_parser("list", help="print all config values")
+    cfg_list.add_argument("--json", action="store_true", help="print JSON")
     cfg_get = cfg_sub.add_parser("get", help="print one config value")
     cfg_get.add_argument("key")
     cfg_get.add_argument("--json", action="store_true", help="print JSON")
