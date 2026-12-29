@@ -773,6 +773,12 @@ class DaemonCliTests(unittest.TestCase):
             json.dumps([{"path": str(clips / "gone.mp4"), "mtime_ns": 1, "size": 1, "duration": 5.0}]),
             encoding="utf-8",
         )
+        thumb_dir = self.root / "cache" / "thumbs"
+        thumb_dir.mkdir(parents=True, exist_ok=True)
+        orphan_thumb = thumb_dir / "orphan.jpg"
+        hidden_thumb = thumb_dir / ".partial.jpg"
+        orphan_thumb.write_bytes(b"jpg")
+        hidden_thumb.write_bytes(b"tmp")
         res = self.run_cli("cleanup", "--json")
         self.assertEqual(res.returncode, 0, res.stderr)
         payload = json.loads(res.stdout)
@@ -781,6 +787,9 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(payload["category_styles"], ["Gone"])
         self.assertEqual(len(payload["player_positions"]), 1)
         self.assertEqual(payload["duration_entries"], 1)
+        self.assertEqual(payload["thumbnails"], 1)
+        self.assertFalse(orphan_thumb.exists())
+        self.assertTrue(hidden_thumb.exists())
         self.assertEqual(payload["favorites"], ["gone.mp4"])
         self.assertFalse(stale_temp.exists())
         self.assertFalse(stale_share.exists())

@@ -80,3 +80,4 @@
 78. Added `clippiz clip-info [CLIP] [--hash] [--json]` showing size, mtime, category, cached duration, favorite state, resume position and optional SHA-256.
 79. Expanded `clippiz clips` filters with `--older-than DAYS`, `--min-size BYTES` and `--max-size BYTES` for retention/audit scripts.
 80. Moved thumbnail cache filename hashing into `clip_meta.thumbnail_cache_name` with a reusable safe orphan-thumbnail pruning helper.
+81. `clippiz cleanup` now removes orphan thumbnail JPEGs using the shared deterministic cache naming, keeping cache storage bounded.

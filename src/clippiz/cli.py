@@ -1379,9 +1379,15 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         categories.prune_category_meta()
     clip_paths = _list_clips()
     pruned_positions = player_state.prune_missing_positions(clip_paths)
+    clip_entries = _list_clip_entries()
     entry_keys = {
-        (str(path), st.st_mtime_ns, st.st_size) for path, st in _list_clip_entries()
+        (str(path), st.st_mtime_ns, st.st_size) for path, st in clip_entries
     }
+    valid_thumb_names = {
+        clip_meta.thumbnail_cache_name(path, st.st_mtime_ns, st.st_size)
+        for path, st in clip_entries
+    }
+    pruned_thumbnails = clip_meta.prune_thumbnail_cache(valid_thumb_names)
     pruned_durations = clip_meta.prune_duration_cache(entry_keys)
     fav_before = favorites.load_favorites()
     fav_after = favorites.prune_missing(fav_before)
@@ -1396,6 +1402,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         "empty_categories": removed_empty,
         "player_positions": pruned_positions,
         "duration_entries": pruned_durations,
+        "thumbnails": pruned_thumbnails,
         "favorites": pruned_favorites,
     }
     if getattr(args, "json", False):
@@ -1408,6 +1415,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"Removed empty categories: {len(removed_empty)}")
     print(f"Pruned player positions: {len(pruned_positions)}")
     print(f"Pruned duration cache entries: {pruned_durations}")
+    print(f"Pruned orphan thumbnails: {pruned_thumbnails}")
     print(f"Pruned favorites: {len(pruned_favorites)}")
     return 0
 
