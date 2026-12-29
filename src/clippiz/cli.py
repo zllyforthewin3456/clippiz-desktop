@@ -1183,10 +1183,7 @@ def cmd_positions(args: argparse.Namespace) -> int:
             if not getattr(args, "yes", False):
                 print("Refusing to clear all positions without --yes", file=sys.stderr)
                 return 2
-            cleared = 0
-            for key in list(player_state.load_positions()):
-                if player_state.clear_position(key):
-                    cleared += 1
+            cleared = player_state.clear_all_positions()
             if getattr(args, "json", False):
                 print(json.dumps({"cleared": cleared}, indent=2))
             else:

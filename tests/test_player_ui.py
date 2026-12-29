@@ -231,6 +231,16 @@ class PlayerProbeTests(unittest.TestCase):
             self.assertTrue(player_state.clear_position(moved))
             self.assertEqual(player_state.get_position(moved), 0.0)
 
+    def test_clear_all_resume_positions(self) -> None:
+        from clippiz import player_state
+        config_dir = self.root / "clear-all"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertTrue(player_state.save_position("a.mp4", 2.0))
+            self.assertTrue(player_state.save_position("b.mp4", 3.0))
+            self.assertEqual(player_state.clear_all_positions(), 2)
+            self.assertEqual(player_state.load_positions(), {})
+            self.assertEqual(player_state.clear_all_positions(), 0)
+
     def test_prune_missing_resume_positions(self) -> None:
         from clippiz import player_state
 

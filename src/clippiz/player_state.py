@@ -229,6 +229,21 @@ def remap_prefix_positions(old_prefix: Any, new_prefix: Any) -> int:
     return moved
 
 
+def clear_all_positions() -> int:
+    """Clear every saved resume position; returns number removed."""
+    with _lock:
+        positions = _read_positions_unlocked()
+        count = len(positions)
+        if not count:
+            return 0
+        try:
+            _write_positions_unlocked({})
+        except OSError as exc:
+            log.warning("Could not clear player positions: %s", exc)
+            return 0
+    return count
+
+
 def get_position(clip_path: Any) -> float:
     """Return the raw saved position for a clip (0.0 when absent)."""
     return load_positions().get(clip_key(clip_path), 0.0)
