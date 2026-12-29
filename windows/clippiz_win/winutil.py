@@ -515,7 +515,7 @@ def reveal_path(path: Path) -> None:
     if parent.exists() and target.exists():
         try:
             subprocess.Popen(
-                ["explorer.exe", f"/select,{target}"],
+                ["explorer.exe", "/select,", str(target)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

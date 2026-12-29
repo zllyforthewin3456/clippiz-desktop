@@ -87,6 +87,7 @@ class WindowsInstallerTests(unittest.TestCase):
 
     def test_exe_build_lists_all_runtime_hidden_imports(self) -> None:
         build = (WINDOWS_DIR / "build_windows.ps1").read_text(encoding="utf-8")
+        self.assertIn("upgrades", build)
         for needle in (
             "clippiz.categories",
             "clippiz.paths",
@@ -128,6 +129,9 @@ class WindowsInstallerTests(unittest.TestCase):
             self.assertTrue((WINDOWS_DIR / "clippiz_win" / name).is_file())
         installer = (WINDOWS_DIR / "install.ps1").read_text(encoding="utf-8")
         self.assertIn('Copy-Item -LiteralPath (Join-Path $SourceWindows "clippiz_win")', installer)
+        self.assertIn('upgrades', installer)
+        builder = (WINDOWS_DIR / "build_installer.ps1").read_text(encoding="utf-8")
+        self.assertIn('upgrades', builder)
 
     def test_double_click_cmd_launches_installer(self) -> None:
         cmd = (WINDOWS_DIR / "install.cmd").read_text(encoding="utf-8")

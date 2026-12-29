@@ -243,7 +243,7 @@ def safe_cleanup(
         return counts
     current = time.time() if now is None else float(now)
     cutoff = current - max(0.0, float(max_temp_age_seconds))
-    prefixes = (".trim-", ".merge-", ".frame-", ".import-")
+    prefixes = (".trim-", ".merge-", ".frame-", ".import-", ".clippiz-")
     folders = [root]
     try:
         for child in root.iterdir():

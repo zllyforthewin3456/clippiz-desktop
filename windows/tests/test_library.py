@@ -5,6 +5,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from clippiz_win import library
 
@@ -234,6 +236,145 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             library.rename_clip(outside, "Safe.mp4", self.clips)
         self.assertTrue(outside.exists())
+
+    def test_format_recent_sort_and_probe_edge_cases(self) -> None:
+        from datetime import datetime
+        from unittest import mock
+
+        self.assertEqual(library.format_iso_date(1_700_000_000), library.format_date(1_700_000_000))
+        self.assertEqual(library.format_iso_date(1e30), "")
+        self.assertEqual(library.format_relative_when(1e30), "")
+        now = time.time()
+        recent = library.Clip(self.clips / "r.mp4", "", 1, now - 60, 10.0)
+        old = library.Clip(self.clips / "o.mp4", "", 1, now - 8 * 86400, 20.0)
+        self.assertEqual(
+            library.filter_recent_clips([recent, old], days=7, now=now),
+            [recent],
+        )
+        self.assertEqual(
+            library.filter_recent_clips([recent], days="bad", now=now),
+            [recent],
+        )
+        unknown = library.Clip(self.clips / "u.mp4", "", 1, now, None)
+        bad = library.Clip(self.clips / "b.mp4", "", 1, now - 5, "nan")
+        sorted_long = library.filter_sort_clips(
+            [unknown, old, bad, recent],
+            sort_mode="longest",
+            durations={str(recent.path): 10.0},
+        )
+        self.assertEqual(sorted_long[:2], [old, recent])
+        self.assertEqual(sorted_long[-1], bad)
+        sorted_short = library.filter_sort_clips(
+            [unknown, old, recent],
+            sort_mode="shortest",
+            durations={str(recent.path): "bad", str(old.path): 3.0},
+        )
+        self.assertEqual(sorted_short[0], old)
+        self.assertEqual(sorted_short[-1], recent)
+
+        # probe_duration error handling and result parsing.
+        fake_ffmpeg = self.root / "ffmpeg.exe"
+        fake_ffprobe = self.root / "ffprobe.exe"
+        fake_ffmpeg.write_bytes(b"")
+        fake_ffprobe.write_bytes(b"")
+        clip = self._clip("probe.mp4")
+        with mock.patch.object(
+            library.winutil, "find_ffmpeg_executable", return_value=fake_ffmpeg
+        ), mock.patch.object(
+            library.winutil, "find_sibling_tool", return_value=None
+        ):
+            self.assertIsNone(library.probe_duration(clip))
+        with mock.patch.object(
+            library.winutil, "find_ffmpeg_executable", return_value=fake_ffmpeg
+        ), mock.patch.object(
+            library.winutil, "find_sibling_tool", return_value=fake_ffprobe
+        ):
+            for result in (
+                SimpleNamespace(returncode=1, stdout="1.0"),
+                SimpleNamespace(returncode=0, stdout=""),
+                SimpleNamespace(returncode=0, stdout="bad"),
+                SimpleNamespace(returncode=0, stdout="-2"),
+                SimpleNamespace(returncode=0, stdout="nan"),
+                SimpleNamespace(returncode=0, stdout="12.5\n"),
+            ):
+                with mock.patch.object(
+                    library.winutil, "run_hidden", return_value=result
+                ):
+                    value = library.probe_duration(clip)
+                if result.stdout == "12.5\n":
+                    self.assertEqual(value, 12.5)
+                else:
+                    self.assertIsNone(value)
+            with mock.patch.object(
+                library.winutil, "run_hidden", side_effect=OSError("fail")
+            ):
+                self.assertIsNone(library.probe_duration(clip))
+
+        # Scan metadata false skips duration probe; thumbnail cache reuses.
+        with mock.patch.object(library, "probe_duration", return_value=5.0) as probe:
+            scanned = library.scan_clips(self.clips, include_metadata=False)
+            self.assertTrue(scanned)
+            probe.assert_not_called()
+        thumbs = self.root / "thumbs"
+        with mock.patch.object(
+            library.winutil, "find_ffmpeg_executable", return_value=None
+        ):
+            self.assertIsNone(library.thumbnail_path(clip, thumbs))
+        library.invalidate_clip_cache(clip, thumbs)
+        self.assertIsNone(library.thumbnail_path(self.root / "missing.mp4", thumbs))
+
+    def test_organize_saved_clip_and_filename_validation_edges(self) -> None:
+        from unittest import mock
+
+        clip = self._clip("Saved.mp4")
+        self.assertEqual(
+            library.organize_saved_clip(
+                clip, self.clips, "game.exe", "Game", enabled=False
+            ),
+            clip,
+        )
+        with mock.patch.object(
+            library.auto_category,
+            "category_name_for_process",
+            return_value="GameCat",
+        ):
+            moved = library.organize_saved_clip(
+                clip, self.clips, "game.exe", "Game"
+            )
+        self.assertEqual(moved, self.clips / "GameCat" / "Saved.mp4")
+        self.assertTrue(moved.is_file())
+        # Missing source returns untouched.
+        self.assertEqual(
+            library.organize_saved_clip(
+                self.root / "missing.mp4", self.clips, "g.exe", "G"
+            ),
+            self.root / "missing.mp4",
+        )
+        self.assertEqual(
+            library.organize_saved_clip(
+                self.root / "outside.mp4", self.clips, "g.exe", "G"
+            ),
+            self.root / "outside.mp4",
+        )
+        self.assertEqual(library.validate_clip_path(moved, self.clips), moved.resolve())
+        outside_existing = self.root / "outside.mp4"
+        outside_existing.write_bytes(b"outside")
+        with self.assertRaises(ValueError):
+            library.validate_clip_path(outside_existing, self.clips)
+        with self.assertRaises(FileNotFoundError):
+            library.validate_clip_path(self.clips / "missing.mp4", self.clips)
+        self.assertEqual(
+            library.normalize_clip_filename("Clip", "Old.webm"),
+            "Clip.webm",
+        )
+        with self.assertRaises(ValueError):
+            library.normalize_clip_filename("CON", "Old.mp4")
+        with self.assertRaises(ValueError):
+            library.normalize_clip_filename("bad\x01.mp4", "Old.mp4")
+        with self.assertRaises(ValueError):
+            library.normalize_clip_filename(123, "Old.mp4")
+        with self.assertRaises(ValueError):
+            library.normalize_clip_filename("<bad>.mp4", "Old.mp4")
 
 
 if __name__ == "__main__":

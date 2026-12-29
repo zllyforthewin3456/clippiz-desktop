@@ -92,7 +92,7 @@ class FlowLayout(QLayout):
         line_height = 0
         for item in self._items:
             widget = item.widget()
-            if widget is not None and not widget.isVisible():
+            if widget is not None and widget.isHidden():
                 continue
             size = item.sizeHint()
             next_x = x + size.width() + self._h_space
@@ -557,7 +557,7 @@ class ClipGrid(QScrollArea):
             try:
                 for item in self.items:
                     card = self._cards.get(item.path_key)
-                    if card is None or not card.isVisible():
+                    if card is None or card.isHidden():
                         continue
                     local = card.mapFrom(base, point)
                     if card.rect().contains(local):
@@ -710,7 +710,8 @@ class ClipGrid(QScrollArea):
             self.items.extend(items)
         if not self.items:
             self._empty.setVisible(True)
-            self._root.insertWidget(0, self._empty)
+            if self._root.indexOf(self._empty) < 0:
+                self._root.insertWidget(0, self._empty)
             return
         self._empty.setVisible(False)
         self._root.removeWidget(self._empty)
@@ -765,7 +766,6 @@ class ClipGrid(QScrollArea):
             section_layout.addWidget(flow_widget)
             self._sections_layout.addWidget(section)
             self._sections.append(section)
-        self._root.addStretch(1)
 
     def set_tile_size(self, tile_size: tuple[int, int]) -> None:
         self._tile_size = tile_size

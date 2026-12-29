@@ -190,6 +190,167 @@ class WindowsThemeTests(unittest.TestCase):
         self.assertEqual(paths.theme_dir(), self.data / "theme")
         self.assertEqual(paths.THEME_DIR, self.data / "theme")
 
+    def test_icons_rendering_widgets_and_background_cache(self) -> None:
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QImage, QPainter
+
+        names = (
+            "refresh",
+            "folder",
+            "settings",
+            "record",
+            "play",
+            "stage-play",
+            "pause",
+            "skip-back",
+            "skip-forward",
+            "frame-back",
+            "frame-forward",
+            "copy",
+            "camera",
+            "loop",
+            "fullscreen",
+            "volume",
+            "mute",
+            "trash",
+            "scissors",
+            "more",
+            "search",
+            "plus",
+            "minus",
+            "close",
+            "check",
+            "chevron-down",
+            "import",
+            "external",
+            "details",
+            "star",
+            "star-filled",
+            "check-square",
+            "keyboard",
+            "download",
+        )
+        for name in names:
+            with self.subTest(icon=name):
+                icon = theme.icon(name, "#ffffff", 18)
+                self.assertFalse(icon.isNull())
+                self.assertFalse(icon.pixmap(QSize(18, 18)).isNull())
+        unknown = theme.icon("not-an-icon-name", None, 16)
+        self.assertFalse(unknown.isNull())
+
+        theme.add_shadow(object())
+        widget = theme.AmbientWidget()
+        widget.resize(120, 80)
+        widget.show()
+        self.app.processEvents()
+        pixmap = widget.grab()
+        self.assertEqual((pixmap.width(), pixmap.height()), (120, 80))
+        switch = theme.ToggleSwitch(checked=True)
+        switch.show()
+        self.app.processEvents()
+        self.assertFalse(switch.grab().isNull())
+        switch.setChecked(False)
+        switch.repaint()
+        self.app.processEvents()
+        self.assertFalse(switch.grab().isNull())
+        widget.close()
+        switch.close()
+
+        # Repolish / dynamic property swallow failures for odd objects.
+        theme.repolish(object())
+        theme.set_dynamic_property(object(), "state", "running")
+
+        # Invalid/missing background image returns None; valid image is cached.
+        self.assertIsNone(theme._background_pixmap(""))
+        self.assertIsNone(
+            theme._background_pixmap(str(self.root / "missing.png"))
+        )
+        image_path = self.root / "background.png"
+        image = QImage(64, 64, QImage.Format.Format_ARGB32)
+        image.fill(0xFF112233)
+        self.assertTrue(image.save(str(image_path)))
+        theme.ensure_theme_folder()
+        theme_bg = self.theme_dir / "background.png"
+        self.assertTrue(image.save(str(theme_bg)))
+        first = theme._background_pixmap(str(image_path))
+        second = theme._background_pixmap(str(image_path))
+        self.assertIsNotNone(first)
+        self.assertIs(first, second)
+        invalid = self.root / "bad.png"
+        invalid.write_bytes(b"not png")
+        self.assertIsNone(theme._background_pixmap(str(invalid)))
+
+        # Custom background image is painted and overlay works without errors.
+        manifest = self.theme_dir / "theme.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "name": "Background",
+                    "background_image": "background.png",
+                }
+            ),
+            encoding="utf-8",
+        )
+        palette = theme.reload_theme()
+        self.assertEqual(Path(palette["background_image"]), theme_bg.resolve())
+        widget2 = theme.AmbientWidget()
+        widget2.resize(100, 100)
+        widget2.show()
+        self.app.processEvents()
+        self.assertFalse(widget2.grab().isNull())
+        widget2.close()
+
+    def test_logo_custom_icon_and_missing_assets_fallback(self) -> None:
+        from PySide6.QtGui import QColor, QImage
+
+        theme.ensure_theme_folder()
+        icon = self.theme_dir / "icon.png"
+        image = QImage(64, 64, QImage.Format.Format_ARGB32)
+        image.fill(0xFF00FF00)
+        self.assertTrue(image.save(str(icon)))
+        (self.theme_dir / "theme.json").write_text(
+            json.dumps({"name": "Custom", "icon": "icon.png"}),
+            encoding="utf-8",
+        )
+        theme.reload_theme()
+        self.assertEqual(Path(theme.active_icon_path()), icon.resolve())
+        logo = theme.logo_pixmap(32)
+        self.assertFalse(logo.isNull())
+        self.assertEqual((logo.width(), logo.height()), (32, 32))
+        self.assertFalse(theme.app_icon().isNull())
+        self.assertFalse(theme.brand_pixmap(42).isNull())
+
+        # Missing asset files fall back to painted icon instead of returning null.
+        with (
+            mock.patch.object(theme, "_custom_icon_path", return_value=None),
+            mock.patch.object(theme.paths, "assets_dir", return_value=self.root / "missing-assets"),
+        ):
+            icon = theme.app_icon()
+            self.assertFalse(icon.isNull())
+            logo = theme.logo_pixmap(24)
+            self.assertFalse(logo.isNull())
+
+    def test_fallback_helpers_without_shared_theme_module(self) -> None:
+        with mock.patch.object(theme, "_theme_config", None):
+            palette = theme._fallback_palette()
+            self.assertEqual(palette["accent"], "#355c87")
+            self.assertEqual(theme._blend("#000000", "#ffffff", 0.5), "#808080")
+            self.assertEqual(theme._blend("#fff", "#000", 0.0), "#ffffff")
+            self.assertEqual(
+                theme._rgba("#112233", 0.5), "rgba(17, 34, 51, 0.500)"
+            )
+            self.assertEqual(theme._rgba("zzzzzz", 0.5), "zzzzzz")
+            self.assertEqual(theme._blend("zzzzzz", "#fff", 0.5), "zzzzzz")
+            saved = theme._DEFAULT_PALETTE_CACHE
+            try:
+                theme._DEFAULT_PALETTE_CACHE = None
+                self.assertIsNotNone(theme._default_palette())
+                self.assertFalse(theme.ensure_theme_folder())
+            finally:
+                theme._DEFAULT_PALETTE_CACHE = saved
+            key = theme._palette_cache_key(self.root / "missing")
+            self.assertEqual(key[1:], (0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

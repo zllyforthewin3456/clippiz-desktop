@@ -1292,20 +1292,36 @@ class SettingsDialog(QDialog):
         if hasattr(self, "_window_status_label"):
             self._update_window_status()
 
+    def _native_engine(self) -> bool:
+        return (
+            not hasattr(self, "_engine")
+            or self._engine.currentData() == "builtin"
+        )
+
     def _sync_rate_controls(self, *_args) -> None:
         if not hasattr(self, "_rate_mode"):
             return
+        native = self._native_engine()
         auto = self._rate_mode.currentData() == "auto"
+        self._rate_mode.setEnabled(native)
         if hasattr(self, "_quality"):
-            self._quality.setEnabled(auto)
+            self._quality.setEnabled(native and auto)
         if hasattr(self, "_capture_bitrate"):
-            self._capture_bitrate.setEnabled(not auto)
+            self._capture_bitrate.setEnabled(native and not auto)
 
     def _sync_audio_controls(self, *_args) -> None:
         if not hasattr(self, "_audio_device"):
             return
-        self._audio_device.setEnabled(self._audio_output_switch.isChecked())
-        self._mic_device.setEnabled(self._audio_mic_switch.isChecked())
+        native = self._native_engine()
+        self._audio_output_switch.setEnabled(native)
+        self._audio_mic_switch.setEnabled(native)
+        self._detect_audio_btn.setEnabled(native)
+        self._audio_device.setEnabled(
+            native and self._audio_output_switch.isChecked()
+        )
+        self._mic_device.setEnabled(
+            native and self._audio_mic_switch.isChecked()
+        )
 
     def _selected_window_info(self):
         if not hasattr(self, "_window_combo") or self._window_combo.count() <= 0:

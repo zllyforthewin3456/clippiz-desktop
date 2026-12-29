@@ -426,8 +426,13 @@ def format_relative_when(timestamp: float) -> str:
 def filter_recent_clips(
     clips: Iterable[Clip], days: int = 7, now: Optional[float] = None
 ) -> list[Clip]:
-    current = time.time() if now is None else float(now)
-    cutoff = current - max(0, int(days)) * 86400.0
+    try:
+        current = time.time() if now is None else float(now)
+        day_count = int(days)
+    except (TypeError, ValueError, OverflowError):
+        current = time.time()
+        day_count = 7
+    cutoff = current - max(0, day_count) * 86400.0
     return [clip for clip in clips if clip.mtime >= cutoff]
 
 

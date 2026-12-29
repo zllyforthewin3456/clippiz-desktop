@@ -114,9 +114,15 @@ class _ClipCopyJob(QRunnable):
             for path in self.paths:
                 prepared.append(share.prepare_mp4_for_paste(path))
         except (share.ShareError, OSError, ValueError) as exc:
-            self.signals.finished.emit(None, str(exc))
+            try:
+                self.signals.finished.emit(None, str(exc))
+            except RuntimeError:
+                pass
         else:
-            self.signals.finished.emit(prepared, "")
+            try:
+                self.signals.finished.emit(prepared, "")
+            except RuntimeError:
+                pass
 
 
 class _SaveSignals(QObject):
@@ -142,9 +148,15 @@ class _SaveJob(QRunnable):
             else:
                 saved_path = self.controller.save(self.cfg)
         except Exception as exc:
-            self.signals.finished.emit("", str(exc) or type(exc).__name__)
+            try:
+                self.signals.finished.emit("", str(exc) or type(exc).__name__)
+            except RuntimeError:
+                pass
         else:
-            self.signals.finished.emit(str(saved_path or ""), "")
+            try:
+                self.signals.finished.emit(str(saved_path or ""), "")
+            except RuntimeError:
+                pass
 
 
 class _MergeSignals(QObject):
@@ -161,9 +173,15 @@ class _MergeJob(QRunnable):
         try:
             output = library.merge_clips(self.paths)
         except Exception as exc:
-            self.signals.finished.emit(None, str(exc) or type(exc).__name__)
+            try:
+                self.signals.finished.emit(None, str(exc) or type(exc).__name__)
+            except RuntimeError:
+                pass
         else:
-            self.signals.finished.emit(output, "")
+            try:
+                self.signals.finished.emit(output, "")
+            except RuntimeError:
+                pass
 
 
 class _TrimSignals(QObject):
@@ -195,9 +213,15 @@ class _TrimJob(QRunnable):
                 duration=self.duration,
             )
         except Exception as exc:
-            self.signals.finished.emit(None, str(exc), str(self.path))
+            try:
+                self.signals.finished.emit(None, str(exc), str(self.path))
+            except RuntimeError:
+                pass
         else:
-            self.signals.finished.emit(output, "", str(self.path))
+            try:
+                self.signals.finished.emit(output, "", str(self.path))
+            except RuntimeError:
+                pass
 
 
 _UNSET = object()
@@ -246,7 +270,7 @@ class MainWindow(QMainWindow):
         self._clips: list[library.Clip] = []
         self._all_clips: list[library.Clip] = []
         self._clips_by_path: dict[str, library.Clip] = {}
-        self._items_by_path: dict[str, QListWidgetItem] = {}
+        self._items_by_path: dict[str, ClipItem] = {}
         self._thumb_icons: dict[str, QIcon] = {}
         self._thumb_pending: set[str] = set()
         self._thumb_loaders: list[_ThumbnailLoader] = []
@@ -795,18 +819,6 @@ class MainWindow(QMainWindow):
             max(18, area.height() - self._toast.height() - 28),
         )
 
-    def _position_toast(self) -> None:
-        if not hasattr(self, "_toast") or self.centralWidget() is None:
-            return
-        area = self.centralWidget().rect()
-        width = min(max(self._toast.width(), 180), max(200, area.width() - 48))
-        self._toast.setFixedWidth(width)
-        self._toast.adjustSize()
-        self._toast.move(
-            max(24, area.right() - self._toast.width() - 26),
-            max(18, area.bottom() - self._toast.height() - 58),
-        )
-
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
         super().resizeEvent(event)
         self._position_toast()
@@ -1203,6 +1215,9 @@ class MainWindow(QMainWindow):
                 self._favorites.discard(key)
                 favorites_changed = True
             library.invalidate_clip_cache(path, self.thumbs_dir)
+            player_state.clear_position(path, self.player_positions_path)
+            self._thumb_icons.pop(str(path), None)
+            self._thumb_pending.discard(str(path))
         if favorites_changed:
             favorites.save_favorites(self._favorites, self.favorites_path)
         if deleted:
@@ -3329,12 +3344,8 @@ class MainWindow(QMainWindow):
             theme.reload_theme(QApplication.instance())
         except Exception:
             pass
+        # refresh_theme_branding also updates all open players.
         self.refresh_theme_branding()
-        for player in list(self._players):
-            try:
-                player.refresh_theme_branding()
-            except Exception:
-                pass
 
     def _prompt_import_clips(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(

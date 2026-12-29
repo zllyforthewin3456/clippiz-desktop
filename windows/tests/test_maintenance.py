@@ -120,6 +120,101 @@ class MaintenanceTests(unittest.TestCase):
                 )
             )
 
+    def test_preview_retention_and_library_usage(self) -> None:
+        now = time.time()
+        old = self._clip("old.mp4", 10, now, data=b"a" * 100)
+        keep = self._clip("Funny/keep.mp4", 1, now, data=b"b" * 200)
+        self._clip("notes.txt", 30, now, data=b"n" * 50)
+        preview = maintenance.preview_retention(
+            {"retention_days": 5, "max_clips": 0}, self.clips, now=now
+        )
+        self.assertEqual(preview, [old])
+        self.assertTrue(old.exists())
+        self.assertTrue(keep.exists())
+        self.assertEqual(
+            maintenance.preview_retention(
+                {"retention_days": 0, "max_clips": 1}, self.clips, now=now
+            ),
+            [old],
+        )
+        self.assertEqual(
+            maintenance.preview_retention(
+                {"retention_days": 0, "max_clips": 0}, self.clips, now=now
+            ),
+            [],
+        )
+        usage = SimpleNamespace(free=123456)
+        with mock.patch.object(maintenance, "disk_space", return_value=usage):
+            stats = maintenance.library_usage(self.clips)
+        self.assertEqual(stats["clips"], 2)
+        self.assertEqual(stats["total_size"], 300)
+        self.assertEqual(stats["free_bytes"], 123456)
+        with mock.patch.object(maintenance, "disk_space", return_value=None):
+            stats = maintenance.library_usage(self.clips)
+        self.assertEqual(stats["free_bytes"], -1)
+
+    def test_safe_cleanup_all_branches(self) -> None:
+        from clippiz_win import player_state, trash
+
+        now = time.time()
+        old_temp = self.clips / ".trim-old.mp4"
+        old_temp.write_bytes(b"x")
+        os.utime(old_temp, (now - 7200, now - 7200))
+        save_temp = self.clips / ".clippiz-old.part"
+        save_temp.write_bytes(b"x")
+        os.utime(save_temp, (now - 7200, now - 7200))
+        fresh_temp = self.clips / ".frame-new.mp4"
+        fresh_temp.write_bytes(b"x")
+        cat = self.clips / "Funny"
+        cat.mkdir()
+        cat_temp = cat / ".merge-old.part"
+        cat_temp.write_bytes(b"x")
+        os.utime(cat_temp, (now - 7200, now - 7200))
+        # Hidden folder and regular files are ignored.
+        hidden = self.clips / ".hidden"
+        hidden.mkdir()
+        hidden_temp = hidden / ".trim-hidden.mp4"
+        hidden_temp.write_bytes(b"x")
+        os.utime(hidden_temp, (now - 7200, now - 7200))
+        regular = self.clips / "clip.mp4"
+        regular.write_bytes(b"x")
+
+        clip = self.clips / "TrashMe.mp4"
+        clip.write_bytes(b"trash")
+        entry = trash.move_clip_to_trash(clip, clips_dir=self.clips, now=100.0)
+        self.assertIsNotNone(entry)
+
+        positions = self.root / "positions.json"
+        player_state.save_position(regular, 10.0, positions)
+        player_state.save_position(self.clips / "Gone.mp4", 12.0, positions)
+        counts = maintenance.safe_cleanup(
+            self.clips,
+            max_temp_age_seconds=3600,
+            now=now,
+            positions_path=positions,
+        )
+        self.assertEqual(counts["temp_files"], 3)
+        self.assertEqual(counts["trash"], 1)
+        self.assertFalse(old_temp.exists())
+        self.assertTrue(fresh_temp.exists())
+        self.assertFalse(cat_temp.exists())
+        self.assertTrue(hidden_temp.exists())
+        self.assertTrue(regular.exists())
+        self.assertEqual(
+            list(player_state.load_positions(positions)), [str(regular)]
+        )
+        # Invalid root returns zero counts.
+        file_root = self.root / "not-a-dir"
+        file_root.write_bytes(b"x")
+        self.assertEqual(
+            maintenance.safe_cleanup(file_root),
+            {"temp_files": 0, "trash": 0},
+        )
+        self.assertEqual(
+            maintenance.safe_cleanup(self.root / "missing"),
+            {"temp_files": 0, "trash": 0},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

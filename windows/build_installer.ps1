@@ -58,6 +58,11 @@ try {
         throw "Missing Clippiz assets folder: $assetsSource"
     }
     Copy-Item -LiteralPath $assetsSource -Destination (Join-Path $payloadDir "src\clippiz\assets") -Recurse -Force
+    $upgradesSource = Join-Path $Root "upgrades"
+    if (-not (Test-Path -LiteralPath $upgradesSource)) {
+        throw "Missing Clippiz upgrades folder: $upgradesSource"
+    }
+    Copy-Item -LiteralPath $upgradesSource -Destination (Join-Path $payloadDir "upgrades") -Recurse -Force
     foreach ($doc in @("LICENSE", "THIRD_PARTY_NOTICES.md")) {
         $docSource = Join-Path $Root $doc
         if (Test-Path -LiteralPath $docSource) {

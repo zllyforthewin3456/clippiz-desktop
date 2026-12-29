@@ -568,7 +568,8 @@ try {
         (Join-Path $SourceRoot "src\clippiz\frame.py"),
         (Join-Path $SourceRoot "src\clippiz\merge.py"),
         (Join-Path $SourceRoot "src\clippiz\theme_config.py"),
-        (Join-Path $SourceRoot "src\clippiz\assets")
+        (Join-Path $SourceRoot "src\clippiz\assets"),
+        (Join-Path $SourceRoot "upgrades")
     )
     foreach ($path in $required) {
         if (-not (Test-Path -LiteralPath $path)) {
@@ -591,6 +592,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $SourceRoot "src\clippiz\$name") -Destination (Join-Path $AppDir "src\clippiz\$name") -Force
     }
     Copy-Item -LiteralPath (Join-Path $SourceRoot "src\clippiz\assets") -Destination (Join-Path $AppDir "src\clippiz\assets") -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $SourceRoot "upgrades") -Destination (Join-Path $AppDir "upgrades") -Recurse -Force
 
     foreach ($doc in @("LICENSE", "THIRD_PARTY_NOTICES.md")) {
         $docSource = Join-Path $SourceRoot $doc

@@ -72,9 +72,15 @@ class _FrameJob(QRunnable):
         try:
             result = library.extract_frame(self.clip_path, self.position)
         except Exception as exc:
-            self.signals.finished.emit(None, str(exc) or type(exc).__name__)
+            try:
+                self.signals.finished.emit(None, str(exc) or type(exc).__name__)
+            except RuntimeError:
+                pass
         else:
-            self.signals.finished.emit(result, "")
+            try:
+                self.signals.finished.emit(result, "")
+            except RuntimeError:
+                pass
 
 
 def _make_key_names() -> dict[int, str]:
@@ -176,6 +182,8 @@ class PlayerWindow(QDialog):
         self._update_hotkey_tooltips()
 
         self._audio = QAudioOutput(self)
+        self._audio.setVolume(self._volume / 100.0)
+        self._audio.setMuted(bool(self._muted))
         self._player = QMediaPlayer(self)
         self._player.setAudioOutput(self._audio)
         self._player.setVideoOutput(self._video)

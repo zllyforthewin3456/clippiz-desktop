@@ -101,6 +101,7 @@ python -m PyInstaller `
     --hidden-import "winreg" `
     --hidden-import "winsound" `
     --add-data "$(Join-Path $Root 'src\clippiz\assets');assets" `
+    --add-data "$(Join-Path $Root 'upgrades');upgrades" `
     @FfmpegBinArgs `
     @IconArgs `
     (Join-Path $WindowsDir "run_clippiz.py")
