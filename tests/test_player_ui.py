@@ -67,6 +67,8 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(defaults["player_width"], config.PLAYER_DEFAULT_WIDTH)
         self.assertEqual(defaults["player_height"], config.PLAYER_DEFAULT_HEIGHT)
         self.assertIs(defaults["player_fullscreen"], False)
+        self.assertEqual(defaults["player_speed"], 1.0)
+        self.assertIs(defaults["player_loop"], False)
         for key in config.PLAYER_STATE_CONFIG_KEYS:
             self.assertNotIn(key, config.RESTART_KEYS)
 
@@ -77,6 +79,8 @@ class PlayerProbeTests(unittest.TestCase):
                 "player_width": "800",
                 "player_height": 99999,
                 "player_fullscreen": "1",
+                "player_speed": "1.5",
+                "player_loop": "yes",
             }
         )
         self.assertEqual(cooked["player_volume"], 100)
@@ -84,6 +88,8 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(cooked["player_width"], 800)
         self.assertEqual(cooked["player_height"], config.PLAYER_MAX_HEIGHT)
         self.assertIs(cooked["player_fullscreen"], True)
+        self.assertEqual(cooked["player_speed"], 1.5)
+        self.assertIs(cooked["player_loop"], True)
 
         clamped = config.normalize_config(
             {
@@ -92,6 +98,8 @@ class PlayerProbeTests(unittest.TestCase):
                 "player_width": 1,
                 "player_height": 1,
                 "player_fullscreen": "nope",
+                "player_speed": 3.0,
+                "player_loop": "off",
             }
         )
         self.assertEqual(clamped["player_volume"], 0)
@@ -99,6 +107,14 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(clamped["player_width"], config.PLAYER_MIN_WIDTH)
         self.assertEqual(clamped["player_height"], config.PLAYER_MIN_HEIGHT)
         self.assertIs(clamped["player_fullscreen"], False)
+        self.assertEqual(clamped["player_speed"], 1.0)
+        self.assertIs(clamped["player_loop"], False)
+
+        self.assertEqual(config.validate_player_speed(0.25), 0.25)
+        self.assertEqual(config.validate_player_speed("2"), 2.0)
+        for bad_speed in ("fast", float("nan"), 0.75, 3.0):
+            with self.assertRaises(ValueError):
+                config.validate_player_speed(bad_speed)
 
         invalid = config.normalize_config(
             {"player_volume": "loud", "player_muted": None, "player_width": None}
@@ -106,6 +122,20 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(invalid["player_volume"], 100)
         self.assertIs(invalid["player_muted"], False)
         self.assertEqual(invalid["player_width"], config.PLAYER_DEFAULT_WIDTH)
+
+    def test_player_scroll_wheel_adjusts_volume(self) -> None:
+        from clippiz import player
+
+        calls = []
+        fake = type(
+            "Fake",
+            (),
+            {"_media_error": None, "_change_volume": lambda self, delta: calls.append(delta)},
+        )()
+        self.assertTrue(player.PlayerWindow._on_scroll(fake, None, 0.0, -1.0))
+        self.assertTrue(player.PlayerWindow._on_scroll(fake, None, 0.0, 1.0))
+        self.assertFalse(player.PlayerWindow._on_scroll(fake, None, 0.0, 0.0))
+        self.assertEqual(calls, [5, -5])
 
     def test_playback_speed_and_volume_helpers(self) -> None:
         from clippiz import player
@@ -167,6 +197,64 @@ class PlayerProbeTests(unittest.TestCase):
             store.write_text("{broken", encoding="utf-8")
             self.assertEqual(player_state.load_positions(), {})
 
+    def test_resume_positions_remap_across_rename_move_and_category(self) -> None:
+        from clippiz import player_state
+
+        config_dir = self.root / "remap-config"
+        old = config_dir / "clips" / "Old" / "clip.mp4"
+        renamed = config_dir / "clips" / "Old" / "renamed.mp4"
+        moved = config_dir / "clips" / "New" / "renamed.mp4"
+        other = config_dir / "clips" / "New" / "other.mp4"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertTrue(player_state.save_position(old, 12.0))
+            self.assertTrue(player_state.move_position(old, renamed))
+            self.assertEqual(player_state.get_position(old), 0.0)
+            self.assertEqual(player_state.get_position(renamed), 12.0)
+            mapping = {renamed: moved, "missing.mp4": other}
+            self.assertEqual(player_state.remap_positions(mapping), 1)
+            self.assertEqual(player_state.get_position(renamed), 0.0)
+            self.assertEqual(player_state.get_position(moved), 12.0)
+            self.assertTrue(
+                player_state.save_position(config_dir / "clips" / "Old2" / "extra.mp4", 4.0)
+            )
+            self.assertEqual(
+                player_state.remap_prefix_positions(
+                    config_dir / "clips" / "Old2",
+                    config_dir / "clips" / "Renamed2",
+                ),
+                1,
+            )
+            self.assertEqual(
+                player_state.get_position(config_dir / "clips" / "Renamed2" / "extra.mp4"),
+                4.0,
+            )
+            self.assertTrue(player_state.clear_position(moved))
+            self.assertEqual(player_state.get_position(moved), 0.0)
+
+    def test_clear_all_resume_positions(self) -> None:
+        from clippiz import player_state
+        config_dir = self.root / "clear-all"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertTrue(player_state.save_position("a.mp4", 2.0))
+            self.assertTrue(player_state.save_position("b.mp4", 3.0))
+            self.assertEqual(player_state.clear_all_positions(), 2)
+            self.assertEqual(player_state.load_positions(), {})
+            self.assertEqual(player_state.clear_all_positions(), 0)
+
+    def test_prune_missing_resume_positions(self) -> None:
+        from clippiz import player_state
+
+        config_dir = self.root / "prune-config"
+        keep = config_dir / "clips" / "keep.mp4"
+        gone = config_dir / "clips" / "gone.mp4"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertTrue(player_state.save_position(keep, 5.0))
+            self.assertTrue(player_state.save_position(gone, 7.0))
+            removed = player_state.prune_missing_positions([keep])
+            self.assertEqual(removed, [str(gone)])
+            self.assertEqual(player_state.load_positions(), {str(keep): 5.0})
+            self.assertEqual(player_state.prune_missing_positions([keep]), [])
+
     def test_resume_position_thresholds(self) -> None:
         from clippiz import player_state
 
@@ -185,6 +273,27 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertTrue(defaults["player_hotkeys_enabled"])
         for action, expected in config.PLAYER_HOTKEY_DEFAULTS.items():
             self.assertEqual(defaults[f"player_hotkey_{action}"], expected)
+        self.assertEqual(defaults["player_hotkey_save_frame"], "C")
+        self.assertEqual(defaults["player_hotkey_speed_next"], "S")
+        self.assertEqual(defaults["player_hotkey_loop_toggle"], "L")
+        self.assertEqual(defaults["player_hotkey_speed_reset"], "1")
+        self.assertIn(("speed_reset", "Reset playback speed to 1x"), config.PLAYER_HOTKEY_ACTIONS)
+        self.assertEqual(defaults["player_hotkey_volume_up"], "Up")
+        self.assertEqual(defaults["player_hotkey_volume_down"], "Down")
+        self.assertEqual(defaults["player_hotkey_skip_back_long"], "Page_Up")
+        self.assertEqual(defaults["player_hotkey_skip_forward_long"], "Page_Down")
+        self.assertEqual(defaults["player_hotkey_frame_back"], "Comma")
+        self.assertEqual(defaults["player_hotkey_frame_forward"], "Period")
+        self.assertEqual(config.validate_player_hotkey("comma"), "Comma")
+        self.assertEqual(config.validate_player_hotkey("period"), "Period")
+        self.assertIn(("skip_back_long", "Skip back 60 seconds"), config.PLAYER_HOTKEY_ACTIONS)
+        self.assertIn(("skip_forward_long", "Skip forward 60 seconds"), config.PLAYER_HOTKEY_ACTIONS)
+        self.assertIn(
+            ("save_frame", "Save current frame"),
+            config.PLAYER_HOTKEY_ACTIONS,
+        )
+        self.assertIn(("speed_next", "Cycle playback speed"), config.PLAYER_HOTKEY_ACTIONS)
+        self.assertIn(("loop_toggle", "Toggle loop playback"), config.PLAYER_HOTKEY_ACTIONS)
         self.assertEqual(config.validate_player_hotkey("space"), "Space")
         self.assertEqual(config.validate_player_hotkey("left"), "Left")
         self.assertEqual(config.validate_player_hotkey("p"), "P")
@@ -324,19 +433,44 @@ def check_initial():
             fail("progress did not advance")
         if "/ 0:04" not in pw._time_label.get_label():
             fail("time label wrong: %r" % pw._time_label.get_label())
-        info = pw._info_label.get_label()
+        info = pw._info_text
         print("info:", info, flush=True)
         for fragment in ("640×360", "30 fps", "H.264", "AAC"):
             if fragment not in info:
                 fail("media info missing %r: %r" % (fragment, info))
-        if not pw._info_label.get_visible():
-            fail("media info label not visible")
+        if not pw._frame_label.get_label().startswith("Frame"):
+            fail("frame readout missing")
+        assert not pw._inspector.get_reveal_child()
+        pw._details_btn.set_active(True)
+        assert pw._inspector.get_reveal_child()
+        details = pw._inspector.get_child().get_child().get_child()
+        fields = {}
+        field = details.get_first_child().get_next_sibling().get_next_sibling()
+        while field is not None:
+            fields[field.get_first_child().get_label()] = field.get_last_child().get_label()
+            field = field.get_next_sibling()
+        if fields.get("File path") != str(pw.path) or not fields.get("Average bitrate", "").endswith("kb/s"):
+            fail("clip details missing path or bitrate: %r" % fields)
+        pw._details_btn.set_active(False)
+        assert not pw._inspector.get_reveal_child()
         if pw._speed_btn.get_label() != "1×":
             fail("initial speed label wrong: %r" % pw._speed_btn.get_label())
         if pw._loop_btn.get_active() or pw._loop:
             fail("loop should start off")
         if "Loop" not in (pw._loop_btn.get_tooltip_text() or ""):
             fail("loop tooltip missing")
+        if "(L)" not in (pw._loop_btn.get_tooltip_text() or ""):
+            fail("loop toggle shortcut missing from tooltip")
+        if "(S)" not in (pw._speed_btn.get_tooltip_text() or ""):
+            fail("speed cycle shortcut missing from tooltip")
+        if "(C)" not in (pw._frame_save_btn.get_tooltip_text() or ""):
+            fail("save-frame shortcut missing from tooltip")
+        if "file manager" not in (pw._reveal_btn.get_tooltip_text() or "").lower():
+            fail("player reveal button missing tooltip")
+        if "copy clip path" not in (pw._copy_path_btn.get_tooltip_text() or "").lower():
+            fail("player copy-path button missing tooltip")
+        if "(Down/Up)" not in (pw._volume_scale.get_tooltip_text() or ""):
+            fail("volume shortcuts missing from tooltip")
         if pw._volume_scale.get_value() != 100:
             fail("initial volume should be 100")
         if pw._volume_scale.get_visible() or pw._mute_btn.get_visible():
@@ -372,6 +506,14 @@ def check_paused():
             fail("player_volume was not persisted")
         if "42" not in (pw._volume_scale.get_tooltip_text() or ""):
             fail("volume tooltip did not update")
+        if not pw._on_key_pressed(None, Gdk.KEY_Down, 0, Gdk.ModifierType(0)):
+            fail("volume down shortcut was not handled")
+        if pw._volume != 37:
+            fail("volume down shortcut did not step volume")
+        if not pw._on_key_pressed(None, Gdk.KEY_Up, 0, Gdk.ModifierType(0)):
+            fail("volume up shortcut was not handled")
+        if pw._volume != 42:
+            fail("volume up shortcut did not restore volume")
         # Mute persists too (temporarily allow the audio path; paused so no sound).
         original_audio = player_mod.AUDIO_ENABLED
         player_mod.AUDIO_ENABLED = True
@@ -474,6 +616,8 @@ def check_seek():
         print("speeds:", labels, flush=True)
         if labels != ["1×", "1.5×", "2×", "0.25×", "0.5×", "1×"]:
             fail("speed cycle labels wrong: %r" % (labels,))
+        if cfg_value("player_speed") != 1.0:
+            fail("player_speed was not persisted: %r" % cfg_value("player_speed"))
         if "1×" not in (pw._speed_btn.get_tooltip_text() or ""):
             fail("speed tooltip missing current speed")
         if abs(pw.current_pos() - speed_pos) > 0.06:
@@ -522,6 +666,8 @@ def check_key_forward():
             fail("loop toggle did not turn on")
         if "on" not in (pw._loop_btn.get_tooltip_text() or "").lower():
             fail("loop tooltip did not reflect on state")
+        if cfg_value("player_loop") is not True:
+            fail("player_loop was not persisted")
         # Jump back to 2s, resume playback, verify progress advances again.
         pw._seek_to(2.0)
         pw._toggle_play()
@@ -712,7 +858,7 @@ def check_reopened():
             fail("reopened player rendered no frames")
         if not pw2._fullscreen or not pw2._fullscreen_restored:
             fail("fullscreen was not restored on open")
-        if "640×360" not in pw2._info_label.get_label():
+        if "640×360" not in pw2._info_text:
             fail("info label missing after reopen")
         pw2._toggle_fullscreen()
         if pw2._fullscreen:

@@ -270,8 +270,12 @@ if [ ! -x "$SRC/clippiz" ]; then
 fi
 
 if [ -d "$INSTALL_DIR" ]; then
-    # Merge new code/docs on top; runtime folders (config/clips/logs/cache/
-    # run/integrations) are not in the archive, so existing user data stays.
+    # Replace the app code tree completely so removed modules and stale
+    # __pycache__ bytecode cannot survive an update; runtime folders
+    # (config/clips/logs/cache/run/integrations) stay untouched.
+    if [ -d "$INSTALL_DIR/src" ]; then
+        find "$INSTALL_DIR/src" -depth -delete 2>/dev/null || true
+    fi
     cp -a -- "$SRC"/. "$INSTALL_DIR"/
     echo "Updated Clippiz in $INSTALL_DIR"
 else
@@ -304,8 +308,10 @@ fi
 
 if [ "$INSTALL_DESKTOP" = 1 ]; then
     mkdir -p -- "$DATA_HOME/applications" "$(dirname -- "$ICON_FILE")"
-    install -m 0644 -- "$INSTALL_DIR/clippiz.svg" "$ICON_FILE"
+    ICON_PATH="$INSTALL_DIR/clippiz.svg"
+    install -m 0644 -- "$ICON_PATH" "$ICON_FILE"
     EXEC_LINE="$(desktop_quote "$INSTALL_DIR/clippiz")"
+    # Use the bundled artwork even when launchers cache the themed icon name.
     cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
@@ -313,7 +319,7 @@ Version=1.0
 Name=Clippiz
 Comment=Save and share recent gameplay clips
 Exec=$EXEC_LINE
-Icon=clippiz
+Icon=${ICON_PATH//\\/\\\\}
 Terminal=false
 Categories=AudioVideo;Video;
 Keywords=clip;recorder;replay;game;capture;
@@ -351,7 +357,7 @@ echo "Run: $INSTALL_DIR/clippiz"
 echo "Or launch \"Clippiz\" from your application menu."
 echo "Opening Clippiz does not start recording; click Start capture, then"
 echo "choose a monitor or window in the screen picker."
-echo "To enable the niri hotkey, copy the line from:"
-echo "  $INSTALL_DIR/clippiz include-line"
+echo "Hotkey: open Settings → Hotkey, click Record…, and Apply — Clippiz enables it in niri automatically."
+echo "Manual include line (only if needed): $INSTALL_DIR/clippiz include-line"
 exit 0
 __CLIPPIZ_PAYLOAD_BELOW__

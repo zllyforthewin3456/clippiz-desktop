@@ -1,14 +1,67 @@
 # Clippiz
 
-A local-only game clipping software for **Arch Linux + niri (Wayland)**.
-It keeps a configurable replay buffer in RAM, saves the last N seconds as an
-MP4 clip with a hotkey or one click, and shows your clips in a GTK4/libadwaita
-gallery with thumbnails and playback.
+**Clippiz is a local-only game clipping app for Arch Linux + niri: one hotkey saves the last moment of gameplay to an MP4, then a native gallery lets you find, trim, merge, and share it.**
+
+It keeps a configurable replay buffer in RAM using the vendored
+`gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4 when
+you press your shortcut or click **Save Clip**, and shows your clips in a
+GTK4/libadwaita gallery with thumbnails, playback, and organization tools.
 
 Runtime state (config, clips, logs, cache, portal token) stays inside the
-app's writable install/bundle folder, and the optional installer only adds
-per-user desktop shortcuts. No cloud, no accounts, and no system-wide
-installation; the app itself makes no network calls.
+app's writable install folder, and the optional installer only adds per-user
+desktop shortcuts. No cloud, no accounts, no uploads, no telemetry, and no
+system-wide installation.
+
+## Install from GitHub
+
+On Arch Linux x86_64, install the latest published release with one command:
+
+```bash
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
+```
+
+The bootstrap downloads the installer and `SHA256SUMS` into a private temporary
+folder, verifies the checksum, runs the per-user installer, and cleans up. It
+skips the optional direct-monitor permission prompt by default, so Portal
+picker capture works immediately with no admin password. To request that
+permission during setup, or forward installer options, use:
+
+```bash
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash -s -- --kms-permission
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash -s -- -- --no-desktop
+```
+
+If this repository is private, authenticate the download with `GH_TOKEN` or
+`GITHUB_TOKEN` (for example `GH_TOKEN=$(gh auth token) bash install.sh` after
+downloading `install.sh` with `gh`), or use the manual/download helper options
+below.
+
+## Showcase
+
+### Library: find and filter clips
+
+![Clippiz library tour](docs/showcase/library-tour.gif)
+
+Filter by game, search by name, reveal card actions, and pick a game from the
+toolbar filter. [Open the full-quality MP4](docs/showcase/library-tour.mp4).
+
+### Player: play and inspect clips
+
+![Clippiz player tour](docs/showcase/player-tour.gif)
+
+Play a clip in the built-in player and open the details drawer for resolution,
+frame rate, codecs, bitrate, size, and path. [Open the full-quality MP4](docs/showcase/player-tour.mp4).
+
+### Settings: tune capture and record a hotkey
+
+![Clippiz settings and hotkey tour](docs/showcase/settings-tour.gif)
+
+Move between settings tabs, adjust audio options, and record a new save
+shortcut in the shortcut dialog. [Open the full-quality MP4](docs/showcase/settings-tour.mp4).
+
+The showcase recordings use generated placeholder gameplay clips in an isolated
+library; no personal clips or app data are shown. Details are in
+[`docs/showcase/README.md`](docs/showcase/README.md).
 
 > **Windows (experimental source MVP):** the native Windows app lives under
 > [`windows/`](windows/README.md). It uses built-in FFmpeg `gdigrab` capture
@@ -141,13 +194,12 @@ installation; the app itself makes no network calls.
   **Clear**, and **Play** buttons. Custom audio files keep their original
   location and are played with `ffplay` (supports MP3, WAV, OGG, FLAC, M4A,
   AAC, OPUS).
-- **Refined dark UI theme**: deep navy-black ambient gradient surfaces,
-  layered glass-style cards and panels, a stronger typography hierarchy with a
-  small library eyebrow/heading/count pill, gradient dark-blue primary buttons
-  and status/chip highlights, compact rounded clip action toolbars, polished
-  hover/focus/selection states, restyled player stage/control bar and seek
-  slider, tabbed-settings styling, styled dialogs/tooltips/scrollbars, and the
-  rounded app logo in gallery/player/Settings headers.
+- **Refined dark slate UI**: cool charcoal surfaces with one muted dark-blue
+  accent, sharp 16:9 clip cards and thumbnail rails, borderless settings lists
+  with quiet uppercase section headings, rounded inline dropdowns and spin
+  controls, compact pill switches, subtle dividers, segmented settings tabs
+  with one active underline, a collapsible player details drawer, and crisp
+  hover/focus/selection states.
 - **App theme folder (`theme/`)**: personalize the app from a single editable
   folder inside the app data root (`theme/theme.json` plus optional image
   files). Set `name`, `app_name`, `accent` (plus optional accent overrides),
@@ -165,10 +217,18 @@ installation; the app itself makes no network calls.
   and microphone device selection, clip-saved sound, clips folder info, storage retention and
   low-disk warning settings, hotkey change with live validation, and
   optional/changeable built-in player shortcuts.
-- **niri hotkey integration**: a generated binds file inside the project folder
-  (`integrations/niri-binds.kdl`) that you include once in your niri config.
-  Changing the hotkey rewrites that file; niri reloads it live. The app never
-  edits your niri config itself.
+- **Easy hotkey setup**: click **Record…** in **Settings → Hotkey**, press your
+  shortcut and click **Apply**. Clippiz manages the generated binds file in
+  `integrations/niri-binds.kdl` and can safely add its include line to
+  `~/.config/niri/config.kdl` automatically (validated with `niri validate`
+  when available, with a one-time `.clippiz-backup`). No manual niri config
+  editing is required; changing the shortcut updates it live.
+- **Upgraded library UI**: live stats strip (**Replay buffer**, **Latest
+  capture**, **Save shortcut**), header **Open clips folder** button,
+  **NEW** badges on recent clips, polished dark cards/controls, **Ctrl+F**
+  search focus, and instant refresh when the daemon reports a newly saved clip.
+- **Full upgrade list**: see [`upgrades/README.md`](upgrades/README.md) for
+  everything changed in the current upgrade batch.
 - **Autostart in tray**: optional **Start Clippiz in tray on login** switch in
   Settings → About. It writes/removes an XDG autostart entry
   (`~/.config/autostart/clippiz.desktop`) launching `clippiz gui --minimized`;
@@ -224,10 +284,10 @@ and `file://` sources are accepted; plain `http://` is refused unless you set
 `CLIPPIZ_ALLOW_INSECURE_HTTP=1`.
 
 From a published GitHub Release
-(<https://github.com/zllyforthewin3456/clippiz/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
 
 ```bash
-curl -fsSLO https://github.com/zllyforthewin3456/clippiz/releases/latest/download/download.sh
+curl -fsSLO https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
 chmod +x download.sh
 ./download.sh                 # downloads into ./clippiz-download and verifies
 ./download.sh --install       # verify, then run the installer (optional)
@@ -343,15 +403,14 @@ turns green and says **Capturing**, the replay buffer is live.
   picker, so choose a monitor once; the clip is saved as soon as capture is
   live (it waits up to 40 s for the picker).
 
-### Enable the hotkey (one-time niri setup)
+### Hotkey setup (automatic, no niri config editing needed)
 
-```bash
-./clippiz include-line
-# include optional=true "/path/to/clippiz/integrations/niri-binds.kdl"
-```
-
-Add that line to your niri config (`~/.config/niri/config.kdl`), or copy it
-from the gallery banner / Settings window (**Copy include line**). niri ≥ 26.04
+Open **Settings → Hotkey**, click **Record…**, press the shortcut you want and
+click **Apply**. Clippiz writes the binding to
+`integrations/niri-binds.kdl` and adds its include line to
+`~/.config/niri/config.kdl` automatically if it is missing. Before replacing
+your niri config it validates the candidate with `niri validate` when
+available and keeps one backup (`config.kdl.clippiz-backup`). niri ≥ 26.04
 reloads the file automatically; you do not need to restart niri. The default
 binding is **`Mod+Shift+S`**; it spawns:
 
@@ -359,24 +418,38 @@ binding is **`Mod+Shift+S`**; it spawns:
 "<extracted bundle>/clippiz" save
 ```
 
-Changing the hotkey in **Settings → Hotkey** rewrites
-`integrations/niri-binds.kdl` inside this folder. If the include line is
-already in your niri config, the new key works immediately. The gallery banner
-and `./clippiz hotkey-status` tell you whether niri includes the file.
+You can still enter niri syntax manually in the shortcut field (for example
+`Mod+Shift+S`, `Alt+F9`, `Print`). The **Enable automatically** buttons in the
+gallery banner and Settings retry the config setup, and `./clippiz
+include-line` / `./clippiz hotkey-status` remain available for manual setups.
 
-> The app never modifies `~/.config/niri`; it only reads it to report status.
-> If another niri binding already uses your chosen key, remove/choose a
-> different hotkey.
+> If another niri binding already uses your chosen key, choose a different
+> hotkey. The automatic setup only appends Clippiz's own include line and never
+> changes your existing binds.
+
+If the portal picker fails or keeps reappearing, export the Wayland session
+environment to systemd/D-Bus activation at niri startup (for example add
+`spawn-at-startup "dbus-update-activation-environment" "--systemd" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"`
+to `~/.config/niri/config.kdl` or run
+`dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`
+on startup), then log out/in.
 
 ## Using the gallery
 
 - **Header**: title + capture status bar (colored dot, state message, **Stop
   capture** while recording/starting, **Retry capture** on error, **Start
-  capture** after stopping, current hotkey), **Save Clip** button, **Settings**,
-  and a refresh button. Stopping clears the replay buffer and disables Save
-  Clip until you start capture again; the daemon stays running.
-- **Hotkey banner**: appears when niri has not included the generated binds
-  file yet, with **Copy include line** and **Open settings**.
+  capture** after stopping, current hotkey), **Save Clip** button, **Open clips
+  folder**, **Settings**, and a refresh button. Stopping clears the replay
+  buffer and disables Save Clip until you start capture again; the daemon stays
+  running.
+- **Stats strip**: three live cards showing the replay buffer settings, the
+  latest saved clip (name, time and size), and the current save shortcut.
+- **Hotkey banner**: only appears if automatic niri setup could not complete,
+  with **Enable automatically**, **Copy include line** and **Open settings**.
+- **Instant new clips**: when a clip is saved by hotkey, tray or CLI, the
+  daemon status update immediately refreshes the grid; newly saved clips also
+  get a **NEW** badge and highlight for five minutes. Thumbnails appear first,
+  with duration filled in as soon as probing finishes.
 - **Search, sort and multi-select**: use **Search clips by name or category**
   above the grid and the **Sort** menu (newest/oldest, name A–Z/Z–A, largest/
   smallest). Select one or more checkboxes on clip cards to reveal the batch
@@ -440,8 +513,10 @@ editing/saving profile definitions reloads config and may restart capture.
   auto-refreshes every 2 seconds); **Direct monitor permission** row (shows
   whether `gsr-kms-server` has `CAP_SYS_ADMIN`; **Grant…** runs `pkexec setcap`
   with a one-time admin authentication so direct monitor capture does not
-  prompt on every start); replay buffer seconds (2–3600 in UI), FPS (15–240),
-  record cursor.
+  prompt on every start — enter your Linux account password, not the root
+  password, and see [`bugs/known-issues.md`](bugs/known-issues.md) if PAM
+  `faillock` has temporarily locked the account); replay buffer seconds
+  (2–3600 in UI), FPS (15–240), record cursor.
 - **Apps**: **Auto-categorize clips by app** is enabled by default (turn it
   off to keep all clips in `clips/`), set a **Clip filename
   template** (placeholders `{app}`, `{title}`, `{date}`, `{time}`, `{profile}`;
@@ -469,11 +544,12 @@ editing/saving profile definitions reloads config and may restart capture.
   Pop, Success, Custom MP3/audio file, or Off), pick an MP3/audio file with
   **Choose…** / **Clear** for the custom option, and use **Play** to preview
   the selection. Changing the sound does not restart capture.
-- **Hotkey**: niri syntax, e.g. `Mod+Shift+S`, `Alt+F9`, `Print`. Invalid
-  values are rejected with a message before saving. When niri is installed,
-  Apply checks the key name with `niri validate`; without niri it falls back to
-  lightweight syntax validation. The niri include line and generated binds
-  path are shown here with a Copy button.
+- **Hotkey**: click **Record…** and press a shortcut, or type niri syntax
+  manually (e.g. `Mod+Shift+S`, `Alt+F9`, `Print`). Invalid values are rejected
+  before saving; Apply validates with `niri validate` when available. The
+  **Enable automatically** button adds Clippiz's include line to your niri
+  config safely (with backup/validation), and the generated binds path is shown
+  here.
 - **Player shortcuts**: enable/disable all in-player keys and choose a key (or
   `Disabled`) for play/pause, skip back/forward 10 s, mute, fullscreen, jump to
   start and jump to end. Duplicate player keys are rejected on Apply. These
@@ -510,7 +586,36 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz start-capture` | Resume recording after `stop-capture` |
 | `./clippiz include-line` | Print (and regenerate) the niri include line |
 | `./clippiz hotkey-status [--json]` | Show whether niri includes the binds file |
-| `./clippiz clips [--json]` | List saved clips newest first |
+| `./clippiz enable-hotkey [--json]` | Safely add Clippiz's include line to niri config automatically |
+| `./clippiz disable-hotkey [--json]` | Safely remove Clippiz's include line from niri config |
+| `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N] [--favorites] [--recent DAYS] [--older-than DAYS] [--min-size B] [--max-size B] [--with-duration] [--paths]` | List/filter/sort saved clips |
+| `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
+| `./clippiz import FILE... [--category NAME] [--move] [--json]` | Copy or move external video clips into the library |
+| `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
+| `./clippiz retention [--apply] [--json]` | Dry-run or apply configured clip retention/max-count rules |
+| `./clippiz trash [list|restore ID|empty --yes|prune --days N --yes] [--json]` | Manage reversibly deleted clips |
+| `./clippiz share CLIP... [--json]` | Prepare shareable MP4 path(s) (converting non-MP4 into cache) |
+| `./clippiz export-catalog [FILE]` | Export a JSON catalog of clips, durations, favorites, stats and category styles |
+| `./clippiz export-clips DEST CLIP... [--json]` | Copy clips to a folder with `clippiz-export.json` metadata manifest |
+| `./clippiz duplicates [--json]` | Find byte-identical duplicate clips by size + SHA-256 |
+| `./clippiz autostart [status|on|off] [--json]` | Inspect or toggle the XDG login autostart entry |
+| `./clippiz positions [list|clear CLIP|clear --all --yes] [--json]` | Inspect or clear saved player resume positions |
+| `./clippiz restore-config [--json]` | Restore settings from `config/config.json.bak` |
+| `./clippiz logs [--which daemon|gui|gsr|all] [--lines N] [--json]` | Show recent log lines |
+| `./clippiz config list|get KEY|set KEY VALUE|reset|export|import|diff FILE [--json]` | Inspect, update, reset, compare or back up settings |
+| `./clippiz theme-status [--json]` | Show active theme name/app_name/colors/icon/background paths |
+| `./clippiz favorites [list|add CLIP|remove CLIP|toggle CLIP] [--json]` | Manage starred clips from the CLI |
+| `./clippiz open-folder [--category NAME] [--print-only]` | Open the clips/category folder in the file manager |
+| `./clippiz play [CLIP] [--loop] [--mute] [--json]` | Play a clip (newest by default) in an external player |
+| `./clippiz clip-info [CLIP] [--hash] [--json]` | Show path, size, duration, category, favorite, resume time and optional SHA-256 |
+| `./clippiz rename CLIP NEW_NAME [--json]` | Safely rename a clip without overwriting an existing file |
+| `./clippiz move CLIP [CATEGORY] [--json]` | Move a clip into a category (omit category for Uncategorized) |
+| `./clippiz frame CLIP [POSITION] [--output-dir DIR] [--json]` | Extract a JPEG frame at POSITION seconds |
+| `./clippiz thumbnail CLIP [--output FILE] [--json]` | Generate a JPEG thumbnail for a clip |
+| `./clippiz trim CLIP START END [--output-dir DIR] [--json]` | Create a trimmed MP4 clip from START..END seconds |
+| `./clippiz merge CLIP... [--output-dir DIR] [--output-name NAME.mp4] [--json]` | Merge clips in order into a normalized MP4 |
+| `./clippiz duplicate CLIP [--name NAME] [--json]` | Copy a clip beside itself with collision-safe naming |
+| `./clippiz categories [list|create|style|rename|clear-empty|delete] ...` | Manage category folders, styles and counts |
 | `./clippiz encoders` | Show gsr codecs and available encoder choices |
 | `./clippiz doctor` | Environment/config check with warnings and failures |
 | `./clippiz --version` | Print version |
@@ -610,7 +715,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 107 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
+- 209 tests run in ~2 minutes; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.

@@ -28,6 +28,7 @@ from . import (
     maintenance,
     niri,
     paths,
+    share,
     sounds,
     window_capture,
 )
@@ -217,6 +218,7 @@ class CaptureDaemon:
         self._watch_thread: threading.Thread | None = None
         self._server: _ThreadingUnixServer | None = None
         self._tray: object | None = None
+        self._tray_sync_key: tuple[str, str, str] | None = None
         self._window_target: window_capture.WindowInfo | None = None
         self._window_bound_generation: int | None = None
         self._window_bind_pending_generation: int | None = None
@@ -328,6 +330,26 @@ class CaptureDaemon:
                 len(removed),
                 ", ".join(p.name for p in removed[:5]),
             )
+        try:
+            stale = maintenance.cleanup_stale_temp_files()
+            if stale:
+                log.info(
+                    "Housekeeping (%s) removed %d stale temp file(s)",
+                    reason,
+                    len(stale),
+                )
+        except Exception:  # noqa: BLE001 - cleanup must never break capture
+            log.debug("Stale temp cleanup failed (%s)", reason, exc_info=True)
+        try:
+            old_shares = share.prune_share_cache()
+            if old_shares:
+                log.info(
+                    "Housekeeping (%s) removed %d stale share cache file(s)",
+                    reason,
+                    len(old_shares),
+                )
+        except Exception:  # noqa: BLE001 - cleanup must never break capture
+            log.debug("Share cache cleanup failed (%s)", reason, exc_info=True)
         warning = maintenance.disk_space_warning(self.cfg)
         if warning:
             log.warning("Storage (%s): %s", reason, warning)
@@ -392,6 +414,10 @@ class CaptureDaemon:
                 last_name = ""
                 if self._last_clip and self._last_clip.get("path"):
                     last_name = Path(str(self._last_clip["path"])).name
+            key = (state, message, last_name)
+            if key == self._tray_sync_key:
+                return
+            self._tray_sync_key = key
             tray.set_capture_state(state, message)
             tray.set_last_clip(last_name)
         except Exception:  # noqa: BLE001 - never break capture
@@ -400,6 +426,7 @@ class CaptureDaemon:
     def _stop_tray(self) -> None:
         tray = self._tray
         self._tray = None
+        self._tray_sync_key = None
         if tray is not None:
             try:
                 tray.stop()
@@ -721,6 +748,21 @@ class CaptureDaemon:
                     profile.get("name") or profile.get("match_app_id") or "profile",
                 )
 
+            if mode != "window" and gsr.requires_kms_server(cfg):
+                if not gsr.kms_server_has_capability():
+                    message = (
+                        "Direct monitor capture needs CAP_SYS_ADMIN on "
+                        "gsr-kms-server. Open Settings → Capture → Direct monitor "
+                        "permission → Grant… and enter your own Linux account "
+                        "password (not the root password), or choose Portal picker "
+                        "as the capture source."
+                    )
+                    self._set_state(
+                        "error", "Direct monitor permission needed", message
+                    )
+                    log.error("Direct monitor permission needed: %s", message)
+                    return
+
             # Invalid/empty/oversized leftover tokens would make gsr log a
             # useless restored-token attempt; drop them before each start so a
             # successful picker can save a fresh token.
@@ -982,7 +1024,11 @@ class CaptureDaemon:
             log.warning("Could not switch app profile: %s", exc)
 
     def _watcher(self) -> None:
-        while not self._stop_event.wait(0.25):
+        while not self._stop_event.is_set():
+            with self._state_lock:
+                capture_active = self._proc is not None or self._state == "starting"
+            if self._stop_event.wait(0.25 if capture_active else 0.5):
+                break
             auto_restart = False
             auto_restart_generation: int | None = None
             start_failed: str | None = None
@@ -1222,9 +1268,24 @@ class CaptureDaemon:
                     raise ValueError("seconds must be greater than 0")
             save_window: window_capture.WindowInfo | None = None
             save_profile: dict | None = None
+            context_holder: list[window_capture.WindowInfo | None] = [None]
+            context_thread: threading.Thread | None = None
             if self._context_tracking_enabled():
-                save_window = self._current_context_window(timeout=1.0)
-                save_profile = self._match_app_profile(save_window)
+                # Query the focused app in parallel with gsr writing the clip
+                # so niri IPC latency is hidden behind the save itself. The
+                # window used is still the one focused when Save was pressed.
+                def fetch_context() -> None:
+                    try:
+                        context_holder[0] = self._current_context_window(timeout=0.8)
+                    except Exception:  # noqa: BLE001 - context is best effort
+                        context_holder[0] = None
+
+                context_thread = threading.Thread(
+                    target=fetch_context,
+                    daemon=True,
+                    name="bm-save-context",
+                )
+                context_thread.start()
             try:
                 saved_path = gsr.save_replay(seconds=seconds, restart_replay=restart_replay)
             except Exception as exc:
@@ -1232,6 +1293,10 @@ class CaptureDaemon:
                 # The caller reports the failure (CLI critical notification,
                 # gallery toast); notifying here too would double-notify.
                 raise RuntimeError(str(exc)) from exc
+            if context_thread is not None:
+                context_thread.join(timeout=1.0)
+                save_window = context_holder[0]
+                save_profile = self._match_app_profile(save_window)
             path = Path(saved_path)
             if not path.exists():
                 # The reply is supposed to arrive after the file is fully saved,
@@ -1396,7 +1461,7 @@ class CaptureDaemon:
         server = _ThreadingUnixServer(str(paths.DAEMON_SOCK), _RequestHandler)
         server.daemon_ref = self
         self._server = server
-        server_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2},
+        server_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.5},
                                          name="daemon-socket", daemon=True)
         server_thread.start()
         self._watch_thread = threading.Thread(target=self._watcher, name="gsr-watcher", daemon=True)
@@ -1428,7 +1493,7 @@ class CaptureDaemon:
             log.info("Capture not started automatically; waiting for Start capture")
 
         try:
-            while not self._stop_event.wait(0.5):
+            while not self._stop_event.wait(1.0):
                 pass
         except KeyboardInterrupt:
             pass

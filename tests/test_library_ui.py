@@ -73,6 +73,31 @@ def section_titles(win):
         for category, header in win._section_headers.items()
     }
 
+long_game = "W" * categories.MAX_CATEGORY_NAME
+
+def check_game_menu():
+    win = app.window
+    labels = {row.get_child().get_label(): row.get_child() for row in win._game_options}
+    default = labels["Uncategorized"]
+    long_label = labels[long_game]
+    if win._game_filter_label.get_layout().is_ellipsized():
+        fail("toolbar hides the Games label")
+    if not default.get_mapped() or default.get_layout().is_ellipsized():
+        fail("game menu hides the Uncategorized label")
+    if not long_label.get_mapped() or long_label.get_layout().get_line_count() < 2:
+        fail("long game names should wrap in the open menu")
+    win._game_popover.popdown()
+    return after_boot()
+
+def open_game_menu():
+    win = app.window
+    win.set_default_size(700, 500)
+    categories.create_category(long_game, paths.CLIPS_DIR)
+    win._refresh_clips(force=True)
+    win._game_filter.popup()
+    GLib.timeout_add(250, check_game_menu)
+    return False
+
 def after_boot():
     try:
         win = app.window
@@ -105,10 +130,14 @@ def after_boot():
         if win._category_meta.get("Funny", {}).get("color") != "green":
             fail("category style not loaded into gallery")
 
-        # Share button copies the MP4 file URI payloads to the clipboard.
+        # The actions menu includes Share, which copies MP4 file URIs.
         first_card = next(iter(win._cards_by_key.values()))
-        if getattr(first_card, "share_btn", None) is None:
-            fail("share button missing on clip card")
+        first_card.menu_button.emit("clicked")
+        menu = win._context_popover
+        assert menu is not None
+        if not any(item.get_label().startswith("Share") for item in menu.get_child()):
+            fail("share action missing from clip menu")
+        menu.popdown()
         if not win._copy_mp4_to_clipboard(win._clips[0].path):
             fail("could not copy MP4 to clipboard")
         formats = Gdk.Display.get_default().get_clipboard().get_formats()
@@ -141,8 +170,14 @@ def after_boot():
             if not funny_header._section_icon.has_css_class("cat-fg-green"):
                 fail("category section icon style class missing")
 
+        # The toolbar game filter selects the same category as the rail.
+        option = next(
+            row for row in win._game_options if row.get_child().get_label() == "Funny"
+        )
+        option.emit("clicked")
+        if win._active_category != "Funny" or win._game_filter_label.get_label() != "Funny":
+            fail("toolbar game filter did not select the category")
         # Style dialog opens for the selected category.
-        win._select_category("Funny")
         win._prompt_style_category()
         style_dialog = win._dialog_win
         if style_dialog is None or style_dialog.get_title() != "Category style":
@@ -334,7 +369,7 @@ def after_boot():
     app.quit()
     return False
 
-GLib.timeout_add(1900, after_boot)
+GLib.timeout_add(1900, open_game_menu)
 app.run([sys.argv[0]])
 sys.exit(1 if failed["v"] else 0)
 """

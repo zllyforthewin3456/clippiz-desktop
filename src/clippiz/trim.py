@@ -108,6 +108,7 @@ def trim_clip(
     timeout: float = DEFAULT_TRIM_TIMEOUT,
     ffmpeg_finder=None,
     run_command=None,
+    output_dir: Optional[Path | str] = None,
 ) -> Path:
     """Trim *clip_path* to ``[start, end]`` and return the new MP4 path.
 
@@ -205,9 +206,18 @@ def trim_clip(
             os.chmod(tmp_path, 0o600)
         except OSError:
             pass
+        target_dir = source.parent
+        if output_dir is not None:
+            candidate_dir = Path(output_dir)
+            try:
+                if candidate_dir.is_symlink() or not candidate_dir.is_dir():
+                    raise TrimError("Output folder is not available.")
+                target_dir = candidate_dir
+            except OSError as exc:
+                raise TrimError("Output folder is not available.") from exc
         try:
             destination = safe_fs.move_no_replace(
-                tmp_path, source.parent, output_name(source)
+                tmp_path, target_dir, output_name(source)
             )
         except (OSError, ValueError) as exc:
             raise TrimError(f"Could not save the trimmed clip: {exc}") from exc

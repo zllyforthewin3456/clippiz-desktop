@@ -27,12 +27,13 @@ mkdir -p "$ROOT/dist"
 ARCHIVE="$ROOT/dist/${BUNDLE}.tar.gz"
 INSTALLER="$ROOT/dist/${BUNDLE}.run"
 DOWNLOAD_SCRIPT="$ROOT/dist/download.sh"
+INSTALL_SCRIPT="$ROOT/dist/install.sh"
 GSR_SOURCE_OUT="$ROOT/dist/${GSR_SOURCE_NAME}"
-RELEASE_REPO="${CLIPPIZ_REPO:-${GITHUB_REPOSITORY:-zllyforthewin3456/clippiz}}"
+RELEASE_REPO="${CLIPPIZ_REPO:-${GITHUB_REPOSITORY:-zllyforthewin3456/clippiz-desktop}}"
 
 # Explicitly include runtime files and bundled third-party source only. User
 # config, clips, logs, caches, test roots, scratch artifacts, and Git metadata
-# never enter the download.
+# never enter the download. Use the runtime artwork for the top-level icon too.
 tar \
     --sort=name \
     --mtime='@0' \
@@ -43,7 +44,6 @@ tar \
     --exclude='*.pyc' \
     --transform='s,^packaging/portable/launch.sh$,launch.sh,' \
     --transform='s,^packaging/portable/README.md$,PORTABLE-INSTALL.md,' \
-    --transform='s,^packaging/portable/clippiz.svg$,clippiz.svg,' \
     --transform="s,^,${BUNDLE}/," \
     --use-compress-program='gzip -n' \
     -cf "$ARCHIVE" \
@@ -56,11 +56,13 @@ tar \
     LICENSE \
     THIRD_PARTY_NOTICES.md \
     docs/architecture.md \
+    docs/showcase \
     bugs/known-issues.md \
+    upgrades \
     packaging/portable/README.md \
     packaging/portable/launch.sh \
-    packaging/portable/clippiz.svg \
-    third_party/gpu-screen-recorder
+    third_party/gpu-screen-recorder \
+    -C src/clippiz/assets clippiz.svg
 
 # Single-file download: a shell installer header followed by the tar.gz bytes.
 {
@@ -70,13 +72,12 @@ tar \
 } > "$INSTALLER"
 chmod 0755 "$INSTALLER"
 
-# Bundle the downloader with the release version and repository filled in.
-python3 - "$ROOT/download.sh" "$DOWNLOAD_SCRIPT" "$VERSION" "$RELEASE_REPO" <<'PY'
+# Bundle the downloader and one-command installer with version/repository set.
+python3 - "$ROOT/download.sh" "$DOWNLOAD_SCRIPT" "$ROOT/install.sh" "$INSTALL_SCRIPT" "$VERSION" "$RELEASE_REPO" <<'PY'
 import re
 import sys
 
-src, dst, version, repo = sys.argv[1:5]
-text = open(src, encoding="utf-8").read()
+src_download, dst_download, src_install, dst_install, version, repo = sys.argv[1:7]
 
 
 def shell_dq(value: str) -> str:
@@ -88,26 +89,28 @@ def shell_dq(value: str) -> str:
     )
 
 
-text, n1 = re.subn(
-    r"^DEFAULT_VERSION=.*$",
-    'DEFAULT_VERSION="' + shell_dq(version) + '"',
-    text,
-    count=1,
-    flags=re.M,
-)
-text, n2 = re.subn(
-    r"^DEFAULT_REPO=.*$",
-    'DEFAULT_REPO="' + shell_dq(repo) + '"',
-    text,
-    count=1,
-    flags=re.M,
-)
-if n1 != 1 or n2 != 1:
-    raise SystemExit("download.sh template is missing DEFAULT_VERSION/DEFAULT_REPO")
-with open(dst, "w", encoding="utf-8") as fh:
-    fh.write(text)
+for src, dst in ((src_download, dst_download), (src_install, dst_install)):
+    text = open(src, encoding="utf-8").read()
+    text, n1 = re.subn(
+        r"^DEFAULT_VERSION=.*$",
+        'DEFAULT_VERSION="' + shell_dq(version) + '"',
+        text,
+        count=1,
+        flags=re.M,
+    )
+    text, n2 = re.subn(
+        r"^DEFAULT_REPO=.*$",
+        'DEFAULT_REPO="' + shell_dq(repo) + '"',
+        text,
+        count=1,
+        flags=re.M,
+    )
+    if n1 != 1 or n2 != 1:
+        raise SystemExit(f"{src} is missing DEFAULT_VERSION/DEFAULT_REPO")
+    with open(dst, "w", encoding="utf-8") as fh:
+        fh.write(text)
 PY
-chmod 0755 "$DOWNLOAD_SCRIPT"
+chmod 0755 "$DOWNLOAD_SCRIPT" "$INSTALL_SCRIPT"
 cp -f -- "$GSR_SOURCE_SRC" "$GSR_SOURCE_OUT"
 
 (
@@ -115,11 +118,13 @@ cp -f -- "$GSR_SOURCE_SRC" "$GSR_SOURCE_OUT"
     sha256sum "${BUNDLE}.tar.gz" > "${BUNDLE}.tar.gz.sha256"
     sha256sum "${BUNDLE}.run" > "${BUNDLE}.run.sha256"
     sha256sum "${GSR_SOURCE_NAME}" > "${GSR_SOURCE_NAME}.sha256"
-    sha256sum "${BUNDLE}.tar.gz" "${BUNDLE}.run" "${GSR_SOURCE_NAME}" > "SHA256SUMS"
+    sha256sum "${BUNDLE}.tar.gz" "${BUNDLE}.run" \
+        "${GSR_SOURCE_NAME}" install.sh > "SHA256SUMS"
 )
 printf 'Built portable archive:\n  %s\n' "$ARCHIVE"
 printf 'Built downloadable installer:\n  %s\n' "$INSTALLER"
 printf 'Built download helper:\n  %s\n' "$DOWNLOAD_SCRIPT"
+printf 'Built GitHub installer bootstrap:\n  %s\n' "$INSTALL_SCRIPT"
 printf 'Bundled third-party corresponding source:\n  %s\n' "$GSR_SOURCE_OUT"
 printf 'Checksums:\n  %s\n  %s\n  %s\n  %s\n' \
     "$ARCHIVE.sha256" "$INSTALLER.sha256" "$GSR_SOURCE_OUT.sha256" "$ROOT/dist/SHA256SUMS"

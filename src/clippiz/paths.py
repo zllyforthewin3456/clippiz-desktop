@@ -127,6 +127,7 @@ def tighten_private_files() -> None:
     """Keep sensitive runtime files owner-only without following symlinks."""
     for p in (
         CONFIG_FILE,
+        CONFIG_DIR / "config.json.bak",
         PORTAL_TOKEN_FILE,
         WINDOW_PORTAL_TOKEN_FILE,
         DAEMON_LOG,

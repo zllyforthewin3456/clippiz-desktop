@@ -80,12 +80,14 @@ class PackagingTests(unittest.TestCase):
             "gpu-screen-recorder-6.2.4-source.tar.gz.sha256",
             "SHA256SUMS",
             "download.sh",
+            "install.sh",
         ):
             path = self.dist / name
             self.assertTrue(path.is_file(), name)
             self.assertGreater(path.stat().st_size, 0, name)
         self.assertTrue(os.access(self.run_file, os.X_OK))
         self.assertTrue(os.access(self.dist / "download.sh", os.X_OK))
+        self.assertTrue(os.access(self.dist / "install.sh", os.X_OK))
 
         sums = subprocess.run(
             ["sha256sum", "-c", "SHA256SUMS"],
@@ -118,10 +120,13 @@ class PackagingTests(unittest.TestCase):
             / "clippiz.svg"
         )
         self.assertTrue(desktop.is_file())
-        self.assertTrue(icon.is_file())
+        self.assertEqual(
+            icon.read_bytes(),
+            (install_dir / "src" / "clippiz" / "assets" / "clippiz.svg").read_bytes(),
+        )
         desktop_text = desktop.read_text(encoding="utf-8")
         self.assertIn(f'Exec="{install_dir}/clippiz"', desktop_text)
-        self.assertIn("Icon=clippiz", desktop_text)
+        self.assertIn(f"Icon={install_dir}/clippiz.svg\n", desktop_text)
         if shutil.which("desktop-file-validate"):
             valid = subprocess.run(
                 ["desktop-file-validate", str(desktop)],
@@ -426,6 +431,80 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse(
             (install_home / ".local" / "share" / "applications" / "clippiz.desktop").exists()
         )
+
+        # One-command GitHub bootstrap verifies and installs with the safe default.
+        bootstrap_script = self.dist / "install.sh"
+        self.assertTrue(bootstrap_script.is_file())
+        self.assertTrue(os.access(bootstrap_script, os.X_OK))
+        bootstrap_help = subprocess.run(
+            [str(bootstrap_script), "--help"],
+            cwd=str(self.root),
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(bootstrap_help.returncode, 0, bootstrap_help.stderr)
+        self.assertIn("Clippiz installer bootstrap", bootstrap_help.stdout)
+        self.assertIn("--kms-permission", bootstrap_help.stdout)
+        bootstrap_home = self.root / "bootstrap-home"
+        bootstrap_dir = self.root / "bootstrap-install" / "clippiz"
+        bootstrap_env = {
+            **self.env,
+            "HOME": str(bootstrap_home),
+            "XDG_DATA_HOME": str(bootstrap_home / ".local" / "share"),
+        }
+        bootstrap_env.pop("CLIPPIZ_NO_KMS_PERMISSION", None)
+        bootstrap = subprocess.run(
+            [
+                str(bootstrap_script),
+                "--version",
+                self.version,
+                "--base-url",
+                base_url,
+                "--",
+                "--install-dir",
+                str(bootstrap_dir),
+                "--no-links",
+                "--no-desktop",
+            ],
+            cwd=str(self.root),
+            env=bootstrap_env,
+            capture_output=True,
+            text=True,
+            timeout=40,
+            check=False,
+        )
+        self.assertEqual(bootstrap.returncode, 0, bootstrap.stderr + bootstrap.stdout)
+        self.assertTrue((bootstrap_dir / "clippiz").is_file())
+        self.assertIn(f"Verified {self.bundle}.run", bootstrap.stdout)
+        self.assertIn("Skipped direct monitor permission", bootstrap.stdout)
+
+        bad_bootstrap_dir = self.root / "bad-bootstrap-install" / "clippiz"
+        bad_bootstrap = subprocess.run(
+            [
+                str(bootstrap_script),
+                "--version",
+                self.version,
+                "--base-url",
+                f"file://{bad_mirror}",
+                "--",
+                "--install-dir",
+                str(bad_bootstrap_dir),
+                "--no-links",
+                "--no-desktop",
+            ],
+            cwd=str(self.root),
+            env=bootstrap_env,
+            capture_output=True,
+            text=True,
+            timeout=40,
+            check=False,
+        )
+        self.assertNotEqual(bad_bootstrap.returncode, 0, bad_bootstrap.stdout)
+        self.assertIn("Checksum mismatch", bad_bootstrap.stderr + bad_bootstrap.stdout)
+        self.assertFalse(bad_bootstrap_dir.exists())
 
     def test_installer_requests_direct_monitor_permission_once(self) -> None:
         build = subprocess.run(

@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from . import paths, safe_fs
 
+CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 MAX_CATEGORY_NAME = 48
 MAX_STYLE_ENTRIES = 200
 _RESERVED_WINDOWS_NAMES = {
@@ -183,6 +184,30 @@ def set_category_meta(
     return save_category_meta(meta, path)
 
 
+def prune_category_meta(
+    valid_names: Optional[set[str]] = None,
+    clips_dir: Optional[Path] = None,
+    meta_path: Optional[Path] = None,
+) -> list[str]:
+    """Remove stored color/icon styles for categories no longer on disk.
+
+    Returns the sorted list of removed category names. Does not write the meta
+    file when nothing needs pruning.
+    """
+    if valid_names is None:
+        valid_names = set(list_categories(clips_dir))
+    path = Path(meta_path) if meta_path is not None else meta_file()
+    meta = load_category_meta(path)
+    stale = sorted(name for name in meta if name not in valid_names)
+    if not stale:
+        return []
+    for name in stale:
+        meta.pop(name, None)
+    if not save_category_meta(meta, path):
+        return []
+    return stale
+
+
 def delete_category_meta(
     name: str, meta_path: Optional[Path] = None
 ) -> bool:
@@ -297,6 +322,28 @@ def rename_category(
     return new_clean
 
 
+def prune_empty_categories(clips_dir: Optional[Path] = None) -> list[str]:
+    """Remove empty top-level category folders (never symlinks/hidden dirs)."""
+    root = clips_root(clips_dir)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return []
+    removed: list[str] = []
+    for entry in entries:
+        try:
+            if entry.is_symlink() or not entry.is_dir() or entry.name.startswith("."):
+                continue
+            validate_category_name(entry.name)
+            if any(entry.iterdir()):
+                continue
+            entry.rmdir()
+            removed.append(entry.name)
+        except (OSError, ValueError):
+            continue
+    return sorted(removed, key=str.casefold)
+
+
 def delete_category_with_map(
     name: str, clips_dir: Optional[Path] = None
 ) -> dict[Path, Path]:
@@ -329,6 +376,39 @@ def delete_category(
 ) -> list[Path]:
     """Delete a category folder, moving any clips inside to Uncategorized."""
     return list(delete_category_with_map(name, clips_dir).values())
+
+
+def import_clip(
+    source_path: Path | str,
+    category: Optional[str] = None,
+    clips_dir: Optional[Path] = None,
+    *,
+    move: bool = False,
+) -> Path:
+    """Copy an external video clip into clips/ (or a category) safely.
+
+    Symlinked sources, non-video files, missing categories and symlinked
+    category folders are rejected. Existing files are never overwritten.
+    """
+    source = Path(source_path)
+    if source.is_symlink():
+        raise ValueError(f"Clip cannot be a symlink: {source.name}")
+    if not source.is_file():
+        raise FileNotFoundError(f"Clip not found: {source}")
+    if source.suffix.lower() not in CLIP_EXTENSIONS:
+        raise ValueError("Only MP4, MKV, MOV and WebM clips can be imported")
+    root = clips_root(clips_dir)
+    if category is None or str(category).strip() == "":
+        dest_dir = root
+    else:
+        cleaned = validate_category_name(category)
+        dest_dir = root / cleaned
+        if dest_dir.is_symlink() or not dest_dir.is_dir():
+            raise FileNotFoundError(f"Category '{cleaned}' does not exist")
+    root.mkdir(parents=True, exist_ok=True)
+    if move:
+        return safe_fs.move_no_replace(source, dest_dir)
+    return safe_fs.copy_no_replace(source, dest_dir)
 
 
 def move_clip(

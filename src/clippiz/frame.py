@@ -71,6 +71,7 @@ def extract_frame(
     timeout: float = DEFAULT_FRAME_TIMEOUT,
     ffmpeg_finder=None,
     run_command=None,
+    output_dir: Path | str | None = None,
 ) -> Path:
     """Extract the frame at *position* seconds into a new JPEG next to the clip.
 
@@ -157,9 +158,18 @@ def extract_frame(
             os.chmod(tmp_path, 0o600)
         except OSError:
             pass
+        target_dir = source.parent
+        if output_dir is not None:
+            candidate_dir = Path(output_dir)
+            try:
+                if candidate_dir.is_symlink() or not candidate_dir.is_dir():
+                    raise FrameError("Output folder is not available.")
+                target_dir = candidate_dir
+            except OSError as exc:
+                raise FrameError("Output folder is not available.") from exc
         try:
             return safe_fs.move_no_replace(
-                tmp_path, source.parent, frame_output_name(source, position_f)
+                tmp_path, target_dir, frame_output_name(source, position_f)
             )
         except (OSError, ValueError) as exc:
             raise FrameError(f"Could not save the frame image: {exc}") from exc

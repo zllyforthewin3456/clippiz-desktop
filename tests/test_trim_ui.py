@@ -60,9 +60,11 @@ def after_boot():
             return False
         clip = win._all_clips[0]
         card = next(iter(win._cards_by_key.values()))
-        if getattr(card, "trim_btn", None) is None:
-            fail("trim button missing on clip card")
-        win._prompt_trim_clip(clip)
+        card.menu_button.emit("clicked")
+        menu = win._context_popover
+        assert menu is not None
+        trim_item = next(item for item in menu.get_child() if item.get_label() == "Trim clip…")
+        trim_item.emit("clicked")
         dialog = win._dialog_win
         if dialog is None or dialog.get_title() != "Trim clip":
             fail("trim dialog did not open")

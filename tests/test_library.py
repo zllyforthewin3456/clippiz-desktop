@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import pwd
 import shlex
 import shutil
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 import wave
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -140,6 +142,29 @@ class CategoryTests(unittest.TestCase):
         self.assertTrue((self.clips / "Weird").is_dir())
 
 
+    def test_import_clip_copies_safely_without_overwrite(self) -> None:
+        source = self.root / "external.mp4"
+        source.write_bytes(b"external-video")
+        categories.create_category("Imports", self.clips)
+        first = categories.import_clip(source, "Imports", self.clips)
+        self.assertEqual(first, self.clips / "Imports" / "external.mp4")
+        self.assertEqual(first.read_bytes(), b"external-video")
+        self.assertTrue(source.exists(), "import must copy, not move, the source")
+        second = categories.import_clip(source, "Imports", self.clips)
+        self.assertEqual(second.name, "external (2).mp4")
+        self.assertEqual(second.read_bytes(), b"external-video")
+        self.assertEqual(first.stat().st_mode & 0o777, 0o600)
+        bad_ext = self.root / "notes.txt"
+        bad_ext.write_text("no", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            categories.import_clip(bad_ext, None, self.clips)
+        with self.assertRaises(FileNotFoundError):
+            categories.import_clip(source, "Missing", self.clips)
+        link = self.root / "linked.mp4"
+        link.symlink_to(source)
+        with self.assertRaises(ValueError):
+            categories.import_clip(link, None, self.clips)
+
     def test_delete_category_map_tracks_collision_renames(self) -> None:
         categories.create_category("Mapped", self.clips)
         old = self.clips / "Mapped" / "clip.mp4"
@@ -151,6 +176,38 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual(moved.read_bytes(), b"mapped-content")
         self.assertEqual((self.clips / "clip.mp4").read_bytes(), b"existing-root")
         self.assertEqual(categories.list_categories(self.clips), [])
+
+    def test_prune_empty_categories(self) -> None:
+        categories.create_category("Empty", self.clips)
+        categories.create_category("Keep", self.clips)
+        (self.clips / "Keep" / "clip.mp4").write_bytes(b"x")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.clips / "Linked").symlink_to(outside, target_is_directory=True)
+        removed = categories.prune_empty_categories(self.clips)
+        self.assertEqual(removed, ["Empty"])
+        self.assertFalse((self.clips / "Empty").exists())
+        self.assertTrue((self.clips / "Keep").is_dir())
+        self.assertTrue((self.clips / "Linked").is_symlink())
+
+    def test_prune_stale_category_meta(self) -> None:
+        meta_path = self.root / "config" / "category_meta.json"
+        categories.create_category("Keep", self.clips)
+        self.assertTrue(categories.set_category_meta("Keep", "green", "game", meta_path))
+        self.assertTrue(categories.set_category_meta("Gone", "red", "flag", meta_path))
+        self.assertEqual(
+            categories.load_category_meta(meta_path)["Gone"],
+            {"color": "red", "icon": "flag"},
+        )
+        removed = categories.prune_category_meta(clips_dir=self.clips, meta_path=meta_path)
+        self.assertEqual(removed, ["Gone"])
+        meta = categories.load_category_meta(meta_path)
+        self.assertIn("Keep", meta)
+        self.assertNotIn("Gone", meta)
+        # Second call is a no-op and keeps the existing file content untouched.
+        before = meta_path.read_text(encoding="utf-8")
+        self.assertEqual(categories.prune_category_meta(clips_dir=self.clips, meta_path=meta_path), [])
+        self.assertEqual(meta_path.read_text(encoding="utf-8"), before)
 
     def test_category_style_metadata(self) -> None:
         meta_path = self.root / "config" / "category_meta.json"
@@ -374,6 +431,75 @@ class KmsPermissionTests(unittest.TestCase):
             ok, message = gsr.grant_kms_server_capability(self.target)
             self.assertFalse(ok)
             self.assertIn("sudo setcap cap_sys_admin+ep", message)
+
+    def _write_faillock_stub(self, failures: int, latest: datetime) -> None:
+        user = pwd.getpwuid(os.getuid()).pw_name
+        stamp = latest.strftime("%Y-%m-%d %H:%M:%S")
+        script = self.stub / "faillock"
+        script.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' "
+            "'Login           Failures    Latest failure         From' "
+            f"'{user}                 {failures}       {stamp}    polkit-1'\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+
+    def test_faillock_lockout_blocks_pkexec_and_reports_unlock_time(self) -> None:
+        getcap = self.stub / "getcap"
+        getcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        getcap.chmod(0o755)
+        ran = self.root / "pkexec_ran"
+        pkexec = self.stub / "pkexec"
+        pkexec.write_text(
+            f"#!/bin/sh\n: > {shlex.quote(str(ran))}\nexit 0\n", encoding="utf-8"
+        )
+        pkexec.chmod(0o755)
+        setcap = self.stub / "setcap"
+        setcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        setcap.chmod(0o755)
+        self._write_faillock_stub(3, datetime.now() - timedelta(seconds=10))
+        with mock.patch.dict(os.environ, {"PATH": str(self.stub)}), mock.patch.object(
+            gsr, "_faillock_setting", side_effect=lambda key, default: default
+        ):
+            status = gsr.faillock_lockout_status()
+            self.assertIsNotNone(status)
+            assert status is not None
+            self.assertEqual(status["failures"], 3)
+            self.assertEqual(status["source"], "polkit-1")
+            self.assertGreater(status["remaining"], 0)
+            ok, message = gsr.grant_kms_server_capability(self.target)
+        self.assertFalse(ok)
+        self.assertIn("temporarily locked by PAM faillock", message)
+        self.assertIn("sudo faillock --user", message)
+        self.assertFalse(ran.exists(), "pkexec must not run while account is locked")
+
+    def test_faillock_lockout_expires_after_unlock_time(self) -> None:
+        self._write_faillock_stub(3, datetime.now() - timedelta(seconds=601))
+        with mock.patch.dict(os.environ, {"PATH": str(self.stub)}), mock.patch.object(
+            gsr, "_faillock_setting", side_effect=lambda key, default: default
+        ):
+            self.assertIsNone(gsr.faillock_lockout_status())
+
+    def test_failed_authentication_explains_password_and_manual_fallback(self) -> None:
+        getcap = self.stub / "getcap"
+        getcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        getcap.chmod(0o755)
+        pkexec = self.stub / "pkexec"
+        pkexec.write_text(
+            "#!/bin/sh\necho 'Error executing command as another user: Request dismissed' >&2\nexit 126\n",
+            encoding="utf-8",
+        )
+        pkexec.chmod(0o755)
+        setcap = self.stub / "setcap"
+        setcap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        setcap.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(self.stub)}):
+            ok, message = gsr.grant_kms_server_capability(self.target)
+        self.assertFalse(ok)
+        self.assertIn("own Linux account password", message)
+        self.assertIn("not the root password", message)
+        self.assertIn("sudo setcap cap_sys_admin+ep", message)
 
 
 if __name__ == "__main__":

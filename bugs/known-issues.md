@@ -45,6 +45,15 @@ what causes them, and practical workarounds.
 - **Typical portal requirement**: `xdg-desktop-portal` and
   `xdg-desktop-portal-gnome` installed and running in the user's Arch + niri
   session.
+- **niri/systemd environment fix (recommended)**: if the portal fails or
+  asks for the picker again after restarts, make sure niri exports the Wayland
+  session environment to systemd/D-Bus activation at startup. Add this to your
+  niri config:
+  ```kdl
+  spawn-at-startup "dbus-update-activation-environment" "--systemd" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"
+  ```
+  (or run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`
+  from niri startup). Then relogin/restart the session.
 
 ## 2. Direct monitor capture (`screen` / `monitor:…`) fails without privileges
 
@@ -68,6 +77,20 @@ what causes them, and practical workarounds.
   active. App updates refresh the vendored binary, so re-running the installer
   performs the one-time grant again. The default **Portal picker** capture
   source needs none of this.
+
+  The polkit dialog asks for **your Linux login password for the current user**
+  (for example `example-user`), **not** the root password. If authentication is
+  cancelled or fails, Clippiz shows the error on the Direct monitor permission
+  row and does not keep launching `gsr` (which otherwise triggered a new
+  password prompt on every restart). After three failed polkit attempts, PAM
+  `faillock` temporarily locks the account (default 10 minutes) and even the
+  correct password will fail; Clippiz detects the lockout and shows the unlock
+  time instead of opening another password prompt. Wait for the lockout to
+  expire, reboot, or reset it as root with
+  `sudo faillock --user "$USER" --reset`. The `polkit-1` entries in
+  `faillock --user "$USER"` identify polkit prompts (for example direct-monitor
+  `gsr-kms-server` or the **Grant…** `setcap` request), not a display-login
+  failure.
 
 ## 3. Changing capture settings can re-open the portal picker
 

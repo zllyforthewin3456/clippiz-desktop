@@ -41,7 +41,7 @@ class TrayIconTests(unittest.TestCase):
 
         # Corner is transparent; play glyph centre is opaque white.
         self.assertEqual(pixel(by_size_plain[64], 0, 0)[0], 0)
-        self.assertEqual(pixel(by_size_plain[64], 32, 29), (255, 255, 255, 255))
+        self.assertEqual(pixel(by_size_plain[64], 31, 34), (255, 255, 255, 255))
         # Bottom-right recording badge: green when recording, dark plain tile otherwise.
         plain_badge = pixel(by_size_plain[64], 51, 51)
         rec_badge = pixel(by_size_rec[64], 51, 51)

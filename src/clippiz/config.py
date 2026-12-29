@@ -6,11 +6,13 @@ normalized on load/save so a bad value can't produce a broken command line.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
 import string
 import tempfile
+import threading
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -27,8 +29,18 @@ PLAYER_HOTKEY_ACTIONS = [
     ("play_pause", "Play / Pause"),
     ("skip_back", "Skip back 10 seconds"),
     ("skip_forward", "Skip forward 10 seconds"),
+    ("skip_back_long", "Skip back 60 seconds"),
+    ("skip_forward_long", "Skip forward 60 seconds"),
+    ("frame_back", "Previous frame"),
+    ("frame_forward", "Next frame"),
     ("mute", "Mute / Unmute"),
+    ("volume_down", "Volume down"),
+    ("volume_up", "Volume up"),
     ("fullscreen", "Fullscreen"),
+    ("save_frame", "Save current frame"),
+    ("speed_next", "Cycle playback speed"),
+    ("speed_reset", "Reset playback speed to 1x"),
+    ("loop_toggle", "Toggle loop playback"),
     ("jump_start", "Jump to start"),
     ("jump_end", "Jump to end"),
 ]
@@ -36,14 +48,25 @@ PLAYER_HOTKEY_DEFAULTS = {
     "play_pause": "Space",
     "skip_back": "Left",
     "skip_forward": "Right",
+    "skip_back_long": "Page_Up",
+    "skip_forward_long": "Page_Down",
+    "frame_back": "Comma",
+    "frame_forward": "Period",
     "mute": "M",
+    "volume_down": "Down",
+    "volume_up": "Up",
     "fullscreen": "F",
+    "save_frame": "C",
+    "speed_next": "S",
+    "speed_reset": "1",
+    "loop_toggle": "L",
     "jump_start": "Home",
     "jump_end": "End",
 }
 _PLAYER_KEY_NAMES = (
     ["None", "Space", "Left", "Right", "Up", "Down", "Home", "End",
-     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab"]
+     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab",
+     "Comma", "Period"]
     + [chr(code) for code in range(ord("A"), ord("Z") + 1)]
     + [str(digit) for digit in range(10)]
     + [f"F{number}" for number in range(1, 13)]
@@ -83,6 +106,8 @@ _PLAYER_KEY_ALIASES: dict[str, str] = {
     "backspace": "BackSpace",
     "back_space": "BackSpace",
     "tab": "Tab",
+    "comma": "Comma",
+    "period": "Period",
 }
 for _letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
     _PLAYER_KEY_ALIASES[_letter] = _letter
@@ -119,8 +144,10 @@ PLAYER_HOTKEY_CONFIG_KEYS = {
     *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
 }
 
-# Player window preferences (volume/mute and remembered window geometry).
+# Player window preferences (volume/mute/speed/loop and remembered geometry).
 # These only affect the local player window, never capture.
+PLAYER_SPEED_CHOICES = (0.25, 0.5, 1.0, 1.5, 2.0)
+PLAYER_DEFAULT_SPEED = 1.0
 PLAYER_DEFAULT_WIDTH = 1000
 PLAYER_DEFAULT_HEIGHT = 680
 PLAYER_MIN_WIDTH = 620
@@ -130,10 +157,37 @@ PLAYER_MAX_HEIGHT = 4320
 PLAYER_STATE_CONFIG_KEYS = {
     "player_volume",
     "player_muted",
+    "player_speed",
+    "player_loop",
     "player_width",
     "player_height",
     "player_fullscreen",
 }
+
+
+def validate_player_speed(value: object) -> float:
+    """Return a supported playback speed or raise ValueError."""
+    try:
+        speed = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Playback speed must be a number") from exc
+    if not math.isfinite(speed):
+        raise ValueError("Playback speed must be finite")
+    for choice in PLAYER_SPEED_CHOICES:
+        if abs(speed - choice) < 1e-9:
+            return choice
+    raise ValueError("Unsupported playback speed")
+
+GALLERY_SORT_MODES = (
+    "newest",
+    "oldest",
+    "name_asc",
+    "name_desc",
+    "largest",
+    "smallest",
+    "longest",
+    "shortest",
+)
 
 SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
 
@@ -189,6 +243,8 @@ DEFAULTS: dict = {
     # Player window preferences: audio volume/mute and remembered geometry.
     "player_volume": 100,
     "player_muted": False,
+    "player_speed": PLAYER_DEFAULT_SPEED,
+    "player_loop": False,
     "player_width": PLAYER_DEFAULT_WIDTH,
     "player_height": PLAYER_DEFAULT_HEIGHT,
     "player_fullscreen": False,
@@ -289,6 +345,61 @@ def validate_hotkey(value: object) -> str:
     if len(parts) == 1 and parts[0].lower() in _MODIFIER_KEYS:
         raise ValueError("Hotkey needs a key in addition to the modifier; example: Mod+Shift+S")
     return hotkey
+
+
+def hotkey_from_key_event(
+    key_name: str,
+    *,
+    ctrl: bool = False,
+    alt: bool = False,
+    shift: bool = False,
+    super_key: bool = False,
+) -> str:
+    """Build a niri-style shortcut string from a captured key event.
+
+    Accepts the key name reported by Gdk.keyval_name() and modifier flags.
+    Super is mapped to niri's portable ``Mod`` prefix. At least one modifier
+    is required except for function keys and Print.
+    """
+    raw = str(key_name or "").strip()
+    if not raw:
+        raise ValueError("Unsupported key")
+    aliases = {
+        "space": "Space",
+        "Return": "Return",
+        "BackSpace": "BackSpace",
+        "Delete": "Delete",
+        "Insert": "Insert",
+        "Home": "Home",
+        "End": "End",
+        "Page_Up": "Page_Up",
+        "Page_Down": "Page_Down",
+        "Print": "Print",
+        "Tab": "Tab",
+        "Escape": "Escape",
+    }
+    if raw in aliases:
+        key = aliases[raw]
+    elif len(raw) == 1:
+        key = raw.upper() if raw.isalpha() else raw
+    else:
+        key = raw
+    mods: list[str] = []
+    if super_key:
+        mods.append("Mod")
+    if ctrl:
+        mods.append("Ctrl")
+    if alt:
+        mods.append("Alt")
+    if shift:
+        mods.append("Shift")
+    standalone = key in ("Print",) or bool(re.fullmatch(r"F([1-9]|1[0-2])", key))
+    if not mods and not standalone:
+        raise ValueError("Add a modifier such as Mod, Ctrl, Alt or Shift")
+    try:
+        return validate_hotkey("+".join([*mods, key]))
+    except ValueError as exc:
+        raise ValueError(f"Unsupported shortcut key: {key}") from exc
 
 
 def _int_in(value: object, low: int, high: int, default: int) -> int:
@@ -586,6 +697,11 @@ def normalize_config(raw: object) -> dict:
 
     cfg["player_volume"] = _int_in(cfg.get("player_volume"), 0, 100, 100)
     cfg["player_muted"] = _bool(cfg.get("player_muted"), False)
+    try:
+        cfg["player_speed"] = validate_player_speed(cfg.get("player_speed"))
+    except ValueError:
+        cfg["player_speed"] = PLAYER_DEFAULT_SPEED
+    cfg["player_loop"] = _bool(cfg.get("player_loop"), False)
     cfg["player_width"] = _int_in(
         cfg.get("player_width"),
         PLAYER_MIN_WIDTH,
@@ -618,18 +734,19 @@ def normalize_config(raw: object) -> dict:
         search = ""
     cfg["gallery_search"] = search.strip()[:200]
     sort_mode = cfg.get("gallery_sort")
-    if sort_mode not in ("newest", "oldest", "name_asc", "name_desc", "largest", "smallest"):
+    if sort_mode not in GALLERY_SORT_MODES:
         sort_mode = "newest"
     cfg["gallery_sort"] = sort_mode
     filt = cfg.get("gallery_filter")
+    special_filters = ("__all__", "__favorites__", "__recent__")
     if (
         not isinstance(filt, str)
         or "\x00" in filt
         or len(filt) > 64
-        or filt.startswith("__") and filt not in ("__all__", "__favorites__")
+        or filt.startswith("__") and filt not in special_filters
     ):
         filt = "__all__"
-    cfg["gallery_filter"] = filt.strip() if filt not in ("__all__", "__favorites__", "") else filt
+    cfg["gallery_filter"] = filt.strip() if filt not in (*special_filters, "") else filt
     cfg["autostart_tray"] = _bool(cfg.get("autostart_tray"), False)
 
     cfg["auto_categorize"] = _bool(cfg.get("auto_categorize"), True)
@@ -645,6 +762,32 @@ def normalize_config(raw: object) -> dict:
     cfg["app_profiles"] = normalize_app_profiles(cfg.get("app_profiles"))
 
     return cfg
+
+
+_CONFIG_LOCK = threading.RLock()
+
+
+def reset_config() -> dict:
+    """Replace config.json with validated defaults (keeping previous as .bak)."""
+    with _CONFIG_LOCK:
+        return _save_config_unlocked(normalize_config({}))
+
+
+def restore_backup_config() -> dict:
+    """Restore config.json from config.json.bak after validating it."""
+    path = paths.CONFIG_FILE
+    backup = path.with_name(path.name + ".bak")
+    with _CONFIG_LOCK:
+        if backup.is_symlink() or not backup.is_file():
+            raise FileNotFoundError(f"Config backup not found: {backup}")
+        try:
+            raw = json.loads(backup.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Config backup is not valid JSON: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError("Config backup must contain a JSON object")
+        normalized = normalize_config(raw)
+        return _save_config_unlocked(normalized)
 
 
 def _backup_broken_config(path: Path) -> None:
@@ -666,6 +809,11 @@ def _repair_with_defaults(path: Path) -> dict:
 
 def load_config() -> dict:
     """Load config from disk, normalizing it. Creates defaults on first run."""
+    with _CONFIG_LOCK:
+        return _load_config_unlocked()
+
+
+def _load_config_unlocked() -> dict:
     paths.ensure_dirs(tighten_runtime=False)
     path = paths.CONFIG_FILE
     if not path.exists():
@@ -687,9 +835,37 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> dict:
     """Validate and atomically write config. Returns the normalized dict."""
+    with _CONFIG_LOCK:
+        return _save_config_unlocked(cfg)
+
+
+def update_config(**updates: Any) -> dict:
+    """Atomically merge *updates* into the current config and save it.
+
+    Serializes read-modify-write cycles (for example debounced player volume
+    saves racing each other) so concurrent updates cannot drop each other.
+    """
+    if not updates:
+        return load_config()
+    with _CONFIG_LOCK:
+        cfg = _load_config_unlocked()
+        cfg.update(updates)
+        return _save_config_unlocked(cfg)
+
+
+def _save_config_unlocked(cfg: dict) -> dict:
     paths.ensure_dirs(tighten_runtime=False)
     cfg = normalize_config(cfg)
     path = paths.CONFIG_FILE
+    if path.is_file() and not path.is_symlink():
+        try:
+            backup = path.with_name(path.name + ".bak")
+            if backup.is_symlink():
+                backup.unlink(missing_ok=True)
+            shutil.copy2(path, backup)
+            os.chmod(backup, 0o600)
+        except OSError:
+            pass
     fd, tmp_name = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=str(paths.CONFIG_DIR))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

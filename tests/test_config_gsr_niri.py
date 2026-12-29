@@ -215,6 +215,52 @@ class ConfigTests(IsolatedCase):
                 os.environ["CLIPPIZ_VENDOR_PACKAGE"] = old_vendor
             importlib.reload(paths)
 
+    def test_restore_backup_config_validates_and_restores(self) -> None:
+        cfg = config.load_config()
+        cfg["player_volume"] = 33
+        config.save_config(cfg)
+        cfg["player_volume"] = 44
+        config.save_config(cfg)
+        restored = config.restore_backup_config()
+        self.assertEqual(restored["player_volume"], 33)
+        self.assertEqual(config.load_config()["player_volume"], 33)
+        self.assertEqual(json.loads((paths.CONFIG_DIR / "config.json.bak").read_text())["player_volume"], 44)
+        (paths.CONFIG_DIR / "config.json.bak").write_text("{broken", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            config.restore_backup_config()
+        (paths.CONFIG_DIR / "config.json.bak").unlink()
+        with self.assertRaises(FileNotFoundError):
+            config.restore_backup_config()
+
+    def test_config_save_creates_private_previous_backup(self) -> None:
+        cfg = config.load_config()
+        self.assertFalse((paths.CONFIG_DIR / "config.json.bak").exists())
+        cfg["player_volume"] = 33
+        config.save_config(cfg)
+        backup = paths.CONFIG_DIR / "config.json.bak"
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        old = json.loads(backup.read_text(encoding="utf-8"))
+        self.assertEqual(old["player_volume"], 100)
+        ctx = config.load_config()
+        ctx["player_volume"] = 44
+        config.save_config(ctx)
+        previous = json.loads(backup.read_text(encoding="utf-8"))
+        self.assertEqual(previous["player_volume"], 33)
+        paths.ensure_dirs()
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+    def test_update_config_merges_atomically(self) -> None:
+        cfg = config.load_config()
+        updated = config.update_config(player_volume=55, player_muted=True)
+        self.assertEqual(updated["player_volume"], 55)
+        self.assertIs(updated["player_muted"], True)
+        self.assertEqual(updated["hotkey"], cfg["hotkey"])
+        updated = config.update_config(player_volume=150)
+        self.assertEqual(updated["player_volume"], 100)
+        self.assertIs(config.load_config()["player_muted"], True)
+        self.assertEqual(config.update_config()["player_volume"], 100)
+
     def test_save_load_roundtrip_and_normalization(self) -> None:
         cfg = config.load_config()
         cfg.update(
@@ -325,6 +371,28 @@ class ConfigTests(IsolatedCase):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 config.validate_hotkey(bad)
 
+    def test_hotkey_from_key_event_formats_shortcuts(self) -> None:
+        self.assertEqual(
+            config.hotkey_from_key_event("s", super_key=True, shift=True),
+            "Mod+Shift+S",
+        )
+        self.assertEqual(
+            config.hotkey_from_key_event("F10", ctrl=True, alt=True),
+            "Ctrl+Alt+F10",
+        )
+        self.assertEqual(config.hotkey_from_key_event("Print"), "Print")
+        self.assertEqual(
+            config.hotkey_from_key_event("space", alt=True),
+            "Alt+Space",
+        )
+        self.assertEqual(
+            config.hotkey_from_key_event("Print", shift=True), "Shift+Print"
+        )
+        with self.assertRaises(ValueError):
+            config.hotkey_from_key_event("s")
+        with self.assertRaises(ValueError):
+            config.hotkey_from_key_event("F13")
+
     def test_audio_device_config_validation(self) -> None:
         cfg = config.normalize_config(
             {
@@ -416,6 +484,20 @@ class GsrCommandTests(IsolatedCase):
     def test_screen_source(self) -> None:
         cmd = self._cmd(capture_source="screen")
         self.assertIn("-w screen", " ".join(cmd))
+        self.assertTrue(gsr.requires_kms_server(config.normalize_config({"capture_source": "screen"})))
+        self.assertTrue(
+            gsr.requires_kms_server(
+                config.normalize_config({"capture_source": "monitor:HDMI-A-1"})
+            )
+        )
+        self.assertFalse(gsr.requires_kms_server(config.normalize_config({})))
+        self.assertFalse(
+            gsr.requires_kms_server(
+                config.normalize_config(
+                    {"capture_mode": "window", "capture_source": "monitor:HDMI-A-1"}
+                )
+            )
+        )
 
     def test_custom_audio_devices(self) -> None:
         cmd = self._cmd(
@@ -464,6 +546,18 @@ class GsrCommandTests(IsolatedCase):
 
 
 class NiriTests(IsolatedCase):
+    def test_include_line_escapes_quotes_and_backslashes(self) -> None:
+        old = paths.NIRI_BINDS_FILE
+        try:
+            paths.NIRI_BINDS_FILE = Path('/tmp/weird "quoted" \\ path/niri-binds.kdl')
+            line = niri.include_line()
+            self.assertEqual(
+                line,
+                'include optional=true "/tmp/weird \\"quoted\\" \\\\ path/niri-binds.kdl"',
+            )
+        finally:
+            paths.NIRI_BINDS_FILE = old
+
     def test_render_and_write_binds(self) -> None:
         rendered = niri.render_binds("Mod+Shift+S")
         self.assertIn("Mod+Shift+S {", rendered)
@@ -490,6 +584,74 @@ class NiriTests(IsolatedCase):
         self.assertEqual(status["binds_file"], str(paths.NIRI_BINDS_FILE))
         self.assertEqual(status["include_line"], f'include optional=true "{paths.NIRI_BINDS_FILE}"')
 
+    def test_remove_include_removes_only_clippiz_line(self) -> None:
+        niri.write_binds("Mod+Shift+S")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        cfg = niri_dir / "config.kdl"
+        cfg.write_text(
+            'input { }\ninclude optional=true "other.kdl"\n' + niri.include_line() + "\n",
+            encoding="utf-8",
+        )
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok, message = niri.remove_include()
+        self.assertTrue(ok, message)
+        text = cfg.read_text(encoding="utf-8")
+        self.assertNotIn("niri-binds.kdl", text)
+        self.assertIn('include optional=true "other.kdl"', text)
+        self.assertFalse(niri.is_connected())
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok2, message2 = niri.remove_include()
+        self.assertTrue(ok2)
+        self.assertIn("not present", message2.lower())
+
+    def test_ensure_include_adds_line_backs_up_and_is_idempotent(self) -> None:
+        niri.write_binds("Mod+Shift+S")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        config_file = niri_dir / "config.kdl"
+        original = "input {\n    mod-key Super\n}\n"
+        config_file.write_text(original, encoding="utf-8")
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok, message = niri.ensure_include()
+        self.assertTrue(ok, message)
+        self.assertTrue(niri.is_connected())
+        updated = config_file.read_text(encoding="utf-8")
+        self.assertTrue(updated.startswith(original))
+        self.assertIn(niri.include_line(), updated)
+        backup = niri_dir / "config.kdl.clippiz-backup"
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.read_text(encoding="utf-8"), original)
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok2, message2 = niri.ensure_include()
+        self.assertTrue(ok2)
+        self.assertIn("already", message2.lower())
+        self.assertEqual(config_file.read_text(encoding="utf-8"), updated)
+
+    def test_ensure_include_missing_config_and_validation_failure_are_safe(self) -> None:
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok, message = niri.ensure_include()
+        self.assertFalse(ok)
+        self.assertIn("not found", message)
+
+        niri.write_binds("Mod+Shift+S")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        config_file = niri_dir / "config.kdl"
+        original = "input { }\n"
+        config_file.write_text(original, encoding="utf-8")
+        with (
+            patch("clippiz.niri.shutil.which", return_value="/usr/bin/niri"),
+            patch(
+                "clippiz.niri.subprocess.run",
+                return_value=SimpleNamespace(returncode=1, stdout="", stderr="bad kdl"),
+            ),
+        ):
+            ok, message = niri.ensure_include()
+        self.assertFalse(ok)
+        self.assertIn("rejected", message)
+        self.assertEqual(config_file.read_text(encoding="utf-8"), original)
+
     def test_validate_hotkey_with_niri_reports_parser_error_and_cleans_temp(self) -> None:
         seen: list[Path] = []
 
@@ -514,6 +676,36 @@ class NiriTests(IsolatedCase):
         self.assertIn("invalid key: NoSuch", error)
         self.assertEqual(len(seen), 1)
         self.assertFalse(seen[0].exists())
+
+    def test_hotkey_conflicts_detected_across_niri_includes(self) -> None:
+        niri.write_binds("Ctrl+Alt+F9")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        included = niri_dir / "dms-binds.kdl"
+        included.write_text(
+            "binds {\n"
+            "    Mod+Shift+S { spawn \"foo\"; }\n"
+            "    // Mod+Alt+X { spawn \"commented\"; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cfg = niri_dir / "config.kdl"
+        cfg.write_text(
+            "input { }\n"
+            + niri.include_line() + "\n"
+            + 'include optional=true "dms-binds.kdl"\n'
+            + "binds {\n    Mod+Alt+X { spawn \"ignored-comment\"; }\n}\n",
+            encoding="utf-8",
+        )
+        conflicts = niri.find_hotkey_conflicts("Mod+Shift+S")
+        self.assertEqual(conflicts, [included.resolve()])
+        self.assertEqual(niri.find_hotkey_conflicts("Mod+Alt+X"), [cfg.resolve()])
+        self.assertEqual(niri.find_hotkey_conflicts("Ctrl+Alt+F9"), [])
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            error = niri.validate_hotkey_with_niri("Mod+Shift+S")
+        self.assertIsNotNone(error)
+        self.assertIn("already bound", error)
+        self.assertIn(str(included.resolve()), error)
 
     def test_validate_hotkey_with_niri_falls_back_when_missing(self) -> None:
         with (

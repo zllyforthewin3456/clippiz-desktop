@@ -20,7 +20,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, app_intelligence, autostart, categories, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
+from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, player_state, sounds, theme, trash, window_capture  # noqa: E402
+from .media import format_size  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -48,6 +49,10 @@ class SettingsWindow(Adw.Window):
         self._closed = False
         self._custom_sound_file = ""
         self._kms_granting = False
+        self._kms_last_error = ""
+        self._hotkey_enabling = False
+        self._hotkey_dialog: Optional[Adw.Window] = None
+        self._upgrades_dialog: Optional[Adw.Window] = None
         self._profiles: list[dict] = []
         self._profile_widgets: list[Gtk.Widget] = []
         self._profile_dialog: Optional[Adw.Window] = None
@@ -71,6 +76,8 @@ class SettingsWindow(Adw.Window):
 
         theme.install_theme()
         self.add_css_class("app-window")
+        self.add_css_class("app-dialog")
+        self.add_css_class("settings-window")
         self.set_title(f"{theme.active_app_name()} Settings")
         self.set_default_size(1060, 760)
         self.set_size_request(760, 520)
@@ -110,6 +117,7 @@ class SettingsWindow(Adw.Window):
         header.set_title_widget(Gtk.Label(label="Settings"))
 
         self._cancel_btn = Gtk.Button(label="Cancel")
+        self._cancel_btn.add_css_class("flat")
         self._cancel_btn.connect("clicked", lambda *_: self.close())
         header_start = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header_start.set_valign(Gtk.Align.CENTER)
@@ -129,7 +137,7 @@ class SettingsWindow(Adw.Window):
 
         # -- Capture ------------------------------------------------------
         capture_group = Adw.PreferencesGroup()
-        capture_group.set_title("Capture")
+        capture_group.set_title("Recording")
         capture_group.set_description(
             "Changing capture or encoding settings restarts the replay buffer. "
             "With Portal capture you may need to pick a screen again."
@@ -149,9 +157,8 @@ class SettingsWindow(Adw.Window):
             source_items.append((current_source, current_source))
         self._source_items = source_items
 
-        self._source_row = Adw.ComboRow()
+        self._source_row = theme.inline_combo_row()
         self._source_row.set_title("Capture source")
-        self._source_row.set_use_subtitle(True)
         self._source_row.set_subtitle(
             "Portal asks you to pick a monitor or window; no extra permissions needed. "
             "Direct monitor capture may require CAP_SYS_ADMIN on gsr-kms-server."
@@ -164,9 +171,8 @@ class SettingsWindow(Adw.Window):
             ("fullscreen", "Full Screen"),
             ("window", "Specific App / Game"),
         ]
-        self._mode_row = Adw.ComboRow()
+        self._mode_row = theme.inline_combo_row()
         self._mode_row.set_title("Recording source")
-        self._mode_row.set_use_subtitle(True)
         self._mode_row.set_subtitle(
             "Record the selected monitor/source as configured below."
         )
@@ -176,9 +182,8 @@ class SettingsWindow(Adw.Window):
         self._mode_row.connect("notify::selected", self._on_mode_changed)
         capture_group.add(self._mode_row)
 
-        self._window_row = Adw.ComboRow()
+        self._window_row = theme.inline_combo_row()
         self._window_row.set_title("Application window")
-        self._window_row.set_use_subtitle(True)
         self._window_row.set_subtitle("Choose one running application window.")
         self._window_row.set_model(
             Gtk.StringList.new(["Select an application window…"])
@@ -205,10 +210,6 @@ class SettingsWindow(Adw.Window):
         )
         self._window_status_label.set_xalign(0.0)
         self._window_status_label.set_wrap(True)
-        self._window_status_label.set_margin_top(4)
-        self._window_status_label.set_margin_bottom(4)
-        self._window_status_label.set_margin_start(12)
-        self._window_status_label.set_margin_end(12)
         self._window_status_label.add_css_class("dim")
         self._window_status_row = Adw.PreferencesRow()
         self._window_status_row.set_activatable(False)
@@ -289,9 +290,8 @@ class SettingsWindow(Adw.Window):
                 label += " — not reported by gsr --info"
             encoder_labels.append(label)
 
-        self._encoder_row = Adw.ComboRow()
+        self._encoder_row = theme.inline_combo_row()
         self._encoder_row.set_title("Video encoder")
-        self._encoder_row.set_use_subtitle(True)
         self._encoder_row.set_subtitle(
             "GPU H.264 is a safe default on AMD; CPU H.264 works without GPU encode."
         )
@@ -299,7 +299,7 @@ class SettingsWindow(Adw.Window):
         self._encoder_row.connect("notify::selected", self._on_encoder_changed)
         encoding_group.add(self._encoder_row)
 
-        self._quality_row = Adw.ComboRow()
+        self._quality_row = theme.inline_combo_row()
         self._quality_row.set_title("Quality (auto rate control)")
         self._quality_row.set_model(
             Gtk.StringList.new(
@@ -308,7 +308,7 @@ class SettingsWindow(Adw.Window):
         )
         encoding_group.add(self._quality_row)
 
-        self._rate_row = Adw.ComboRow()
+        self._rate_row = theme.inline_combo_row()
         self._rate_row.set_title("Rate control")
         self._rate_row.set_model(
             Gtk.StringList.new(["Auto — constant quality", "CBR — constant bitrate"])
@@ -354,9 +354,8 @@ class SettingsWindow(Adw.Window):
             "output",
             str(self._cfg.get("audio_output_device") or "default_output"),
         )
-        self._audio_output_device_row = Adw.ComboRow()
+        self._audio_output_device_row = theme.inline_combo_row()
         self._audio_output_device_row.set_title("Desktop audio device")
-        self._audio_output_device_row.set_use_subtitle(True)
         self._audio_output_device_row.set_subtitle(
             "Default follows the system output; monitor sources are listed too."
         )
@@ -370,9 +369,8 @@ class SettingsWindow(Adw.Window):
             "input",
             str(self._cfg.get("audio_input_device") or "default_input"),
         )
-        self._audio_input_device_row = Adw.ComboRow()
+        self._audio_input_device_row = theme.inline_combo_row()
         self._audio_input_device_row.set_title("Microphone device")
-        self._audio_input_device_row.set_use_subtitle(True)
         self._audio_input_device_row.set_subtitle(
             "Default follows the system input; or pick a specific microphone."
         )
@@ -388,7 +386,7 @@ class SettingsWindow(Adw.Window):
             "Play a short sound after every successful clip save. Changes "
             "apply to the next clip save (GUI, CLI or niri hotkey)."
         )
-        self._sound_row = Adw.ComboRow()
+        self._sound_row = theme.inline_combo_row()
         self._sound_row.set_title("Clip saved sound")
         self._sound_row.set_subtitle("Played each time a clip is saved.")
         self._sound_row.set_model(
@@ -430,24 +428,32 @@ class SettingsWindow(Adw.Window):
 
         # -- Hotkey -------------------------------------------------------
         hotkey_group = Adw.PreferencesGroup()
-        hotkey_group.set_title("Hotkey")
+        hotkey_group.set_title("Hotkeys")
         hotkey_group.set_description(
-            "Changing the hotkey rewrites the app's niri binds file; niri reloads "
-            "it automatically once the include line is present in your niri config."
+            "Click Record and press your shortcut — no niri config editing "
+            "needed. Clippiz writes the binding and enables its include line "
+            "automatically when you click Apply."
         )
-        self._hotkey_row = Adw.EntryRow()
-        self._hotkey_row.set_title("Save clip hotkey (niri syntax)")
-        self._hotkey_row.set_show_apply_button(False)
+        shortcut_row, self._hotkey_row = theme.inline_entry_row("Save clip shortcut")
+        self._hotkey_row.add_css_class("hotkey-chip")
+        self._hotkey_row.set_width_chars(14)
+        self._hotkey_row.set_max_width_chars(18)
         self._hotkey_row.connect("notify::text", self._on_hotkey_changed)
-        hotkey_group.add(self._hotkey_row)
+        self._hotkey_record_btn = Gtk.Button(label="Record…")
+        self._hotkey_record_btn.set_valign(Gtk.Align.CENTER)
+        self._hotkey_record_btn.add_css_class("flat")
+        self._hotkey_record_btn.set_tooltip_text(
+            "Press the keys you want to use for saving a clip"
+        )
+        self._hotkey_record_btn.connect(
+            "clicked", lambda *_: self._open_hotkey_recorder()
+        )
+        shortcut_row.add_suffix(self._hotkey_record_btn)
+        hotkey_group.add(shortcut_row)
 
         self._hotkey_status_label = Gtk.Label(label="")
         self._hotkey_status_label.set_xalign(0.0)
         self._hotkey_status_label.set_wrap(True)
-        self._hotkey_status_label.set_margin_top(4)
-        self._hotkey_status_label.set_margin_bottom(4)
-        self._hotkey_status_label.set_margin_start(12)
-        self._hotkey_status_label.set_margin_end(12)
         self._hotkey_status_label.add_css_class("dim")
         status_row = Adw.PreferencesRow()
         status_row.set_activatable(False)
@@ -456,22 +462,39 @@ class SettingsWindow(Adw.Window):
         hotkey_group.add(status_row)
 
         include_row = Adw.ActionRow()
-        include_row.set_title("niri include line")
+        include_row.add_css_class("mono-row")
+        include_row.set_title("Automatic niri setup")
         include_row.set_subtitle(niri.include_line())
         include_row.set_subtitle_selectable(True)
+        include_row.set_subtitle_lines(1)
         include_row.set_tooltip_text(niri.include_line())
+        include_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        include_buttons.set_valign(Gtk.Align.CENTER)
+        self._enable_hotkey_btn = Gtk.Button(label="Enable automatically")
+        self._enable_hotkey_btn.add_css_class("flat")
+        self._enable_hotkey_btn.set_tooltip_text(
+            "Safely add Clippiz's include line to ~/.config/niri/config.kdl"
+        )
+        self._enable_hotkey_btn.connect(
+            "clicked", lambda *_: self._on_enable_niri_hotkey()
+        )
+        include_buttons.append(self._enable_hotkey_btn)
         copy_btn = Gtk.Button(label="Copy")
         copy_btn.set_valign(Gtk.Align.CENTER)
         copy_btn.add_css_class("flat")
         copy_btn.set_tooltip_text("Copy the include line to the clipboard")
         copy_btn.connect("clicked", lambda *_: self._on_copy_include())
-        include_row.add_suffix(copy_btn)
+        include_buttons.append(copy_btn)
+        include_row.add_suffix(include_buttons)
         hotkey_group.add(include_row)
 
         binds_row = Adw.ActionRow()
+        binds_row.add_css_class("mono-row")
         binds_row.set_title("Generated binds file")
         binds_row.set_subtitle(str(paths.NIRI_BINDS_FILE))
         binds_row.set_subtitle_selectable(True)
+        binds_row.set_subtitle_lines(1)
+        binds_row.set_tooltip_text(str(paths.NIRI_BINDS_FILE))
         hotkey_group.add(binds_row)
 
         # -- Built-in player shortcuts -----------------------------------
@@ -500,7 +523,8 @@ class SettingsWindow(Adw.Window):
         ]
         self._player_hotkey_rows: dict[str, Adw.ComboRow] = {}
         for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
-            row = Adw.ComboRow()
+            row = theme.inline_combo_row(10)
+            row.add_css_class("hotkey-choice")
             row.set_title(action_label)
             row.set_model(Gtk.StringList.new(choice_labels))
             player_group.add(row)
@@ -521,10 +545,8 @@ class SettingsWindow(Adw.Window):
         )
         apps_group.add(self._auto_categorize_row)
 
-        self._name_template_row = Adw.EntryRow()
-        self._name_template_row.set_title("Clip filename template")
-        self._name_template_row.set_show_apply_button(False)
-        apps_group.add(self._name_template_row)
+        template_row, self._name_template_row = theme.inline_entry_row("Clip filename template")
+        apps_group.add(template_row)
 
         template_hint_label = Gtk.Label(
             label=(
@@ -535,10 +557,6 @@ class SettingsWindow(Adw.Window):
         )
         template_hint_label.set_xalign(0.0)
         template_hint_label.set_wrap(True)
-        template_hint_label.set_margin_top(4)
-        template_hint_label.set_margin_bottom(4)
-        template_hint_label.set_margin_start(12)
-        template_hint_label.set_margin_end(12)
         template_hint_label.add_css_class("dim")
         template_hint_row = Adw.PreferencesRow()
         template_hint_row.set_activatable(False)
@@ -582,6 +600,7 @@ class SettingsWindow(Adw.Window):
         output_group = Adw.PreferencesGroup()
         output_group.set_title("Clips")
         folder_row = Adw.ActionRow()
+        folder_row.add_css_class("mono-row")
         folder_row.set_title("Clips folder")
         folder_row.set_subtitle(str(paths.CLIPS_DIR))
         folder_row.set_subtitle_selectable(True)
@@ -591,6 +610,20 @@ class SettingsWindow(Adw.Window):
         open_btn.connect("clicked", lambda *_: self._open_clips_folder())
         folder_row.add_suffix(open_btn)
         output_group.add(folder_row)
+
+        self._library_usage_row = Adw.ActionRow()
+        self._library_usage_row.add_css_class("mono-row")
+        self._library_usage_row.set_title("Library usage")
+        self._library_usage_row.set_subtitle("—")
+        usage_refresh_btn = Gtk.Button(label="Refresh")
+        usage_refresh_btn.set_valign(Gtk.Align.CENTER)
+        usage_refresh_btn.add_css_class("flat")
+        usage_refresh_btn.connect(
+            "clicked", lambda *_: self._refresh_library_usage()
+        )
+        self._library_usage_row.add_suffix(usage_refresh_btn)
+        output_group.add(self._library_usage_row)
+        self._refresh_library_usage()
 
         # -- Storage / retention -----------------------------------------
         storage_group = Adw.PreferencesGroup()
@@ -633,6 +666,48 @@ class SettingsWindow(Adw.Window):
         )
         storage_group.add(self._free_space_row)
 
+        self._storage_cleanup_row = Adw.ActionRow()
+        self._storage_cleanup_row.set_title("Clean up storage now")
+        self._storage_cleanup_row.set_subtitle(
+            "Remove stale temp files, expired trash, old share conversions and orphan caches"
+        )
+        cleanup_btn = Gtk.Button(label="Clean up")
+        cleanup_btn.set_valign(Gtk.Align.CENTER)
+        cleanup_btn.add_css_class("flat")
+        cleanup_btn.connect("clicked", lambda *_: self._run_storage_cleanup())
+        self._storage_cleanup_row.add_suffix(cleanup_btn)
+        storage_group.add(self._storage_cleanup_row)
+
+        self._clear_positions_row = Adw.ActionRow()
+        self._clear_positions_row.set_title("Clear player resume positions")
+        self._clear_positions_row.set_subtitle(
+            "Forget saved playback positions for all clips"
+        )
+        clear_pos_btn = Gtk.Button(label="Clear")
+        clear_pos_btn.set_valign(Gtk.Align.CENTER)
+        clear_pos_btn.add_css_class("flat")
+        clear_pos_btn.connect("clicked", lambda *_: self._clear_player_positions())
+        self._clear_positions_row.add_suffix(clear_pos_btn)
+        storage_group.add(self._clear_positions_row)
+
+        self._trash_row = Adw.ActionRow()
+        self._trash_row.add_css_class("mono-row")
+        self._trash_row.set_title("Trash")
+        self._trash_row.set_subtitle("Trash is empty")
+        trash_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        trash_buttons.set_valign(Gtk.Align.CENTER)
+        open_trash_btn = Gtk.Button(label="Open")
+        open_trash_btn.add_css_class("flat")
+        open_trash_btn.connect("clicked", lambda *_: self._open_trash_folder())
+        trash_buttons.append(open_trash_btn)
+        restore_trash_btn = Gtk.Button(label="Restore all")
+        restore_trash_btn.add_css_class("flat")
+        restore_trash_btn.connect("clicked", lambda *_: self._restore_trash_all())
+        trash_buttons.append(restore_trash_btn)
+        self._trash_row.add_suffix(trash_buttons)
+        storage_group.add(self._trash_row)
+        self._refresh_trash_row()
+
         # -- About / reset -----------------------------------------------
         about_group = Adw.PreferencesGroup()
         about_group.set_title("About")
@@ -670,6 +745,50 @@ class SettingsWindow(Adw.Window):
         self._theme_row.add_suffix(theme_buttons)
         about_group.add(self._theme_row)
 
+        self._logs_row = Adw.ActionRow()
+        self._logs_row.add_css_class("mono-row")
+        self._logs_row.set_title("Logs folder")
+        self._logs_row.set_subtitle(str(paths.LOG_DIR))
+        self._logs_row.set_subtitle_selectable(True)
+        logs_btn = Gtk.Button(label="Open")
+        logs_btn.set_valign(Gtk.Align.CENTER)
+        logs_btn.add_css_class("flat")
+        logs_btn.connect("clicked", lambda *_: self._open_logs_folder())
+        self._logs_row.add_suffix(logs_btn)
+        about_group.add(self._logs_row)
+
+        self._config_row = Adw.ActionRow()
+        self._config_row.add_css_class("mono-row")
+        self._config_row.set_title("Config folder")
+        self._config_row.set_subtitle(str(paths.CONFIG_DIR))
+        self._config_row.set_subtitle_selectable(True)
+        config_btn = Gtk.Button(label="Open")
+        config_btn.set_valign(Gtk.Align.CENTER)
+        config_btn.add_css_class("flat")
+        config_btn.connect("clicked", lambda *_: self._open_config_folder())
+        self._config_row.add_suffix(config_btn)
+        about_group.add(self._config_row)
+
+        self._diagnostics_row = Adw.ActionRow()
+        self._diagnostics_row.set_title("Diagnostics")
+        self._diagnostics_row.set_subtitle("Version, recorder, paths, theme and capture status")
+        diag_btn = Gtk.Button(label="Copy")
+        diag_btn.set_valign(Gtk.Align.CENTER)
+        diag_btn.add_css_class("flat")
+        diag_btn.connect("clicked", lambda *_: self._copy_diagnostics())
+        self._diagnostics_row.add_suffix(diag_btn)
+        about_group.add(self._diagnostics_row)
+
+        upgrades_row = Adw.ActionRow()
+        upgrades_row.set_title("Upgrades and changelog")
+        upgrades_row.set_subtitle("View what changed in recent Clippiz updates")
+        upgrades_btn = Gtk.Button(label="View")
+        upgrades_btn.set_valign(Gtk.Align.CENTER)
+        upgrades_btn.add_css_class("flat")
+        upgrades_btn.connect("clicked", lambda *_: self._open_upgrades_dialog())
+        upgrades_row.add_suffix(upgrades_btn)
+        about_group.add(upgrades_row)
+
         reset_row = Adw.ActionRow()
         reset_row.set_title("Reset settings")
         reset_row.set_subtitle("Load the default values into this window; click Apply to save.")
@@ -696,13 +815,10 @@ class SettingsWindow(Adw.Window):
             ("storage", "Storage", "folder-symbolic", (output_group, storage_group)),
             ("about", "About", "emblem-system-symbolic", (about_group,)),
         )
-        # Custom pill tab bar: Adw.ViewSwitcher truncates all labels to "…"
-        # when nine tabs compete for width.
         self._view_switcher = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=3
+            orientation=Gtk.Orientation.HORIZONTAL, homogeneous=True
         )
         self._view_switcher.add_css_class("clippiz-settings-tabs")
-        self._view_switcher.set_halign(Gtk.Align.CENTER)
         self._view_tab_buttons: dict[str, Gtk.ToggleButton] = {}
         self._syncing_tabs = False
         for name, title, icon_name, groups in sections:
@@ -712,19 +828,9 @@ class SettingsWindow(Adw.Window):
             for group in groups:
                 page.add(group)
             self._view_stack.add_titled_with_icon(page, name, title, icon_name)
-            button = Gtk.ToggleButton()
+            button = Gtk.ToggleButton(label=title)
             button.add_css_class("settings-tab")
             button.set_tooltip_text(title)
-            tab_icon = Gtk.Image.new_from_icon_name(icon_name)
-            tab_icon.set_pixel_size(15)
-            tab_label = Gtk.Label(label=title)
-            tab_label.set_width_chars(len(title))
-            tab_box = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=6
-            )
-            tab_box.append(tab_icon)
-            tab_box.append(tab_label)
-            button.set_child(tab_box)
             button.connect(
                 "toggled",
                 lambda btn, section=name: self._on_settings_tab_toggled(btn, section),
@@ -734,15 +840,9 @@ class SettingsWindow(Adw.Window):
         self._view_stack.set_visible_child_name("capture")
         self._view_stack.connect("notify::visible-child-name", self._sync_settings_tabs)
         self._sync_settings_tabs()
-        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        tab_bar.set_halign(Gtk.Align.CENTER)
-        tab_bar.set_margin_top(6)
-        tab_bar.set_margin_bottom(4)
-        tab_bar.append(self._view_switcher)
-
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self._error_banner)
-        content.append(tab_bar)
+        content.append(self._view_switcher)
         content.append(self._view_stack)
 
         self._toasts = Adw.ToastOverlay()
@@ -803,12 +903,11 @@ class SettingsWindow(Adw.Window):
             except Exception:
                 pass
 
-    def _reload_theme(self) -> None:
-        palette = theme.reload_theme()
+    def _apply_theme_branding(self, palette: dict) -> None:
         name = str(palette.get("name") or "Default")
         try:
             self._theme_row.set_subtitle(
-                f"Theme: {name} — edit theme.json or add custom icon/background, then Reload"
+                f"Theme: {name} — edits apply live; add custom icon/background in the theme folder"
             )
             self.set_title(f"{palette.get('app_name') or 'Clippiz'} Settings")
             child = self._settings_logo_slot.get_first_child()
@@ -823,12 +922,81 @@ class SettingsWindow(Adw.Window):
                 parent.refresh_theme_branding()
             except Exception:
                 pass
+
+    def refresh_theme_branding_from_disk(self) -> None:
+        """Apply already-reloaded theme palette to open Settings widgets."""
+        self._apply_theme_branding(theme.active_theme())
+
+    def _reload_theme(self) -> None:
+        palette = theme.reload_theme()
+        name = str(palette.get("name") or "Default")
+        self._apply_theme_branding(palette)
         try:
             toast = Adw.Toast.new(f"Theme reloaded: {name}")
             toast.set_timeout(3500)
             self._toasts.add_toast(toast)
         except Exception:
             pass
+
+    def _upgrades_text(self) -> str:
+        candidates = (
+            paths.ROOT / "upgrades" / "README.md",
+            paths.PACKAGE_ROOT / "upgrades" / "README.md",
+        )
+        for path in candidates:
+            try:
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    return text[:300000]
+            except OSError:
+                continue
+        return "Upgrades listing is not available in this build."
+
+    def _open_upgrades_dialog(self) -> None:
+        if self._upgrades_dialog is not None:
+            try:
+                self._upgrades_dialog.present()
+                return
+            except Exception:
+                self._upgrades_dialog = None
+        dialog = Adw.Window()
+        dialog.add_css_class("app-window")
+        dialog.add_css_class("app-dialog")
+        dialog.set_title("Clippiz Upgrades")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(720, 620)
+        header = Adw.HeaderBar()
+        close_btn = Gtk.Button(label="Close")
+        close_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(close_btn)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        scroller.set_hexpand(True)
+        label = Gtk.Label(label=self._upgrades_text())
+        label.set_xalign(0.0)
+        label.set_yalign(0.0)
+        label.set_wrap(True)
+        label.set_selectable(True)
+        label.set_margin_top(16)
+        label.set_margin_bottom(16)
+        label.set_margin_start(16)
+        label.set_margin_end(16)
+        scroller.set_child(label)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(scroller)
+        dialog.set_content(toolbar)
+        self._upgrades_dialog = dialog
+
+        def on_close(*_args: Any) -> bool:
+            if self._upgrades_dialog is dialog:
+                self._upgrades_dialog = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        dialog.present()
 
     def _make_spin_row(
         self,
@@ -848,6 +1016,8 @@ class SettingsWindow(Adw.Window):
             page_increment=page,
         )
         row = Adw.SpinRow.new(adjustment, float(step), 0)
+        row.set_width_chars(7)
+        row.set_max_width_chars(7)
         row.set_title(title)
         row.set_subtitle(subtitle)
         return row
@@ -999,6 +1169,12 @@ class SettingsWindow(Adw.Window):
             edit_btn.connect(
                 "clicked", lambda _b, i=index: self._open_profile_dialog(i)
             )
+            dup_btn = Gtk.Button(label="Duplicate")
+            dup_btn.add_css_class("flat")
+            dup_btn.set_tooltip_text("Create an editable copy of this app profile")
+            dup_btn.connect(
+                "clicked", lambda _b, i=index: self._duplicate_profile(i)
+            )
             delete_btn = Gtk.Button(label="Delete")
             delete_btn.add_css_class("flat")
             delete_btn.set_tooltip_text("Remove this app profile")
@@ -1006,10 +1182,36 @@ class SettingsWindow(Adw.Window):
                 "clicked", lambda _b, i=index: self._delete_profile(i)
             )
             buttons.append(edit_btn)
+            buttons.append(dup_btn)
             buttons.append(delete_btn)
             row.add_suffix(buttons)
             self._profiles_group.add(row)
             self._profile_widgets.append(row)
+
+    def _duplicate_profile(self, index: int) -> None:
+        if not (0 <= index < len(self._profiles)):
+            return
+        if len(self._profiles) >= config.APP_PROFILE_MAX_COUNT:
+            self._toast(
+                f"Maximum of {config.APP_PROFILE_MAX_COUNT} app profiles reached",
+                4000,
+            )
+            return
+        copy = dict(self._profiles[index])
+        base_name = str(copy.get("name") or "App profile").strip() or "App profile"
+        candidate = f"{base_name} copy"
+        existing = {str(p.get("name") or "") for p in self._profiles}
+        number = 2
+        while candidate in existing:
+            candidate = f"{base_name} copy {number}"
+            number += 1
+        copy["name"] = candidate
+        self._profiles.insert(index + 1, copy)
+        self._rebuild_profile_rows()
+        self._toast(
+            f"Duplicated app profile as “{candidate}” — click Apply to save",
+            3500,
+        )
 
     def _delete_profile(self, index: int) -> None:
         if not (0 <= index < len(self._profiles)):
@@ -1029,6 +1231,8 @@ class SettingsWindow(Adw.Window):
         profile = dict(self._profiles[index]) if editing else {}
 
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
+        dialog.add_css_class("app-dialog")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
         dialog.set_title(
@@ -1064,29 +1268,22 @@ class SettingsWindow(Adw.Window):
             "Case-insensitive. App ID supports * wildcards; title matches "
             "part of the window title. At least one is required."
         )
-        name_entry = Adw.EntryRow()
-        name_entry.set_title("Profile name (optional)")
+        name_row, name_entry = theme.inline_entry_row("Profile name (optional)")
         name_entry.set_text(str(profile.get("name") or ""))
-        name_entry.set_show_apply_button(False)
-        match_group.add(name_entry)
+        match_group.add(name_row)
 
-        app_entry = Adw.EntryRow()
-        app_entry.set_title("App ID match (e.g. steam* or minecraft)")
+        app_row, app_entry = theme.inline_entry_row("App ID match")
+        app_entry.set_placeholder_text("e.g. steam* or minecraft")
         app_entry.set_text(str(profile.get("match_app_id") or ""))
-        app_entry.set_show_apply_button(False)
-        match_group.add(app_entry)
+        match_group.add(app_row)
 
-        title_entry = Adw.EntryRow()
-        title_entry.set_title("Window title contains")
+        title_row, title_entry = theme.inline_entry_row("Window title contains")
         title_entry.set_text(str(profile.get("match_title") or ""))
-        title_entry.set_show_apply_button(False)
-        match_group.add(title_entry)
+        match_group.add(title_row)
 
-        category_entry = Adw.EntryRow()
-        category_entry.set_title("Category override (optional)")
+        category_row, category_entry = theme.inline_entry_row("Category override (optional)")
         category_entry.set_text(str(profile.get("category") or ""))
-        category_entry.set_show_apply_button(False)
-        match_group.add(category_entry)
+        match_group.add(category_row)
         page.add(match_group)
 
         override_group = Adw.PreferencesGroup()
@@ -1131,7 +1328,7 @@ class SettingsWindow(Adw.Window):
         encoder_labels = ["Use global encoder"] + [
             choice["label"] for choice in config.ENCODER_CHOICES
         ]
-        encoder_row = Adw.ComboRow()
+        encoder_row = theme.inline_combo_row()
         encoder_row.set_title("Encoder override")
         encoder_row.set_subtitle("Also selects the H.264/HEVC/AV1 codec.")
         encoder_row.set_model(Gtk.StringList.new(encoder_labels))
@@ -1146,7 +1343,7 @@ class SettingsWindow(Adw.Window):
         encoder_row.set_selected(selected_encoder)
         override_group.add(encoder_row)
 
-        audio_output_row = Adw.ComboRow()
+        audio_output_row = theme.inline_combo_row()
         audio_output_row.set_title("Desktop audio override")
         audio_output_row.set_model(
             Gtk.StringList.new(["Use global setting", "On", "Off"])
@@ -1157,7 +1354,7 @@ class SettingsWindow(Adw.Window):
         )
         override_group.add(audio_output_row)
 
-        audio_mic_row = Adw.ComboRow()
+        audio_mic_row = theme.inline_combo_row()
         audio_mic_row.set_title("Microphone override")
         audio_mic_row.set_model(
             Gtk.StringList.new(["Use global setting", "On", "Off"])
@@ -1179,7 +1376,7 @@ class SettingsWindow(Adw.Window):
             output_device_choices.append(
                 (current_output_device, f"{current_output_device} (saved / custom)")
             )
-        output_device_row = Adw.ComboRow()
+        output_device_row = theme.inline_combo_row()
         output_device_row.set_title("Desktop audio device override")
         output_device_row.set_model(
             Gtk.StringList.new(
@@ -1209,7 +1406,7 @@ class SettingsWindow(Adw.Window):
             input_device_choices.append(
                 (current_input_device, f"{current_input_device} (saved / custom)")
             )
-        input_device_row = Adw.ComboRow()
+        input_device_row = theme.inline_combo_row()
         input_device_row.set_title("Microphone device override")
         input_device_row.set_model(
             Gtk.StringList.new([label for _cid, label in input_device_choices])
@@ -1472,7 +1669,7 @@ class SettingsWindow(Adw.Window):
     def _windows_timer(self) -> bool:
         if self._closed:
             return False
-        if self._window_mode() and not self._applying:
+        if self._window_mode() and not self._applying and self.get_mapped():
             self._refresh_windows(preserve=True)
         return True
 
@@ -1735,11 +1932,17 @@ class SettingsWindow(Adw.Window):
                     "Ready — direct monitor capture can start without "
                     "asking for authentication"
                 )
+            elif self._kms_last_error:
+                subtitle = self._kms_last_error[:260]
             else:
-                subtitle = (
-                    "Not granted — direct monitor capture asks for "
-                    "authentication; Portal picker needs none"
-                )
+                lockout = gsr.faillock_lockout_status()
+                if lockout:
+                    subtitle = gsr.faillock_lockout_message(lockout)
+                else:
+                    subtitle = (
+                        "Not granted — click Grant… and enter your own Linux "
+                        "account password (not root); Portal picker needs none"
+                    )
             show_grant = not granted
         self._kms_row.set_subtitle(subtitle)
         self._kms_grant_btn.set_visible(show_grant)
@@ -1768,8 +1971,9 @@ class SettingsWindow(Adw.Window):
 
     def _kms_grant_done(self, ok: bool, message: str) -> None:
         self._kms_granting = False
+        self._kms_last_error = "" if ok else str(message or "")
         self._refresh_kms_row()
-        self._toast(message, 5000 if ok else 6500)
+        self._toast(message, 5000 if ok else 9000)
         if ok:
             self._error_banner.set_revealed(False)
 
@@ -1889,14 +2093,26 @@ class SettingsWindow(Adw.Window):
         return True
 
     def _hotkey_status_text(self) -> str:
+        hotkey = self._hotkey_row.get_text().strip() or "—"
+        try:
+            conflicts = (
+                niri.find_hotkey_conflicts(hotkey)
+                if self._hotkey_row.get_text().strip()
+                else []
+            )
+        except Exception:
+            conflicts = []
+        if conflicts:
+            where = ", ".join(str(path) for path in conflicts[:2])
+            return f"Conflict: {hotkey} is already bound in {where} — choose another shortcut."
         if self._niri_connected:
             return (
-                "Hotkey setup complete: niri includes the generated binds file. "
-                "Changing the hotkey updates it live."
+                f"Active in niri — press {hotkey} to save a clip. "
+                "Changing the shortcut updates it live."
             )
         return (
-            "Not active in niri yet: add the include line below to "
-            "~/.config/niri/config.kdl once (niri reloads automatically)."
+            "Not active in niri yet — click Enable automatically (or Apply) "
+            "and Clippiz will add its include line safely. No manual config edit."
         )
 
     def _update_niri_status(self) -> None:
@@ -1908,6 +2124,154 @@ class SettingsWindow(Adw.Window):
         if self._hotkey_row.has_css_class("error"):
             return
         self._hotkey_status_label.set_label(self._hotkey_status_text())
+        if hasattr(self, "_enable_hotkey_btn"):
+            self._enable_hotkey_btn.set_visible(not self._niri_connected)
+            self._enable_hotkey_btn.set_sensitive(
+                not self._hotkey_enabling and not self._applying
+            )
+
+    def _on_enable_niri_hotkey(self) -> None:
+        if self._hotkey_enabling:
+            return
+        text = self._hotkey_row.get_text().strip()
+        try:
+            hotkey = config.validate_hotkey(text)
+        except ValueError as exc:
+            self._toast(str(exc), 4500)
+            return
+        self._hotkey_enabling = True
+        self._update_niri_status()
+        self._toast("Enabling hotkey in niri…", 2500)
+
+        def worker() -> None:
+            try:
+                niri.write_binds(hotkey)
+                ok, message = niri.ensure_include()
+            except Exception as exc:  # noqa: BLE001
+                ok, message = False, str(exc)
+            self._post(self._enable_hotkey_done, ok, message)
+
+        threading.Thread(
+            target=worker, daemon=True, name="bm-enable-hotkey"
+        ).start()
+
+    def _enable_hotkey_done(self, ok: bool, message: str) -> None:
+        self._hotkey_enabling = False
+        self._update_niri_status()
+        self._toast(message, 4500 if ok else 7000)
+
+    def _open_hotkey_recorder(self) -> None:
+        if self._hotkey_dialog is not None:
+            try:
+                self._hotkey_dialog.present()
+                return
+            except Exception:
+                self._hotkey_dialog = None
+        dialog = Adw.Window()
+        dialog.add_css_class("app-window")
+        dialog.add_css_class("app-dialog")
+        dialog.set_title("Record save shortcut")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(440, 250)
+        dialog.set_resizable(False)
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.set_valign(Gtk.Align.CENTER)
+        body.set_hexpand(True)
+        body.set_vexpand(True)
+        body.set_margin_top(16)
+        body.set_margin_bottom(16)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        key_icon = Gtk.Image.new_from_icon_name("input-keyboard-symbolic")
+        key_icon.set_pixel_size(20)
+        prompt = Gtk.Box(spacing=8)
+        prompt.append(key_icon)
+        title = Gtk.Label(label="Press your shortcut now", xalign=0.0)
+        title.add_css_class("title-3")
+        prompt.append(title)
+        body.append(prompt)
+        hint = Gtk.Label(
+            label=(
+                "Include at least one modifier (Mod, Ctrl, Alt or Shift) plus a key. "
+                "F1–F12 and Print also work alone. Press Esc to cancel."
+            )
+        )
+        hint.set_wrap(True)
+        hint.set_xalign(0.0)
+        hint.add_css_class("dim")
+        body.append(hint)
+        preview = Gtk.Label(label="Waiting for keys", halign=Gtk.Align.START, xalign=0.0)
+        preview.add_css_class("hotkey-chip")
+        preview.set_wrap(True)
+        body.append(preview)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(body)
+        dialog.set_content(toolbar)
+
+        modifier_keys = {
+            "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
+            "Meta_L", "Meta_R", "Super_L", "Super_R", "Hyper_L", "Hyper_R",
+            "Caps_Lock", "Num_Lock", "ISO_Level3_Shift", "ISO_Level5_Shift",
+        }
+        gdk = Gdk
+        mod_type = gdk.ModifierType
+
+        def on_key(_controller: Any, keyval: int, _keycode: int, state: Any) -> bool:
+            key_name = gdk.keyval_name(keyval) or ""
+            if key_name == "Escape":
+                dialog.close()
+                return True
+            if not key_name or key_name in modifier_keys:
+                return True
+            ctrl = bool(state & mod_type.CONTROL_MASK)
+            alt = bool(state & mod_type.ALT_MASK)
+            shift = bool(state & mod_type.SHIFT_MASK)
+            super_key = bool(
+                state & (mod_type.SUPER_MASK | mod_type.META_MASK)
+            )
+            try:
+                candidate = config.hotkey_from_key_event(
+                    key_name,
+                    ctrl=ctrl,
+                    alt=alt,
+                    shift=shift,
+                    super_key=super_key,
+                )
+            except ValueError as exc:
+                preview.set_label(str(exc))
+                return True
+            preview.set_label(candidate)
+            self._hotkey_row.set_text(candidate)
+            self._validate_hotkey_field()
+            dialog.close()
+            self._toast(
+                f"Shortcut set to {candidate} — click Apply to save it", 4500
+            )
+            return True
+
+        controller = Gtk.EventControllerKey()
+        controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        controller.connect("key-pressed", on_key)
+        dialog.add_controller(controller)
+        self._hotkey_dialog = dialog
+
+        def on_close(*_args: Any) -> bool:
+            if self._hotkey_dialog is dialog:
+                self._hotkey_dialog = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        dialog.present()
+        try:
+            dialog.grab_focus()
+        except Exception:
+            pass
 
     def _on_copy_include(self) -> None:
         line = niri.include_line()
@@ -1919,6 +2283,173 @@ class SettingsWindow(Adw.Window):
             self._toast("Include line copied")
         except Exception as exc:
             self._toast(f"Could not copy: {exc}")
+
+    def _refresh_trash_row(self) -> None:
+        try:
+            entries = trash.list_trash()
+            if not entries:
+                self._trash_row.set_subtitle("Trash is empty")
+                return
+            total = sum(int(item.get("size") or 0) for item in entries)
+            noun = "clip" if len(entries) == 1 else "clips"
+            self._trash_row.set_subtitle(
+                f"{len(entries)} {noun} · {format_size(total)} · restorable"
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._trash_row.set_subtitle(f"Unavailable: {exc}")
+
+    def _open_trash_folder(self) -> None:
+        try:
+            folder = trash.trash_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(folder)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open Trash folder: {exc}", 4500)
+
+    def _restore_trash_all(self) -> None:
+        entries = trash.list_trash()
+        if not entries:
+            self._toast("Trash is empty", 2500)
+            return
+        restored = len(trash.restore_all())
+        self._refresh_trash_row()
+        self._refresh_library_usage()
+        self._toast(
+            f"Restored {restored} clip{'s' if restored != 1 else ''} from Trash",
+            3500,
+        )
+
+    def _clear_player_positions(self) -> None:
+        cleared = player_state.clear_all_positions()
+        self._toast(
+            f"Cleared {cleared} saved playback position{'s' if cleared != 1 else ''}",
+            3000,
+        )
+
+    def _run_storage_cleanup(self) -> None:
+        self._storage_cleanup_row.set_subtitle("Cleaning up…")
+
+        def worker() -> None:
+            payload: Optional[dict] = None
+            error: Optional[str] = None
+            try:
+                payload = maintenance.safe_cleanup()
+            except Exception as exc:  # noqa: BLE001
+                error = str(exc)
+            self._post(self._storage_cleanup_done, payload, error)
+
+        threading.Thread(
+            target=worker, daemon=True, name="bm-storage-cleanup"
+        ).start()
+
+    def _storage_cleanup_done(
+        self, payload: Optional[dict], error: Optional[str]
+    ) -> None:
+        if error or payload is None:
+            self._storage_cleanup_row.set_subtitle(f"Cleanup failed: {error or 'unknown error'}")
+            self._toast(f"Storage cleanup failed: {error or 'unknown error'}", 5000)
+            return
+        total = sum(
+            len(payload.get(key) or [])
+            if isinstance(payload.get(key), list)
+            else int(payload.get(key) or 0)
+            for key in (
+                "temp_files",
+                "share_cache",
+                "category_styles",
+                "empty_categories",
+                "player_positions",
+                "favorites",
+            )
+        )
+        total += int(payload.get("trash_expired") or 0)
+        total += int(payload.get("thumbnails") or 0)
+        total += int(payload.get("duration_entries") or 0)
+        self._storage_cleanup_row.set_subtitle(
+            "Remove stale temp files, expired trash, old share conversions and orphan caches"
+        )
+        self._refresh_library_usage()
+        self._refresh_trash_row()
+        self._toast(f"Storage cleanup finished — removed {total} stale item(s)", 4000)
+
+    def _refresh_library_usage(self) -> None:
+        try:
+            usage = maintenance.library_usage()
+            count = int(usage.get("clips") or 0)
+            size = format_size(int(usage.get("total_size") or 0))
+            free_raw = int(usage.get("free_bytes") or -1)
+            free = format_size(free_raw) if free_raw >= 0 else "unknown"
+            noun = "clip" if count == 1 else "clips"
+            self._library_usage_row.set_subtitle(
+                f"{count} {noun} · {size} used · {free} free on disk"
+            )
+        except Exception as exc:  # noqa: BLE001 - usage is informational
+            self._library_usage_row.set_subtitle(f"Unavailable: {exc}")
+
+    def _open_logs_folder(self) -> None:
+        try:
+            paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.LOG_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open logs folder: {exc}", 4500)
+
+    def _diagnostics_text(self) -> str:
+        status = None
+        try:
+            status = client.daemon_status(timeout=0.5)
+        except Exception:
+            status = None
+        state = str(status.get("state") or "offline") if isinstance(status, dict) else "offline"
+        lines = [
+            f"{theme.active_app_name()} {__version__}",
+            f"gpu-screen-recorder {self._gsr_version}",
+            f"root={paths.ROOT}",
+            f"clips={paths.CLIPS_DIR}",
+            f"config={paths.CONFIG_FILE}",
+            f"theme={theme.active_theme().get('name') or 'Default'}",
+            f"capture_state={state}",
+            f"hotkey={self._cfg.get('hotkey') or ''}",
+        ]
+        return "\n".join(lines)
+
+    def _copy_diagnostics(self) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy diagnostics", 3000)
+            return
+        try:
+            display.get_clipboard().set(GObject.Value(str, self._diagnostics_text()))
+            self._toast("Diagnostics copied to clipboard", 2500)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not copy diagnostics: {exc}", 4500)
+
+    def _open_config_folder(self) -> None:
+        try:
+            paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.CONFIG_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open config folder: {exc}", 4500)
 
     def _open_clips_folder(self) -> None:
         try:
@@ -1987,6 +2518,7 @@ class SettingsWindow(Adw.Window):
         def worker() -> None:
             saved: Optional[dict] = None
             info_msg: Optional[str] = None
+            warn_msg: Optional[str] = None
             err_msg: Optional[str] = None
             try:
                 hotkey_error = niri.validate_hotkey_with_niri(new_cfg["hotkey"])
@@ -2019,6 +2551,16 @@ class SettingsWindow(Adw.Window):
                 return
             try:
                 niri.write_binds(saved["hotkey"])
+                if (
+                    not niri.is_connected()
+                    and paths.user_niri_config_file().exists()
+                ):
+                    inc_ok, inc_msg = niri.ensure_include()
+                    if not inc_ok:
+                        warn_msg = (
+                            "niri hotkey include could not be added automatically: "
+                            f"{inc_msg}"
+                        )
             except Exception as exc:  # noqa: BLE001
                 err_msg = f"Settings saved, but the niri binds file could not be written: {exc}"
 
@@ -2051,6 +2593,8 @@ class SettingsWindow(Adw.Window):
                     "Settings saved. Capture service is not running; "
                     "start capture to apply."
                 )
+            if warn_msg:
+                info_msg = f"{info_msg} {warn_msg}" if info_msg else warn_msg
             self._post(self._apply_done, saved, info_msg, err_msg)
 
         threading.Thread(target=worker, daemon=True, name="bm-settings-apply").start()
@@ -2066,6 +2610,7 @@ class SettingsWindow(Adw.Window):
             self._apply_btn.set_sensitive(True)
             self._apply_btn.set_label("Apply")
             self._cancel_btn.set_sensitive(True)
+            self._refresh_library_usage()
 
         if saved is not None and self._on_applied is not None:
             try:

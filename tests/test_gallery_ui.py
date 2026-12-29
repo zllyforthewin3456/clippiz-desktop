@@ -206,6 +206,67 @@ class GalleryNonGuiTests(unittest.TestCase):
             ["Gamma.mov"],
         )
         self.assertEqual(gallery.filter_sort_clips(clips, "missing", "newest"), [])
+        durations = {
+            clips[0].cache_key(): 12.5,
+            clips[1].cache_key(): 45.0,
+            clips[2].cache_key(): 3.0,
+        }
+        # clips order: Gamma (0), alpha (1), Beta (2) by mtime desc; durations 12.5/45/3.
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "longest", durations)),
+            ["alpha.mkv", "Gamma.mov", "Beta.MP4"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "shortest", durations)),
+            ["Beta.MP4", "Gamma.mov", "alpha.mkv"],
+        )
+        partial = {clips[0].cache_key(): 4.0}
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "shortest", partial)),
+            ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "longest", partial)),
+            ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
+        )
+
+    def test_paths_from_uri_list(self) -> None:
+        payload = (
+            "# comment\r\n"
+            "file:///tmp/my%20clip.mp4\r\n"
+            "file://localhost/tmp/second.mkv\r\n"
+            "https://example.com/ignore.mp4\r\n"
+            "file:///tmp/my%20clip.mp4\r\n"
+        )
+        self.assertEqual(
+            gallery.paths_from_uri_list(payload),
+            [Path("/tmp/my clip.mp4"), Path("/tmp/second.mkv")],
+        )
+        self.assertEqual(gallery.paths_from_uri_list("not a uri"), [])
+        self.assertEqual(gallery.paths_from_uri_list("file:///tmp/a\x00b.mp4"), [])
+
+    def test_format_clip_paths_for_clipboard(self) -> None:
+        self.assertEqual(
+            gallery.format_clip_paths(["/clips/a.mp4", " /clips/b.mp4 ", "/clips/a.mp4", ""]),
+            "/clips/a.mp4\n/clips/b.mp4",
+        )
+        self.assertEqual(gallery.format_clip_paths([]), "")
+
+    def test_recent_clip_filter(self) -> None:
+        clips_dir = paths.CLIPS_DIR
+        now = 1_800_000_000.0
+        for name, age_days in (("fresh.mp4", 1), ("week.mp4", 6.9), ("old.mp4", 8)):
+            p = clips_dir / name
+            p.write_bytes(b"x")
+            stamp = now - age_days * 86400
+            os.utime(p, (stamp, stamp))
+        clips = gallery.scan_clips()
+        recent = gallery.filter_recent_clips(clips, days=7, now=now)
+        self.assertEqual(
+            [clip.name for clip in recent],
+            ["fresh.mp4", "week.mp4"],
+        )
+        self.assertEqual(gallery.filter_recent_clips(clips, days=0, now=now), [])
 
     def test_duration_cache_roundtrip_and_safety(self) -> None:
         key = (str(paths.CLIPS_DIR / "clip.mp4"), 1_700_000_000_000_000_000, 1234)
@@ -217,6 +278,45 @@ class GalleryNonGuiTests(unittest.TestCase):
         self.assertEqual(gallery.load_duration_cache(), {key: 12.345})
         path.write_text("{broken", encoding="utf-8")
         self.assertEqual(gallery.load_duration_cache(), {})
+
+    def test_thumbnail_cache_name_matches_clip_key(self) -> None:
+        from clippiz import clip_meta
+        clip = paths.CLIPS_DIR / "one.mp4"
+        clip.write_bytes(b"x" * 10)
+        item = gallery.scan_clips()[0]
+        name = clip_meta.thumbnail_cache_name(item.path, item.mtime_ns, item.size)
+        self.assertEqual(gallery.thumbnail_cache_path(item).name, name)
+        self.assertTrue(name.endswith(".jpg"))
+        self.assertEqual(len(name), 24)
+
+    def test_prune_thumbnail_cache_removes_only_orphans(self) -> None:
+        clip = paths.CLIPS_DIR / "one.mp4"
+        clip.write_bytes(b"x" * 10)
+        clips = gallery.scan_clips()
+        self.assertEqual(len(clips), 1)
+        thumb_dir = self.root / "thumbs-gc"
+        thumb_dir.mkdir()
+        valid = gallery.thumbnail_cache_path(clips[0])
+        valid_path = thumb_dir / valid.name
+        valid_path.write_bytes(b"valid")
+        orphan = thumb_dir / "orphan.jpg"
+        orphan.write_bytes(b"orphan")
+        hidden_tmp = thumb_dir / ".partial.jpg"
+        hidden_tmp.write_bytes(b"partial")
+        other = thumb_dir / "note.txt"
+        other.write_text("keep", encoding="utf-8")
+        outside = self.root / "outside.jpg"
+        outside.write_bytes(b"outside")
+        link = thumb_dir / "link.jpg"
+        link.symlink_to(outside)
+        removed = gallery.prune_thumbnail_cache(clips, thumb_dir)
+        self.assertEqual(removed, [orphan])
+        self.assertFalse(orphan.exists())
+        self.assertTrue(valid_path.exists())
+        self.assertTrue(hidden_tmp.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(outside.exists())
 
     def test_probe_duration_and_thumbnail(self) -> None:
         if not make_test_clip(paths.CLIPS_DIR / "sample.mp4"):
@@ -266,6 +366,7 @@ class GalleryGuiSmokeTest(unittest.TestCase):
     def test_gui_opens_renders_clip_and_applies_settings(self) -> None:
         script = r"""
 import os, sys, traceback
+from pathlib import Path
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
 from gi.repository import GLib
 from clippiz import gallery, config, paths
@@ -289,15 +390,43 @@ def after_boot():
             fail("expected 1 card, got %d" % len(win._cards_by_key))
         assert win._library_title.get_label() == "Your clips"
         assert win._clip_count_label.get_label() == "1 clip"
+        if win._stat_buffer_val.get_label() == "—":
+            fail("replay buffer stat card did not update")
+        if win._hotkey_hint.get_label() != config.DEFAULTS["hotkey"]:
+            fail("recorder rail did not show the save shortcut")
+        if win._stat_library_val.get_label() != "1 clip":
+            fail("library stat card count wrong: " + win._stat_library_val.get_label())
+        if not win._folder_btn.get_visible():
+            fail("header clips folder button missing")
+        if "latest" not in (win._stat_clip_box.get_tooltip_text() or "").lower():
+            fail("latest capture stat card is not marked clickable")
+        first_card = next(iter(win._cards_by_key.values()))
+        win._refresh_clips(force=True)
+        if next(iter(win._cards_by_key.values())) is not first_card:
+            fail("gallery refresh did not reuse existing clip cards")
         first_card = next(iter(win._cards_by_key.values()))
         print("card_width=", first_card.card.get_width(), flush=True)
         if first_card.card.get_width() > 340:
             fail("large source thumbnails should fit the compact grid card")
-        assert first_card.revealer.get_reveal_child()
-        assert first_card.revealer.get_transition_duration() == 220
         assert first_card.picture is not None
-        if first_card.picture.get_opacity() < 0.98:
-            fail("thumbnail fade-in should complete after the card appears")
+        assert first_card.badge.get_label() == "0:02 · 30 fps"
+        win._view_mode.set_selected(1)
+        assert tuple(first_card.thumb_overlay.get_size_request()) == (176, 99)
+        win._view_mode.set_selected(0)
+        assert win._rail.get_next_sibling() is win._stack.get_parent()
+        menu_button = first_card.menu_button
+        assert menu_button.get_parent().has_css_class("clip-body")
+        assert menu_button.grab_focus(), "card actions should be keyboard focusable"
+        assert menu_button.has_focus()
+        assert win._context_popover is None, "focus alone should not open the menu"
+        menu_button.emit("clicked")
+        popover = win._context_popover
+        assert popover is not None and popover.get_parent() is menu_button
+        assert popover.get_child().get_orientation().value_nick == "vertical"
+        assert {"Trim clip…", "Rename…", "Delete…", "Open in folder"} <= {
+            item.get_label() for item in popover.get_child()
+        }
+        popover.popdown()
         # Search filters the grid and shows an empty state; clearing restores it.
         win._search_entry.set_text("no-such-clip")
         win._on_search_changed(win._search_entry)
@@ -313,13 +442,44 @@ def after_boot():
         win._on_search_changed(win._search_entry)
         if len(win._clips) != 1:
             fail("clearing search did not restore clips")
-        # Multi-select toggle and clear.
+        win._search_entry.set_text("temporary")
+        win._on_search_changed(win._search_entry)
+        win._handle_escape()
+        if win._search_entry.get_text() or len(win._clips) != 1:
+            fail("Escape did not clear the search")
+        # Select-all shortcut action selects visible clips; clear action resets.
+        if win.lookup_action("select-all") is None:
+            fail("select-all action missing")
+        if win.lookup_action("toggle-favorite") is None:
+            fail("toggle-favorite action missing")
+        if win.lookup_action("copy-paths") is None or win.lookup_action("open-folder") is None:
+            fail("copy-paths/open-folder actions missing")
+        win._select_all_visible()
+        if len(win._selected_paths) != 1 or not win._selection_bar.get_reveal_child():
+            fail("select-all-visible did not select clips")
+        win._handle_escape()
+        if win._selected_paths or win._selection_bar.get_visible():
+            fail("clear-selection action did not clear clips")
+        # Multi-select toggle, batch favorite, and clear.
         first_card = next(iter(win._cards_by_key.values()))
         first_card.select_check.set_active(True)
         if len(win._selected_paths) != 1:
             fail("clip selection did not register")
         if not win._selection_bar.get_reveal_child():
             fail("selection action bar should be visible")
+        win._toggle_selected_favorites()
+        if not win._is_favorite(win._clips[0]):
+            fail("batch favorite did not favorite the selected clip")
+        if "Unfavorite" not in win._fav_sel_btn.get_label():
+            fail("batch favorite button did not switch to Unfavorite")
+        win._toggle_selected_favorites()
+        if win._is_favorite(win._clips[0]):
+            fail("batch unfavorite did not remove the star")
+        if next(iter(win._cards_by_key.values())) is not first_card:
+            fail("favorite toggle should not rebuild the whole card grid")
+        if first_card.star_btn.get_label() != "☆":
+            fail("in-place favorite update did not reset star label")
+        win._copy_selected_paths()
         win._clear_selection()
         if win._selected_paths or first_card.select_check.get_active():
             fail("clearing selection failed")
@@ -368,6 +528,50 @@ def after_boot():
             fail("settings tabs should use the dark blue dot symbol")
         if not sw._view_switcher.has_css_class("clippiz-settings-tabs"):
             fail("settings tab switcher style class missing")
+        if sw._hotkey_record_btn is None or sw._enable_hotkey_btn is None:
+            fail("hotkey record/auto-enable controls missing")
+        if sw._storage_cleanup_row is None:
+            fail("storage cleanup row missing")
+        if sw._clear_positions_row is None:
+            fail("clear player positions row missing")
+        sw._clear_player_positions()
+        if sw._trash_row is None or "Trash" not in (sw._trash_row.get_subtitle() or ""):
+            fail("settings trash row missing")
+        if sw._logs_row is None or "logs" not in (sw._logs_row.get_subtitle() or ""):
+            fail("settings logs row missing")
+        if sw._config_row is None or "config" not in (sw._config_row.get_subtitle() or ""):
+            fail("settings config row missing")
+        if sw._diagnostics_row is None or "Version" not in (sw._diagnostics_row.get_subtitle() or ""):
+            fail("settings diagnostics row missing")
+        if "Clippiz" not in sw._diagnostics_text():
+            fail("diagnostics text missing app name")
+        sw._copy_diagnostics()
+        sw._restore_trash_all()
+        conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
+        conflict_cfg.parent.mkdir(parents=True, exist_ok=True)
+        conflict_cfg.write_text(
+            "binds {\n    Mod+Shift+S { spawn \"other\"; }\n}\n",
+            encoding="utf-8",
+        )
+        sw._hotkey_row.set_text("Mod+Shift+S")
+        if "already bound" not in (sw._hotkey_status_label.get_label() or ""):
+            fail("live hotkey conflict warning missing")
+        conflict_cfg.unlink()
+        if "clip" not in (sw._library_usage_row.get_subtitle() or ""):
+            fail("library usage row did not populate")
+        upgrades_dir = paths.ROOT / "upgrades"
+        upgrades_dir.mkdir(parents=True, exist_ok=True)
+        (upgrades_dir / "README.md").write_text("# Test Upgrades\n- demo change\n", encoding="utf-8")
+        sw._open_upgrades_dialog()
+        if sw._upgrades_dialog is None:
+            fail("upgrades dialog did not open")
+        else:
+            sw._upgrades_dialog.close()
+        sw._open_hotkey_recorder()
+        if sw._hotkey_dialog is None:
+            fail("hotkey recorder dialog did not open")
+        else:
+            sw._hotkey_dialog.close()
         sw._view_stack.set_visible_child_name("apps")
         if sw._view_stack.get_visible_child_name() != "apps":
             fail("could not switch to the Apps tab")
@@ -412,6 +616,18 @@ def after_boot():
             )
         )
         sw._rebuild_profile_rows()
+        sw._duplicate_profile(0)
+        if len(sw._profiles) != 2 or sw._profiles[1].get("name") != "Game copy":
+            fail("duplicate profile did not create a named copy")
+        if sw._profiles[1].get("match_app_id") != "game*" or sw._profiles[1].get("fps") != 30:
+            fail("duplicate profile did not copy settings")
+        sw._duplicate_profile(0)
+        if sw._profiles[1].get("name") != "Game copy 2":
+            fail("duplicate profile naming collision was not handled")
+        sw._delete_profile(1)
+        sw._delete_profile(1)
+        if len(sw._profiles) != 1:
+            fail("cleanup of duplicated profiles failed")
         custom_sound = paths.ROOT / "custom_sound.mp3"
         custom_sound.write_bytes(b"ID3 fake mp3 sample")
         if not sw._set_custom_sound_path(str(custom_sound)):

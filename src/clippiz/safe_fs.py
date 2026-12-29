@@ -151,6 +151,55 @@ def _move_no_replace_fallback(
         return candidate
 
 
+def _copy_no_replace_fallback(
+    source: Path, dest_dir: Path, target_name: str
+) -> Path:
+    """Portable no-overwrite copy for platforms without dir_fd support."""
+    _check_real_folder(dest_dir)
+    stem = Path(target_name).stem or "clip"
+    suffix = Path(target_name).suffix
+    number = 1
+    while True:
+        candidate_name = (
+            target_name if number == 1 else f"{stem} ({number}){suffix}"
+        )
+        candidate = dest_dir / candidate_name
+        if candidate.exists() or candidate.is_symlink():
+            number += 1
+            continue
+        try:
+            out_fd = os.open(
+                candidate,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            with open(source, "rb") as src_file, os.fdopen(out_fd, "wb") as out_file:
+                out_fd = -1
+                while True:
+                    chunk = src_file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out_file.write(chunk)
+                out_file.flush()
+                os.fsync(out_file.fileno())
+        except Exception:
+            if out_fd >= 0:
+                try:
+                    os.close(out_fd)
+                except OSError:
+                    pass
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+            raise
+        return candidate
+
+
 def move_no_replace(
     source: Path | str,
     dest_dir: Path | str,
@@ -253,3 +302,79 @@ def rename_no_replace(source: Path | str, new_name: str) -> Path:
         return source.with_name(target_name)
     finally:
         os.close(src_fd)
+
+
+def copy_no_replace(
+    source: Path | str,
+    dest_dir: Path | str,
+    filename: Optional[str] = None,
+) -> Path:
+    """Copy a regular file into *dest_dir* without overwriting anything.
+
+    The source is opened with O_NOFOLLOW and the destination uses O_EXCL plus
+    the usual ``name (2).ext`` collision suffix; copied files are owner-only.
+    """
+    source = Path(source)
+    dest_dir = Path(dest_dir)
+    _validate_regular_source(source)
+    target_name = _validate_name(filename if filename is not None else source.name)
+    if not _supports_dir_fds():
+        return _copy_no_replace_fallback(source, dest_dir, target_name)
+    src_fd = -1
+    try:
+        src_fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+        dst_fd = os.open(dest_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        if src_fd >= 0:
+            try:
+                os.close(src_fd)
+            except OSError:
+                pass
+        raise
+    try:
+        stem = Path(target_name).stem or "clip"
+        suffix = Path(target_name).suffix
+        number = 1
+        while True:
+            candidate = target_name if number == 1 else f"{stem} ({number}){suffix}"
+            try:
+                out_fd = os.open(
+                    candidate,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=dst_fd,
+                )
+            except FileExistsError:
+                number += 1
+                continue
+            try:
+                while True:
+                    chunk = os.read(src_fd, 1024 * 1024)
+                    if not chunk:
+                        break
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.write(out_fd, view)
+                        if written <= 0:
+                            raise OSError("short write while copying clip")
+                        view = view[written:]
+                os.fsync(out_fd)
+            except Exception:
+                try:
+                    os.close(out_fd)
+                except OSError:
+                    pass
+                try:
+                    os.unlink(candidate, dir_fd=dst_fd)
+                except OSError:
+                    pass
+                raise
+            else:
+                os.close(out_fd)
+            return dest_dir / candidate
+    finally:
+        for fd in (src_fd, dst_fd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
