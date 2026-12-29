@@ -678,6 +678,11 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 2)
         # Missing id reports a useful error instead of crashing.
         self.assertEqual(self.run_cli("trash", "restore", "nope").returncode, 1)
+        refused_prune = self.run_cli("trash", "prune", "--days", "1")
+        self.assertEqual(refused_prune.returncode, 2)
+        pruned = self.run_cli("trash", "prune", "--days", "1", "--yes", "--json")
+        self.assertEqual(pruned.returncode, 0, pruned.stderr)
+        self.assertEqual(json.loads(pruned.stdout)["removed"], 0)
 
     def test_positions_cli_lists_and_clears(self) -> None:
         clips = self.root / "clips"

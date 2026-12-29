@@ -82,3 +82,4 @@
 80. Moved thumbnail cache filename hashing into `clip_meta.thumbnail_cache_name` with a reusable safe orphan-thumbnail pruning helper.
 81. `clippiz cleanup` now removes orphan thumbnail JPEGs using the shared deterministic cache naming, keeping cache storage bounded.
 82. Added a fourth Library stats card showing total clip count, favorite count and recent-7-day count.
+83. Added `clippiz trash prune --days N --yes [--json]` for age-based trash expiry with explicit confirmation.

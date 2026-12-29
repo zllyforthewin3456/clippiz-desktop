@@ -1336,6 +1336,16 @@ def cmd_trash(args: argparse.Namespace) -> int:
         else:
             print(f"Removed {removed} clip(s) from trash")
         return 0
+    if action == "prune":
+        if not getattr(args, "yes", False):
+            print("Refusing to prune trash without --yes", file=sys.stderr)
+            return 2
+        removed = trash.prune_trash(float(args.days))
+        if as_json:
+            print(json.dumps({"days": float(args.days), "removed": removed}, indent=2))
+        else:
+            print(f"Pruned {removed} trash clip(s) older than {args.days} day(s)")
+        return 0
     print(f"Unknown trash action: {action}", file=sys.stderr)
     return 2
 
@@ -1970,6 +1980,10 @@ def build_parser() -> argparse.ArgumentParser:
     t_empty = trash_sub.add_parser("empty", help="permanently empty the trash")
     t_empty.add_argument("--yes", action="store_true", help="confirm empty")
     t_empty.add_argument("--json", action="store_true", help="print JSON")
+    t_prune = trash_sub.add_parser("prune", help="delete trash entries older than N days")
+    t_prune.add_argument("--days", type=float, default=30.0)
+    t_prune.add_argument("--yes", action="store_true", help="confirm pruning")
+    t_prune.add_argument("--json", action="store_true", help="print JSON")
 
     p_restore_cfg = sub.add_parser("restore-config", help="restore config.json.bak")
     p_restore_cfg.add_argument("--json", action="store_true", help="print JSON")
