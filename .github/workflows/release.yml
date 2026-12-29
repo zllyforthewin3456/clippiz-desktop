@@ -30,6 +30,7 @@ jobs:
           ./packaging/portable/build.sh
           (cd dist && sha256sum -c SHA256SUMS)
           bash -n dist/download.sh
+          bash -n dist/install.sh
 
       - name: Publish GitHub release
         shell: bash
@@ -49,6 +50,7 @@ jobs:
             "${GSR_SOURCE}.sha256" \
             dist/SHA256SUMS \
             dist/download.sh \
+            dist/install.sh \
             --verify-tag \
             --title "Clippiz ${VERSION}" \
             --generate-notes

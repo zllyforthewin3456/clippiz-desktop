@@ -12,6 +12,30 @@ app's writable install folder, and the optional installer only adds per-user
 desktop shortcuts. No cloud, no accounts, no uploads, no telemetry, and no
 system-wide installation.
 
+## Install from GitHub
+
+On Arch Linux x86_64, install the latest published release with one command:
+
+```bash
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
+```
+
+The bootstrap downloads the installer and `SHA256SUMS` into a private temporary
+folder, verifies the checksum, runs the per-user installer, and cleans up. It
+skips the optional direct-monitor permission prompt by default, so Portal
+picker capture works immediately with no admin password. To request that
+permission during setup, or forward installer options, use:
+
+```bash
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash -s -- --kms-permission
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash -s -- -- --no-desktop
+```
+
+If this repository is private, authenticate the download with `GH_TOKEN` or
+`GITHUB_TOKEN` (for example `GH_TOKEN=$(gh auth token) bash install.sh` after
+downloading `install.sh` with `gh`), or use the manual/download helper options
+below.
+
 ## Showcase
 
 ### Library: find and filter clips

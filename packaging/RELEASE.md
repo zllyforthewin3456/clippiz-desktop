@@ -9,6 +9,7 @@ and written to `dist/`:
   bundled GPU Screen Recorder binaries (also under
   `third_party/gpu-screen-recorder/` in the repo and portable archive)
 - `download.sh` — verified download helper for the release
+- `install.sh` — one-command GitHub release installer bootstrap
 - matching `.sha256` files and `SHA256SUMS`
 
 ## Before publishing
@@ -20,6 +21,7 @@ and written to `dist/`:
    ./packaging/portable/build.sh
    (cd dist && sha256sum -c SHA256SUMS)
    bash -n dist/download.sh
+   bash -n dist/install.sh
    ```
 
 2. The project is licensed GPL-3.0-only (`LICENSE`); bundled GPU Screen Recorder
@@ -52,12 +54,13 @@ git push origin v0.1.1
 
 The tag push triggers `.github/workflows/release.yml`, which checks that the
 tag matches `clippiz.__version__`, rebuilds the downloads on Ubuntu with the
-repository baked into `dist/download.sh`, and creates a GitHub Release with
-`dist/*.run`, `dist/*.tar.gz`, the GPU Screen Recorder corresponding source
-tarball, their checksums, `SHA256SUMS`, and `dist/download.sh` attached. Public
-download URL shape:
+repository baked into `dist/download.sh` and `dist/install.sh`, and creates a
+GitHub Release with `dist/*.run`, `dist/*.tar.gz`, the GPU Screen Recorder
+corresponding source tarball, their checksums, `SHA256SUMS`,
+`dist/download.sh`, and `dist/install.sh` attached. Public download URL shape:
 
 ```text
+https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh
 https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
 https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.run
 https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.tar.gz
@@ -89,6 +92,7 @@ gh release create v0.1.1 \
   dist/gpu-screen-recorder-6.2.4-source.tar.gz.sha256 \
   dist/SHA256SUMS \
   dist/download.sh \
+  dist/install.sh \
   --title "Clippiz 0.1.1" \
   --generate-notes
 ```

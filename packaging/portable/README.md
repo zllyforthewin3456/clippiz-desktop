@@ -1,8 +1,24 @@
 # Install Clippiz
 
+## One-command install from GitHub
+
+```bash
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
+```
+
+This downloads the installer and `SHA256SUMS`, verifies the checksum, runs the
+per-user installer with `--no-kms-permission` (no admin prompt; Portal picker
+works immediately), and removes the temporary download. Use
+`bash -s -- --kms-permission` to request direct-monitor permission during
+installation, or forward installer flags after `--` (for example
+`bash -s -- -- --no-desktop`). The files below remain available for manual
+setup and portable use.
+
 Clippiz is a local-only game clipper for **Arch Linux x86_64 + niri**.
 Choose one of these downloads:
 
+- **`install.sh`** — one-command bootstrap that verifies and installs the
+  release (recommended).
 - **`download.sh`** — download helper that fetches the release files, verifies
   their SHA-256 checksums, and can run the installer.
 - **`clippiz-0.1.1-archlinux-x86_64.run`** — recommended single-file
