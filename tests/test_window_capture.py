@@ -8,7 +8,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -17,13 +16,13 @@ from unittest import mock
 PROJECT = Path(__file__).resolve().parent.parent
 if str(PROJECT / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT / "src"))
-TESTS_TMP = PROJECT / "tests" / "tmp"
 TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from clippiz import config, window_capture  # noqa: E402
 from fake_engine import install_fake_gsr  # noqa: E402
+from temp_roots import make_test_root  # noqa: E402
 
 FAKE_NIRI = r'''#!{python}
 import json, os, sys
@@ -82,10 +81,7 @@ def write_casts(root: Path, casts: list[dict]) -> None:
 
 class WindowTestBase(unittest.TestCase):
     def setUp(self) -> None:
-        TESTS_TMP.mkdir(parents=True, exist_ok=True)
-        self.root = Path(
-            tempfile.mkdtemp(prefix="window_capture_", dir=TESTS_TMP)
-        )
+        self.root = make_test_root("window_capture_")
         self.stub = self.root / "stub-bin"
         self.stub.mkdir()
         os.symlink(sys.executable, self.stub / "python3")

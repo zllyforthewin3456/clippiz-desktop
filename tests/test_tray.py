@@ -6,19 +6,18 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 if str(PROJECT / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT / "src"))
-TESTS_TMP = PROJECT / "tests" / "tmp"
 TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from fake_engine import install_fake_gsr  # noqa: E402
+from temp_roots import make_test_root  # noqa: E402
 
 
 class TrayIconTests(unittest.TestCase):
@@ -436,8 +435,7 @@ print("TRAY_TEST_OK", flush=True)
 @unittest.skipUnless(shutil.which("gdbus"), "gdbus is required")
 class TrayDaemonTests(unittest.TestCase):
     def setUp(self) -> None:
-        TESTS_TMP.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="tray_daemon_", dir=TESTS_TMP))
+        self.root = make_test_root("tray_daemon_")
         install_fake_gsr(self.root)
         self.env = {
             **os.environ,

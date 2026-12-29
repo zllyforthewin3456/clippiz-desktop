@@ -14,7 +14,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -31,8 +30,7 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from fake_engine import install_fake_gsr  # noqa: E402
-
-TESTS_TMP = PROJECT / "tests" / "tmp"
+from temp_roots import make_test_root  # noqa: E402
 
 
 def make_test_clip(path: Path, seconds: float = 2.2, size: str = "320x180") -> bool:
@@ -70,8 +68,7 @@ def make_test_clip(path: Path, seconds: float = 2.2, size: str = "320x180") -> b
 
 class GalleryNonGuiTests(unittest.TestCase):
     def setUp(self) -> None:
-        TESTS_TMP.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="gallery_unit_", dir=TESTS_TMP))
+        self.root = make_test_root("gallery_unit_")
         self._old_root = os.environ.get("CLIPPIZ_ROOT")
         self._old_xdg = os.environ.get("XDG_CONFIG_HOME")
         os.environ["CLIPPIZ_ROOT"] = str(self.root)
@@ -352,8 +349,7 @@ class GalleryNonGuiTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required to create a test clip")
 class GalleryGuiSmokeTest(unittest.TestCase):
     def setUp(self) -> None:
-        TESTS_TMP.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="gallery_gui_", dir=TESTS_TMP))
+        self.root = make_test_root("gallery_gui_")
         clips_dir = self.root / "clips"
         clips_dir.mkdir(parents=True, exist_ok=True)
         if not make_test_clip(clips_dir / "Smoke_Test.mp4", size="960x540"):
@@ -767,8 +763,7 @@ class GalleryOnlineGuiTest(unittest.TestCase):
     """GUI + real daemon + fake gsr engine in one isolated root."""
 
     def setUp(self) -> None:
-        TESTS_TMP.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="gallery_online_", dir=TESTS_TMP))
+        self.root = make_test_root("gallery_online_")
         self.stub_bin = self.root / "stub-bin"
         self.stub_bin.mkdir()
         os.symlink(sys.executable, self.stub_bin / "python3")

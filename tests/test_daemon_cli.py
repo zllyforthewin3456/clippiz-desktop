@@ -15,7 +15,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -24,19 +23,18 @@ PROJECT = Path(__file__).resolve().parent.parent
 if str(PROJECT / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT / "src"))
 ENTRYPOINT = PROJECT / "clippiz"
-TESTS_TMP = PROJECT / "tests" / "tmp"
 
 TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from fake_engine import install_fake_gsr  # noqa: E402
+from temp_roots import make_test_root  # noqa: E402
 
 
 class DaemonCliTests(unittest.TestCase):
     def setUp(self) -> None:
-        TESTS_TMP.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="daemon_e2e_", dir=TESTS_TMP))
+        self.root = make_test_root("daemon_e2e_")
         self.stub_bin = self.root / "stub-bin"
         self.stub_bin.mkdir()
         os.symlink(sys.executable, self.stub_bin / "python3")
