@@ -32,7 +32,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, merge, niri, paths, safe_fs, share, theme, trim  # noqa: E402
+from . import __version__, categories, client, config, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trim  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -2898,6 +2898,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         if favs_changed:
             self._favorites = remapped
             favorites.save_favorites(self._favorites)
+        player_state.remap_prefix_positions(
+            paths.CLIPS_DIR / old_name, paths.CLIPS_DIR / renamed
+        )
         if self._active_category == old_name:
             self._active_category = renamed
             self._schedule_gallery_state_save()
@@ -2951,6 +2954,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         except (ValueError, FileNotFoundError, OSError) as exc:
             return False, str(exc)
         moved = list(moved_map.values())
+        player_state.remap_positions(moved_map)
         if not categories.delete_category_meta(name):
             _log_gui(f"Could not remove category style for {name}")
         if old_fav_keys:
@@ -3067,6 +3071,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             return False
         if new_path != clip.path:
             self._remap_favorite_key(old_fav_key, favorites.clip_key(new_path))
+            player_state.move_position(clip.path, new_path)
             self._remove_cached_files(clip)
         dest_label = category or "Uncategorized"
         self._toast(f"Moved {clip.name} to {dest_label}", 3000)
@@ -3133,6 +3138,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 new_path = categories.move_clip(clip.path, category or None)
                 if new_path != clip.path:
                     self._remap_favorite_key(old_fav_key, favorites.clip_key(new_path))
+                    player_state.move_position(clip.path, new_path)
                     self._remove_cached_files(clip)
                     moved += 1
             except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
@@ -3238,6 +3244,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                     self._remap_favorite_key(
                         old_fav_key, favorites.clip_key(new_path)
                     )
+                    player_state.move_position(clip.path, new_path)
                     self._remove_cached_files(clip)
                     moved += 1
                     moved_paths.add(str(clip.path))
@@ -3805,6 +3812,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         except (OSError, ValueError) as exc:
             return False, str(exc)
         self._remap_favorite_key(old_fav_key, favorites.clip_key(target))
+        player_state.move_position(old_path, target)
         self._remove_cached_files(clip)
         self._selected_paths.discard(str(old_path))
         self._toast(f"Renamed clip to {cleaned}", 3000)
@@ -3943,6 +3951,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast(f"Could not delete {clip.name}: {exc}", 5000)
             return
         self._remove_favorite_key(fav_key)
+        player_state.clear_position(clip.path)
         self._remove_cached_files(clip)
         self._toast(f"Deleted {clip.name}")
         self._selected_paths.discard(str(clip.path))
@@ -3998,6 +4007,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 failed += 1
                 continue
             self._remove_favorite_key(favorites.clip_key(candidate))
+            player_state.clear_position(candidate)
             clip = by_path.get(raw)
             if clip is not None:
                 self._remove_cached_files(clip)

@@ -183,6 +183,40 @@ class PlayerProbeTests(unittest.TestCase):
             store.write_text("{broken", encoding="utf-8")
             self.assertEqual(player_state.load_positions(), {})
 
+    def test_resume_positions_remap_across_rename_move_and_category(self) -> None:
+        from clippiz import player_state
+
+        config_dir = self.root / "remap-config"
+        old = config_dir / "clips" / "Old" / "clip.mp4"
+        renamed = config_dir / "clips" / "Old" / "renamed.mp4"
+        moved = config_dir / "clips" / "New" / "renamed.mp4"
+        other = config_dir / "clips" / "New" / "other.mp4"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertTrue(player_state.save_position(old, 12.0))
+            self.assertTrue(player_state.move_position(old, renamed))
+            self.assertEqual(player_state.get_position(old), 0.0)
+            self.assertEqual(player_state.get_position(renamed), 12.0)
+            mapping = {renamed: moved, "missing.mp4": other}
+            self.assertEqual(player_state.remap_positions(mapping), 1)
+            self.assertEqual(player_state.get_position(renamed), 0.0)
+            self.assertEqual(player_state.get_position(moved), 12.0)
+            self.assertTrue(
+                player_state.save_position(config_dir / "clips" / "Old2" / "extra.mp4", 4.0)
+            )
+            self.assertEqual(
+                player_state.remap_prefix_positions(
+                    config_dir / "clips" / "Old2",
+                    config_dir / "clips" / "Renamed2",
+                ),
+                1,
+            )
+            self.assertEqual(
+                player_state.get_position(config_dir / "clips" / "Renamed2" / "extra.mp4"),
+                4.0,
+            )
+            self.assertTrue(player_state.clear_position(moved))
+            self.assertEqual(player_state.get_position(moved), 0.0)
+
     def test_resume_position_thresholds(self) -> None:
         from clippiz import player_state
 
