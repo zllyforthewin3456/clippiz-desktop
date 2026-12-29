@@ -127,3 +127,4 @@
 125. Added `--mute` to `clippiz play` and audio-disable flags to the shared external player command builder for ffplay/mpv.
 126. `clippiz stats` now reports filesystem free/total bytes alongside library size for capacity monitoring.
 127. `clippiz doctor` now reports trash status with restorable clip count/size and warns when Trash is non-empty.
+128. `maintenance.safe_cleanup()` and `clippiz cleanup` now report a combined `total_removed` count across all housekeeping categories.

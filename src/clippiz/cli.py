@@ -1764,6 +1764,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"Pruned duration cache entries: {payload['duration_entries']}")
     print(f"Pruned orphan thumbnails: {payload['thumbnails']}")
     print(f"Pruned favorites: {len(payload['favorites'])}")
+    print(f"Total removed: {payload.get('total_removed', 0)}")
     return 0
 
 

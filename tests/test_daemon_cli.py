@@ -976,6 +976,7 @@ class DaemonCliTests(unittest.TestCase):
         self.assertFalse(orphan_thumb.exists())
         self.assertTrue(hidden_thumb.exists())
         self.assertEqual(payload["favorites"], ["gone.mp4"])
+        self.assertGreaterEqual(payload["total_removed"], 5)
         self.assertFalse(stale_temp.exists())
         self.assertFalse(stale_share.exists())
         self.assertFalse(old_pos.read_text(encoding="utf-8").count("gone.mp4"))

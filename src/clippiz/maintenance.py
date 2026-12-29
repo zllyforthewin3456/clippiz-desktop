@@ -283,7 +283,7 @@ def safe_cleanup(
     pruned_favorites = sorted(fav_before - fav_after)
     if pruned_favorites:
         favorites.save_favorites(fav_after)
-    return {
+    result = {
         "temp_files": [str(path) for path in removed_temps],
         "share_cache": [str(path) for path in removed_shares],
         "trash_expired": removed_trash,
@@ -294,3 +294,15 @@ def safe_cleanup(
         "duration_entries": pruned_durations,
         "favorites": pruned_favorites,
     }
+    result["total_removed"] = (
+        len(removed_temps)
+        + len(removed_shares)
+        + removed_trash
+        + len(pruned_categories)
+        + len(removed_empty)
+        + len(pruned_positions)
+        + pruned_thumbnails
+        + pruned_durations
+        + len(pruned_favorites)
+    )
+    return result
