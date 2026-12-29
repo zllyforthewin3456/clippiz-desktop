@@ -103,3 +103,4 @@
 101. Added `clippiz logs [--which daemon|gui|gsr|all] [--lines N] [--json]` to inspect recent app logs without opening files manually.
 102. Added `clippiz export-clips DEST CLIP... [--json]` to copy selected clips to a destination folder with a JSON metadata manifest.
 103. `clippiz categories list` now includes per-category total size plus persisted color/icon style in text and JSON output.
+104. `clippiz import` now accepts folders and imports their direct video files in sorted order (still rejecting symlinks).

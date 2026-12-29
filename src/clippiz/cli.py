@@ -1646,7 +1646,29 @@ def cmd_import(args: argparse.Namespace) -> int:
         if folder.is_symlink() or not folder.is_dir():
             print(f"Category '{category}' does not exist", file=sys.stderr)
             return 1
-    sources = [Path(raw) for raw in (getattr(args, "files", None) or [])]
+    sources: list[Path] = []
+    for raw in (getattr(args, "files", None) or []):
+        candidate = Path(raw).expanduser()
+        if candidate.is_symlink():
+            sources.append(candidate)
+        elif candidate.is_dir():
+            try:
+                children = sorted(
+                    (
+                        child
+                        for child in candidate.iterdir()
+                        if child.is_file()
+                        and not child.is_symlink()
+                        and child.suffix.lower() in CLIP_EXTENSIONS
+                    ),
+                    key=lambda item: item.name.casefold(),
+                )
+            except OSError as exc:
+                print(f"Could not read folder {candidate}: {exc}", file=sys.stderr)
+                return 1
+            sources.extend(children)
+        else:
+            sources.append(candidate)
     if not sources:
         print("No files to import", file=sys.stderr)
         return 2
@@ -2200,8 +2222,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", help="show library size/category summary")
     p_stats.add_argument("--json", action="store_true", help="print JSON")
 
-    p_import = sub.add_parser("import", help="copy external video clips into the library")
-    p_import.add_argument("files", nargs="+", help="video files to import")
+    p_import = sub.add_parser("import", help="copy external video clips or folders into the library")
+    p_import.add_argument("files", nargs="+", help="video files or folders to import")
     p_import.add_argument("--category", default=None, help="destination category folder")
     p_import.add_argument("--json", action="store_true", help="print JSON")
 

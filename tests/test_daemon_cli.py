@@ -522,6 +522,15 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(len(failed_payload["errors"]), 1)
         missing_cat = self.run_cli("import", str(source), "--category", "Missing")
         self.assertEqual(missing_cat.returncode, 1)
+        incoming = self.root / "incoming"
+        incoming.mkdir()
+        (incoming / "b.mp4").write_bytes(b"b")
+        (incoming / "a.mkv").write_bytes(b"a")
+        (incoming / "note.txt").write_text("no", encoding="utf-8")
+        folder = self.run_cli("import", str(incoming), "--json")
+        self.assertEqual(folder.returncode, 0, folder.stderr)
+        imported = [Path(p).name for p in json.loads(folder.stdout)["imported"]]
+        self.assertEqual(imported, ["a.mkv", "b.mp4"])
 
     def test_frame_command_extracts_jpeg(self) -> None:
         clips = self.root / "clips"
