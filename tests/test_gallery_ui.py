@@ -514,6 +514,9 @@ def after_boot():
             fail("hotkey record/auto-enable controls missing")
         if sw._storage_cleanup_row is None:
             fail("storage cleanup row missing")
+        if sw._clear_positions_row is None:
+            fail("clear player positions row missing")
+        sw._clear_player_positions()
         conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
         conflict_cfg.parent.mkdir(parents=True, exist_ok=True)
         conflict_cfg.write_text(

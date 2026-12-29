@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, sounds, theme, window_capture  # noqa: E402
+from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, player_state, sounds, theme, window_capture  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -693,6 +693,18 @@ class SettingsWindow(Adw.Window):
         cleanup_btn.connect("clicked", lambda *_: self._run_storage_cleanup())
         self._storage_cleanup_row.add_suffix(cleanup_btn)
         storage_group.add(self._storage_cleanup_row)
+
+        self._clear_positions_row = Adw.ActionRow()
+        self._clear_positions_row.set_title("Clear player resume positions")
+        self._clear_positions_row.set_subtitle(
+            "Forget saved playback positions for all clips"
+        )
+        clear_pos_btn = Gtk.Button(label="Clear")
+        clear_pos_btn.set_valign(Gtk.Align.CENTER)
+        clear_pos_btn.add_css_class("flat")
+        clear_pos_btn.connect("clicked", lambda *_: self._clear_player_positions())
+        self._clear_positions_row.add_suffix(clear_pos_btn)
+        storage_group.add(self._clear_positions_row)
 
         # -- About / reset -----------------------------------------------
         about_group = Adw.PreferencesGroup()
@@ -2252,6 +2264,13 @@ class SettingsWindow(Adw.Window):
             self._toast("Include line copied")
         except Exception as exc:
             self._toast(f"Could not copy: {exc}")
+
+    def _clear_player_positions(self) -> None:
+        cleared = player_state.clear_all_positions()
+        self._toast(
+            f"Cleared {cleared} saved playback position{'s' if cleared != 1 else ''}",
+            3000,
+        )
 
     def _run_storage_cleanup(self) -> None:
         self._storage_cleanup_row.set_subtitle("Cleaning up…")

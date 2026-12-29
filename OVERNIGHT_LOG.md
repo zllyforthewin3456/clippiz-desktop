@@ -93,3 +93,4 @@
 91. Added `--output-dir DIR` to `clippiz trim` (and `trim_clip`) with symlink-safe destination validation.
 92. Added `merge_clips(..., output_filename=...)` and `clippiz merge --output-name NAME.mp4` with extension validation and collision-safe naming.
 93. Added atomic `player_state.clear_all_positions()` and switched `clippiz positions clear --all` to use it.
+94. Settings → Storage now has a “Clear player resume positions” button backed by atomic player-state clearing.
