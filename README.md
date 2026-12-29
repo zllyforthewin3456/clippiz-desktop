@@ -524,6 +524,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
 | `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
+| `./clippiz trash [list|restore ID|empty --yes] [--json]` | Manage reversibly deleted clips |
 | `./clippiz restore-config [--json]` | Restore settings from `config/config.json.bak` |
 | `./clippiz config list|get KEY|set KEY VALUE|reset|export|import [--json]` | Inspect, update, reset or back up settings |
 | `./clippiz favorites [list|add CLIP|remove CLIP] [--json]` | Manage starred clips from the CLI |

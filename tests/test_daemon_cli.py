@@ -607,6 +607,36 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 1)
         self.assertIn("Clip not found", missing.stderr)
 
+    def test_trash_cli_lists_restores_and_empties(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        clip.write_bytes(b"clip")
+        trashed = clips / ".trash"
+        trashed.mkdir()
+        # Use the CLI help path validation plus a direct trash manifest entry.
+        # Moving via trash module in this process needs matching CLIPPIZ_ROOT files.
+        import json as _json
+        stored = trashed / "abc123-clip.mp4"
+        clip.rename(stored)
+        (trashed / "manifest.json").write_text(
+            _json.dumps([{"id": "abc123", "original": "clip.mp4", "stored": stored.name, "deleted_at": 1.0, "size": 4}]),
+            encoding="utf-8",
+        )
+        listed = self.run_cli("trash", "list", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        payload = json.loads(listed.stdout)
+        self.assertEqual(payload[0]["id"], "abc123")
+        self.assertEqual(payload[0]["original"], "clip.mp4")
+        restored = self.run_cli("trash", "restore", "abc123", "--json")
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(json.loads(restored.stdout)["restored"], str(clip))
+        self.assertTrue(clip.is_file())
+        refused = self.run_cli("trash", "empty")
+        self.assertEqual(refused.returncode, 2)
+        # Missing id reports a useful error instead of crashing.
+        self.assertEqual(self.run_cli("trash", "restore", "nope").returncode, 1)
+
     def test_cleanup_command_prunes_stale_state(self) -> None:
         import sys as _sys
         from pathlib import Path as _Path

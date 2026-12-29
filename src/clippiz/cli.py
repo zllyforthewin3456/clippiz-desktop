@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trim
+from . import __version__, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trash, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -1089,6 +1089,43 @@ def cmd_restore_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_trash(args: argparse.Namespace) -> int:
+    action = getattr(args, "trash_action", None) or "list"
+    as_json = bool(getattr(args, "json", False))
+    if action == "list":
+        entries = trash.list_trash()
+        if as_json:
+            print(json.dumps(entries, indent=2))
+        elif not entries:
+            print("Trash is empty")
+        else:
+            for entry in entries:
+                print(f"{entry['id']}  {entry['original']}  ({_fmt_size(int(entry.get('size') or 0))})")
+        return 0
+    if action == "restore":
+        restored = trash.restore_trash_entry(args.id)
+        if restored is None:
+            print(f"Could not restore trash entry: {args.id}", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps({"restored": str(restored)}, indent=2))
+        else:
+            print(f"Restored: {restored}")
+        return 0
+    if action == "empty":
+        if not getattr(args, "yes", False):
+            print("Refusing to empty trash without --yes", file=sys.stderr)
+            return 2
+        removed = trash.empty_trash()
+        if as_json:
+            print(json.dumps({"removed": removed}, indent=2))
+        else:
+            print(f"Removed {removed} clip(s) from trash")
+        return 0
+    print(f"Unknown trash action: {action}", file=sys.stderr)
+    return 2
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
     removed_temps = maintenance.cleanup_stale_temp_files()
@@ -1638,6 +1675,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_trash = sub.add_parser("trash", help="list/restore/empty the clip trash")
+    trash_sub = p_trash.add_subparsers(dest="trash_action")
+    t_list = trash_sub.add_parser("list", help="list trashed clips")
+    t_list.add_argument("--json", action="store_true", help="print JSON")
+    t_restore = trash_sub.add_parser("restore", help="restore a trashed clip")
+    t_restore.add_argument("id")
+    t_restore.add_argument("--json", action="store_true", help="print JSON")
+    t_empty = trash_sub.add_parser("empty", help="permanently empty the trash")
+    t_empty.add_argument("--yes", action="store_true", help="confirm empty")
+    t_empty.add_argument("--json", action="store_true", help="print JSON")
+
     p_restore_cfg = sub.add_parser("restore-config", help="restore config.json.bak")
     p_restore_cfg.add_argument("--json", action="store_true", help="print JSON")
 
@@ -1753,6 +1801,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "trash": cmd_trash,
         "restore-config": cmd_restore_config,
         "config": cmd_config,
         "favorites": cmd_favorites,
