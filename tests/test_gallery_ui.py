@@ -519,6 +519,8 @@ def after_boot():
         sw._clear_player_positions()
         if sw._trash_row is None or "Trash" not in (sw._trash_row.get_subtitle() or ""):
             fail("settings trash row missing")
+        if sw._logs_row is None or "logs" not in (sw._logs_row.get_subtitle() or ""):
+            fail("settings logs row missing")
         sw._restore_trash_all()
         conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
         conflict_cfg.parent.mkdir(parents=True, exist_ok=True)

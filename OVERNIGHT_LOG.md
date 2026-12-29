@@ -105,3 +105,4 @@
 103. `clippiz categories list` now includes per-category total size plus persisted color/icon style in text and JSON output.
 104. `clippiz import` now accepts folders and imports their direct video files in sorted order (still rejecting symlinks).
 105. Added `clippiz duplicates [--json]` to detect byte-identical clips using size grouping and SHA-256 hashing.
+106. Settings → About now has a Logs folder row with an Open button for quick access to daemon/gui/gsr logs.

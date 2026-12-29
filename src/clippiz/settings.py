@@ -760,6 +760,17 @@ class SettingsWindow(Adw.Window):
         self._theme_row.add_suffix(theme_buttons)
         about_group.add(self._theme_row)
 
+        self._logs_row = Adw.ActionRow()
+        self._logs_row.set_title("Logs folder")
+        self._logs_row.set_subtitle(str(paths.LOG_DIR))
+        self._logs_row.set_subtitle_selectable(True)
+        logs_btn = Gtk.Button(label="Open")
+        logs_btn.set_valign(Gtk.Align.CENTER)
+        logs_btn.add_css_class("flat")
+        logs_btn.connect("clicked", lambda *_: self._open_logs_folder())
+        self._logs_row.add_suffix(logs_btn)
+        about_group.add(self._logs_row)
+
         upgrades_row = Adw.ActionRow()
         upgrades_row.set_title("Upgrades & changelog")
         upgrades_row.set_subtitle("View what changed in recent Clippiz updates")
@@ -2393,6 +2404,20 @@ class SettingsWindow(Adw.Window):
             )
         except Exception as exc:  # noqa: BLE001 - usage is informational
             self._library_usage_row.set_subtitle(f"Unavailable: {exc}")
+
+    def _open_logs_folder(self) -> None:
+        try:
+            paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.LOG_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open logs folder: {exc}", 4500)
 
     def _open_clips_folder(self) -> None:
         try:
