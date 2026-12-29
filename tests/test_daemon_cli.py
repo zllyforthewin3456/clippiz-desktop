@@ -275,6 +275,46 @@ class DaemonCliTests(unittest.TestCase):
         missing_cat = self.run_cli("import", str(source), "--category", "Missing")
         self.assertEqual(missing_cat.returncode, 1)
 
+    def test_cleanup_command_prunes_stale_state(self) -> None:
+        import sys as _sys
+        from pathlib import Path as _Path
+        _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "src"))
+        from clippiz import categories as _categories
+        from clippiz import player_state as _player_state
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        meta_path = self.root / "config" / "category_meta.json"
+        meta_path.parent.mkdir(parents=True, exist_ok=True)
+        _categories.set_category_meta("Gone", "red", "flag", meta_path)
+        config_dir = self.root / "config"
+        old_pos = config_dir / "player_positions.json"
+        old_pos.write_text(
+            json.dumps({str(self.root / "clips" / "gone.mp4"): 12.5}),
+            encoding="utf-8",
+        )
+        share_dir = self.root / "cache" / "share"
+        share_dir.mkdir(parents=True, exist_ok=True)
+        stale_share = share_dir / "old.mp4"
+        stale_share.write_bytes(b"old")
+        stale_ts = time.time() - 10 * 86400
+        os.utime(stale_share, (stale_ts, stale_ts))
+        stale_temp = clips / ".trim-old.mp4"
+        stale_temp.write_bytes(b"tmp")
+        os.utime(stale_temp, (stale_ts, stale_ts))
+        res = self.run_cli("cleanup", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["temp_files"], [str(stale_temp)])
+        self.assertEqual(payload["share_cache"], [str(stale_share)])
+        self.assertEqual(payload["category_styles"], ["Gone"])
+        self.assertEqual(len(payload["player_positions"]), 1)
+        self.assertFalse(stale_temp.exists())
+        self.assertFalse(stale_share.exists())
+        self.assertFalse(old_pos.read_text(encoding="utf-8").count("gone.mp4"))
+        text = self.run_cli("cleanup")
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("Removed stale temp files: 0", text.stdout)
+
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")
         payload = json.loads(res.stdout)

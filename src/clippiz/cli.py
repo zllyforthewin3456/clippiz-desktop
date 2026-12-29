@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, gsr, niri, paths
+from . import __version__, categories, client, config, gsr, maintenance, niri, paths, player_state, share
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 APP_NAME = "Clippiz"
@@ -596,6 +596,29 @@ def cmd_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
+    removed_temps = maintenance.cleanup_stale_temp_files()
+    removed_shares = share.prune_share_cache()
+    pruned_categories = categories.prune_category_meta()
+    clip_paths = _list_clips()
+    pruned_positions = player_state.prune_missing_positions(clip_paths)
+    payload = {
+        "temp_files": [str(path) for path in removed_temps],
+        "share_cache": [str(path) for path in removed_shares],
+        "category_styles": pruned_categories,
+        "player_positions": pruned_positions,
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2))
+        return 0
+    print(f"Removed stale temp files: {len(removed_temps)}")
+    print(f"Removed stale share cache files: {len(removed_shares)}")
+    print(f"Pruned category styles: {len(pruned_categories)}")
+    print(f"Pruned player positions: {len(pruned_positions)}")
+    return 0
+
+
 def cmd_import(args: argparse.Namespace) -> int:
     category = getattr(args, "category", None)
     if category is not None:
@@ -1030,6 +1053,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_import.add_argument("--category", default=None, help="destination category folder")
     p_import.add_argument("--json", action="store_true", help="print JSON")
 
+    p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
+    p_cleanup.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1056,6 +1082,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "clips": cmd_clips,
         "stats": cmd_stats,
         "import": cmd_import,
+        "cleanup": cmd_cleanup,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }
