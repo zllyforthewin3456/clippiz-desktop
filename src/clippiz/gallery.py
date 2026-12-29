@@ -1862,6 +1862,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         scroller.set_vexpand(True)
         scroller.set_hexpand(True)
         scroller.set_child(self._sections_box)
+        self._clips_scroller = scroller
         self._stack.add_named(scroller, "clips")
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1896,6 +1897,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 "search": focus_search,
                 "select-all": lambda *_: self._select_all_visible(),
                 "clear-selection": lambda *_: self._clear_selection(),
+                "escape": lambda *_: self._handle_escape(),
             }
             for name, callback in actions.items():
                 action = Gio.SimpleAction.new(name, None)
@@ -1913,6 +1915,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 ("<Control>f", "win.search"),
                 ("<Control>a", "win.select-all"),
                 ("<Control><Shift>a", "win.clear-selection"),
+                ("Escape", "win.escape"),
                 ("F5", "win.refresh"),
             ):
                 trigger = Gtk.ShortcutTrigger.parse_string(accel)
@@ -2264,6 +2267,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         )
         if not force and sig == self._clip_sig:
             return
+        previous_view = (
+            self._clip_sig[:3] if isinstance(self._clip_sig, tuple) else None
+        )
+        preserve_scroll = previous_view is not None and previous_view == sig[:3]
         self._clip_sig = sig
         self._all_clips = all_clips
         self._categories = category_names
@@ -2284,7 +2291,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._update_storage_warning()
         self._rebuild_category_bar()
         self._update_selection_ui()
-        self._rebuild_cards()
+        self._rebuild_cards(preserve_scroll=preserve_scroll)
         self._refresh_stats()
 
     def _rebuild_category_bar(self) -> None:
@@ -2574,6 +2581,17 @@ class GalleryWindow(Adw.ApplicationWindow):
             card.set_selected(False)
         self._update_selection_ui()
 
+    def _handle_escape(self) -> None:
+        if self._search_text.strip() or self._search_entry.get_text():
+            self._search_entry.set_text("")
+            self._on_search_changed(self._search_entry)
+            return
+        if self._selected_paths:
+            self._clear_selection()
+            return
+        if self._active_category != ALL_CATEGORY:
+            self._select_category(ALL_CATEGORY)
+
     def _make_clip_flow(self) -> Gtk.FlowBox:
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -2586,7 +2604,15 @@ class GalleryWindow(Adw.ApplicationWindow):
         flow.set_column_spacing(4)
         return flow
 
-    def _rebuild_cards(self) -> None:
+    def _rebuild_cards(self, preserve_scroll: bool = False) -> None:
+        scroll_value = 0.0
+        if preserve_scroll:
+            try:
+                scroll_value = float(
+                    self._clips_scroller.get_vadjustment().get_value()
+                )
+            except Exception:
+                scroll_value = 0.0
         previous_keys = set(self._cards_by_key)
         self._cards_by_key = {}
         self._section_headers = {}
@@ -2719,6 +2745,20 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._sections_box.append(section)
             self._section_headers[category] = header
             self._section_flows[category] = flow
+        if preserve_scroll and scroll_value > 0:
+            GLib.idle_add(self._restore_scroll_position, scroll_value)
+
+    def _restore_scroll_position(self, value: float) -> bool:
+        if self._closed:
+            return False
+        try:
+            adjustment = self._clips_scroller.get_vadjustment()
+        except Exception:
+            return False
+        upper = float(adjustment.get_upper())
+        page = float(adjustment.get_page_size())
+        adjustment.set_value(max(0.0, min(float(value), max(0.0, upper - page))))
+        return False
 
     def _reveal_card(self, card: _ClipCard) -> bool:
         if not self._closed and self._cards_by_key.get(card.clip.cache_key()) is card:
