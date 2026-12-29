@@ -299,7 +299,7 @@ def ensure_include(timeout: float = 5.0) -> tuple[bool, str]:
 
 
 def include_line() -> str:
-    return f'include optional=true "{paths.NIRI_BINDS_FILE}"'
+    return f'include optional=true "{_kdl_escape(str(paths.NIRI_BINDS_FILE))}"'
 
 
 _QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')

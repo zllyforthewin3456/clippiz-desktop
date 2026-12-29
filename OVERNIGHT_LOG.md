@@ -74,3 +74,4 @@
 72. Added 30-day trash expiry pruning (`trash.prune_trash`) and wired it into `clippiz cleanup`.
 73. Added non-destructive `maintenance.preview_retention` and `clippiz retention [--apply] [--json]` to preview/apply retention and max-clip rules.
 74. Added configurable 60-second skip hotkeys (`Page_Up` / `Page_Down` by default) alongside the existing 10-second skips.
+75. Escaped quotes/backslashes in `niri.include_line()` to prevent malformed KDL or injection when the install path contains unusual characters.

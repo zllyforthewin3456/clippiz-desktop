@@ -546,6 +546,18 @@ class GsrCommandTests(IsolatedCase):
 
 
 class NiriTests(IsolatedCase):
+    def test_include_line_escapes_quotes_and_backslashes(self) -> None:
+        old = paths.NIRI_BINDS_FILE
+        try:
+            paths.NIRI_BINDS_FILE = Path('/tmp/weird "quoted" \\ path/niri-binds.kdl')
+            line = niri.include_line()
+            self.assertEqual(
+                line,
+                'include optional=true "/tmp/weird \\"quoted\\" \\\\ path/niri-binds.kdl"',
+            )
+        finally:
+            paths.NIRI_BINDS_FILE = old
+
     def test_render_and_write_binds(self) -> None:
         rendered = niri.render_binds("Mod+Shift+S")
         self.assertIn("Mod+Shift+S {", rendered)
