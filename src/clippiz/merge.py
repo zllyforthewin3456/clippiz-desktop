@@ -269,6 +269,7 @@ def merge_clips(
     clip_paths: list[Path | str],
     *,
     output_dir: Optional[Path | str] = None,
+    output_filename: Optional[str] = None,
     timeout: float = DEFAULT_MERGE_TIMEOUT,
     ffmpeg_finder=None,
     ffprobe_finder=None,
@@ -348,10 +349,16 @@ def merge_clips(
             os.chmod(tmp_path, 0o600)
         except OSError:
             pass
+        target_name = (
+            output_filename
+            if isinstance(output_filename, str) and output_filename.strip()
+            else output_name(sources[0])
+        )
+        target_name = Path(target_name).name
+        if not target_name or target_name in (".", "..") or not target_name.lower().endswith(".mp4"):
+            raise MergeError("Merged output name must end with .mp4")
         try:
-            return safe_fs.move_no_replace(
-                tmp_path, folder, output_name(sources[0])
-            )
+            return safe_fs.move_no_replace(tmp_path, folder, target_name)
         except (OSError, ValueError) as exc:
             raise MergeError(f"Could not save the merged clip: {exc}") from exc
     finally:

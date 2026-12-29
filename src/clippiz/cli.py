@@ -1008,7 +1008,11 @@ def cmd_merge(args: argparse.Namespace) -> int:
             return 1
     out_dir = Path(args.output_dir).expanduser() if getattr(args, "output_dir", None) else None
     try:
-        result = merge.merge_clips(sources, output_dir=out_dir)
+        result = merge.merge_clips(
+            sources,
+            output_dir=out_dir,
+            output_filename=getattr(args, "output_name", None),
+        )
     except merge.MergeError as exc:
         print(f"Could not merge clips: {exc}", file=sys.stderr)
         return 1
@@ -2109,6 +2113,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge = sub.add_parser("merge", help="merge two or more clips into one MP4")
     p_merge.add_argument("clips", nargs="+", help="clips to merge in order")
     p_merge.add_argument("--output-dir", default=None, help="destination folder")
+    p_merge.add_argument("--output-name", default=None, help="destination MP4 filename")
     p_merge.add_argument("--json", action="store_true", help="print JSON")
 
     p_cats = sub.add_parser("categories", help="list/manage clip categories")

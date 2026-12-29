@@ -614,16 +614,23 @@ class DaemonCliTests(unittest.TestCase):
         old_path = self.env.get("PATH", "")
         self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
         try:
-            res = self.run_cli("merge", str(sources[0]), str(sources[1]), "--json")
+            res = self.run_cli("merge", str(sources[0]), str(sources[1]), "--output-name", "custom.mp4", "--json")
         finally:
             self.env["PATH"] = old_path
         self.assertEqual(res.returncode, 0, res.stderr)
         output = Path(json.loads(res.stdout)["path"])
-        self.assertEqual(output.name, "one-merged.mp4")
+        self.assertEqual(output.name, "custom.mp4")
         self.assertTrue(output.is_file())
         self.assertGreater(output.stat().st_size, 0)
         too_few = self.run_cli("merge", str(sources[0]))
         self.assertEqual(too_few.returncode, 1)
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            bad_name = self.run_cli("merge", str(sources[0]), str(sources[1]), "--output-name", "../bad.txt")
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(bad_name.returncode, 1)
 
     def test_trim_command_creates_new_clip(self) -> None:
         clips = self.root / "clips"

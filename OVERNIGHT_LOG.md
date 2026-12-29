@@ -91,3 +91,4 @@
 89. CLI category rename/delete now remaps favorite markers and saved player resume positions along with moved clips.
 90. `clippiz frame` now accepts `--output-dir DIR` (with symlink validation) for extracting stills outside the clip folder.
 91. Added `--output-dir DIR` to `clippiz trim` (and `trim_clip`) with symlink-safe destination validation.
+92. Added `merge_clips(..., output_filename=...)` and `clippiz merge --output-name NAME.mp4` with extension validation and collision-safe naming.
