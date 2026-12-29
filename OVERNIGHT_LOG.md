@@ -37,3 +37,4 @@
 35. `clippiz doctor` now checks the configured save hotkey for conflicts across active niri config/include files and reports them as a warning.
 36. Settings → Hotkey now shows a live conflict warning with the existing niri file path while editing a shortcut, before Apply is clicked.
 37. Extracted external-player command selection and added a clip context-menu “Play in external player” action with ffplay/mpv/xdg-open fallback.
+38. The player header now has “Show clip in file manager” (FileManager1 with folder fallback) and “Copy clip path” buttons.

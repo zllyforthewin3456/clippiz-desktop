@@ -418,6 +418,10 @@ def check_initial():
             fail("speed cycle shortcut missing from tooltip")
         if "(C)" not in (pw._frame_save_btn.get_tooltip_text() or ""):
             fail("save-frame shortcut missing from tooltip")
+        if "file manager" not in (pw._reveal_btn.get_tooltip_text() or "").lower():
+            fail("player reveal button missing tooltip")
+        if "copy clip path" not in (pw._copy_path_btn.get_tooltip_text() or "").lower():
+            fail("player copy-path button missing tooltip")
         if "(Down/Up)" not in (pw._volume_scale.get_tooltip_text() or ""):
             fail("volume shortcuts missing from tooltip")
         if pw._volume_scale.get_value() != 100:

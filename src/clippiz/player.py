@@ -36,9 +36,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import config, frame, paths, player_state, theme  # noqa: E402
+from . import config, desktop, frame, paths, player_state, theme  # noqa: E402
 
 log = logging.getLogger("clippiz.player")
 
@@ -799,6 +799,16 @@ class PlayerWindow(Adw.Window):
         title_label.set_max_width_chars(48)
         title_label.set_tooltip_text(self.clip_name)
         header.set_title_widget(title_label)
+        self._copy_path_btn = Gtk.Button.new_from_icon_name("edit-copy-symbolic")
+        self._copy_path_btn.add_css_class("flat")
+        self._copy_path_btn.set_tooltip_text("Copy clip path")
+        self._copy_path_btn.connect("clicked", lambda *_: self._copy_clip_path())
+        header.pack_end(self._copy_path_btn)
+        self._reveal_btn = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        self._reveal_btn.add_css_class("flat")
+        self._reveal_btn.set_tooltip_text("Show clip in file manager")
+        self._reveal_btn.connect("clicked", lambda *_: self._reveal_clip())
+        header.pack_end(self._reveal_btn)
 
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
@@ -1386,6 +1396,35 @@ class PlayerWindow(Adw.Window):
             self._toasts.add_toast(toast)
         except Exception as exc:  # noqa: BLE001 - feedback is best-effort
             self._log(f"Player toast failed: {exc!r}")
+
+    def _reveal_clip(self) -> None:
+        if not self.path.is_file():
+            self._toast("Clip file no longer exists", 3500)
+            return
+        if desktop.reveal_file_in_file_manager(self.path):
+            return
+        try:
+            subprocess.Popen(
+                ["xdg-open", str(self.path.parent)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open folder: {exc}", 4500)
+
+    def _copy_clip_path(self) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy path", 3000)
+            return
+        try:
+            display.get_clipboard().set(GObject.Value(str, str(self.path)))
+            self._toast("Clip path copied", 1800)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not copy clip path: {exc}", 4500)
 
     def _save_frame(self) -> None:
         if self._saving_frame or self._media_error is not None:
