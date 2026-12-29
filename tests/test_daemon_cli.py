@@ -275,6 +275,36 @@ class DaemonCliTests(unittest.TestCase):
         missing_cat = self.run_cli("import", str(source), "--category", "Missing")
         self.assertEqual(missing_cat.returncode, 1)
 
+    def test_frame_command_extracts_jpeg(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        create = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=0.4:size=160x90:rate=15",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                str(clip),
+            ],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if create.returncode != 0:
+            self.skipTest("ffmpeg/libx264 not available")
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            res = self.run_cli("frame", str(clip), "0.2", "--json")
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(res.returncode, 0, res.stderr)
+        frame_path = Path(json.loads(res.stdout)["frame"])
+        self.assertTrue(frame_path.is_file())
+        self.assertEqual(frame_path.suffix, ".jpg")
+        self.assertTrue(frame_path.read_bytes().startswith(b"\xff\xd8"))
+        bad = self.run_cli("frame", str(clip), "-1")
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("non-negative", bad.stderr)
+
     def test_move_command_moves_to_category_and_back(self) -> None:
         clips = self.root / "clips"
         (clips / "Funny").mkdir(parents=True, exist_ok=True)

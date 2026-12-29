@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, desktop, gsr, maintenance, niri, paths, player_state, safe_fs, share
+from . import __version__, categories, client, config, desktop, frame, gsr, maintenance, niri, paths, player_state, safe_fs, share
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -620,6 +620,24 @@ def _resolve_play_target(raw: str | None) -> Path:
     return clips[0]
 
 
+def cmd_frame(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
+        result = frame.extract_frame(source, float(args.position))
+    except (ValueError, frame.FrameError) as exc:
+        print(f"Could not save frame: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"source": str(source), "frame": str(result)}, indent=2))
+    else:
+        print(str(result))
+    return 0
+
+
 def cmd_move(args: argparse.Namespace) -> int:
     try:
         source = _resolve_play_target(getattr(args, "clip", None))
@@ -1187,6 +1205,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_move.add_argument("category", nargs="?", default="", help="destination category (empty = Uncategorized)")
     p_move.add_argument("--json", action="store_true", help="print JSON")
 
+    p_frame = sub.add_parser("frame", help="extract a JPEG frame from a clip")
+    p_frame.add_argument("clip", help="clip path or filename")
+    p_frame.add_argument("position", type=float, nargs="?", default=0.0, help="seconds")
+    p_frame.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1217,6 +1240,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "play": cmd_play,
         "rename": cmd_rename,
         "move": cmd_move,
+        "frame": cmd_frame,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }

@@ -527,6 +527,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz play [CLIP] [--json]` | Play a clip (newest by default) in an external player |
 | `./clippiz rename CLIP NEW_NAME [--json]` | Safely rename a clip without overwriting an existing file |
 | `./clippiz move CLIP [CATEGORY] [--json]` | Move a clip into a category (omit category for Uncategorized) |
+| `./clippiz frame CLIP [POSITION] [--json]` | Extract a JPEG frame at POSITION seconds |
 | `./clippiz encoders` | Show gsr codecs and available encoder choices |
 | `./clippiz doctor` | Environment/config check with warnings and failures |
 | `./clippiz --version` | Print version |
