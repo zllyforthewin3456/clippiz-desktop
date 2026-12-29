@@ -279,6 +279,16 @@ class GalleryNonGuiTests(unittest.TestCase):
         path.write_text("{broken", encoding="utf-8")
         self.assertEqual(gallery.load_duration_cache(), {})
 
+    def test_thumbnail_cache_name_matches_clip_key(self) -> None:
+        from clippiz import clip_meta
+        clip = paths.CLIPS_DIR / "one.mp4"
+        clip.write_bytes(b"x" * 10)
+        item = gallery.scan_clips()[0]
+        name = clip_meta.thumbnail_cache_name(item.path, item.mtime_ns, item.size)
+        self.assertEqual(gallery.thumbnail_cache_path(item).name, name)
+        self.assertTrue(name.endswith(".jpg"))
+        self.assertEqual(len(name), 24)
+
     def test_prune_thumbnail_cache_removes_only_orphans(self) -> None:
         clip = paths.CLIPS_DIR / "one.mp4"
         clip.write_bytes(b"x" * 10)

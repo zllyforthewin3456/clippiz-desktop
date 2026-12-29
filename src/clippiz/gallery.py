@@ -34,7 +34,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trash, trim  # noqa: E402
-from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache  # noqa: E402
+from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache, thumbnail_cache_name  # noqa: E402
 from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
@@ -311,10 +311,7 @@ def filter_recent_clips(
 
 
 def thumbnail_cache_path(clip: Clip) -> Path:
-    digest = hashlib.sha1(
-        f"{clip.path}|{clip.mtime_ns}|{clip.size}".encode("utf-8", "replace")
-    ).hexdigest()[:20]
-    return paths.THUMB_DIR / f"{digest}.jpg"
+    return paths.THUMB_DIR / thumbnail_cache_name(clip.path, clip.mtime_ns, clip.size)
 
 
 def prune_thumbnail_cache(

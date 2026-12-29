@@ -1,6 +1,7 @@
 """Persistent clip metadata helpers shared by the gallery and CLI."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -115,3 +116,38 @@ def prune_duration_cache(valid_keys: set[tuple[str, int, int]]) -> int:
     for key in stale:
         cache.pop(key, None)
     return len(stale) if save_duration_cache(cache) else 0
+
+
+def thumbnail_cache_name(path: Path | str, mtime_ns: int, size: int) -> str:
+    """Stable JPEG cache basename for one clip version."""
+    digest = hashlib.sha1(
+        f"{path}|{int(mtime_ns)}|{int(size)}".encode("utf-8", "replace")
+    ).hexdigest()[:20]
+    return f"{digest}.jpg"
+
+
+def prune_thumbnail_cache(
+    valid_names: set[str], thumb_dir: Path | None = None
+) -> int:
+    """Delete orphan JPEG thumbnails from *thumb_dir*; return removed count."""
+    folder = Path(thumb_dir) if thumb_dir is not None else paths.THUMB_DIR
+    try:
+        if folder.is_symlink() or not folder.is_dir():
+            return 0
+        entries = list(folder.iterdir())
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        try:
+            if entry.name.startswith(".") or entry.suffix.lower() != ".jpg":
+                continue
+            if entry.name in valid_names:
+                continue
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            entry.unlink()
+            removed += 1
+        except OSError:
+            continue
+    return removed
