@@ -538,7 +538,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz logs [--which daemon|gui|gsr|all] [--lines N] [--json]` | Show recent log lines |
 | `./clippiz config list|get KEY|set KEY VALUE|reset|export|import|diff FILE [--json]` | Inspect, update, reset, compare or back up settings |
 | `./clippiz theme-status [--json]` | Show active theme name/app_name/colors/icon/background paths |
-| `./clippiz favorites [list|add CLIP|remove CLIP] [--json]` | Manage starred clips from the CLI |
+| `./clippiz favorites [list|add CLIP|remove CLIP|toggle CLIP] [--json]` | Manage starred clips from the CLI |
 | `./clippiz open-folder [--category NAME] [--print-only]` | Open the clips/category folder in the file manager |
 | `./clippiz play [CLIP] [--json]` | Play a clip (newest by default) in an external player |
 | `./clippiz clip-info [CLIP] [--hash] [--json]` | Show path, size, duration, category, favorite, resume time and optional SHA-256 |

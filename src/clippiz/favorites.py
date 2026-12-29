@@ -74,3 +74,16 @@ def prune_missing(keys: set[str], clips_dir: Path | None = None) -> set[str]:
         for key in keys
         if (root / key).is_file() and not (root / key).is_symlink()
     }
+
+
+def toggle_favorite(clip_path: Path, clips_dir: Path | None = None) -> tuple[bool, bool]:
+    """Toggle *clip_path* and save; returns (is_favorite, saved_ok)."""
+    key = clip_key(clip_path, clips_dir)
+    keys = load_favorites()
+    if key in keys:
+        keys.discard(key)
+        state = False
+    else:
+        keys.add(key)
+        state = True
+    return state, save_favorites(keys)
