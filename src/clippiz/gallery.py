@@ -1156,12 +1156,14 @@ class _ClipCard:
         play_box.append(play_icon)
         self.thumb_overlay.add_overlay(play_box)
 
+        self.category_color_key = ""
         if clip.category:
             category_badge = Gtk.Label(label=clip.category)
             category_badge.add_css_class("clip-category-badge")
             color_key, _icon_key = categories.category_style(
                 window._category_meta, clip.category
             )
+            self.category_color_key = color_key
             category_badge.add_css_class(f"cat-bg-{color_key}")
             category_badge.set_halign(Gtk.Align.START)
             category_badge.set_valign(Gtk.Align.START)
@@ -2651,6 +2653,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             except Exception:
                 scroll_value = 0.0
         previous_keys = set(self._cards_by_key)
+        reusable_cards = dict(self._cards_by_key)
         self._cards_by_key = {}
         self._section_headers = {}
         self._section_flows = {}
@@ -2746,9 +2749,28 @@ class GalleryWindow(Adw.ApplicationWindow):
             section.append(header)
 
             flow = self._make_clip_flow()
+            expected_color = color_key if category else ""
             for clip in group_clips:
                 key = clip.cache_key()
-                card = _ClipCard(self, clip)
+                reused = reusable_cards.pop(key, None)
+                if reused is not None and (
+                    reused.clip.category != clip.category
+                    or reused.category_color_key != expected_color
+                ):
+                    reused = None
+                if reused is not None:
+                    try:
+                        old_parent = reused.child.get_parent()
+                        if old_parent is not None:
+                            old_parent.remove(reused.child)
+                    except Exception:
+                        reused = None
+                if reused is not None:
+                    card = reused
+                    card.clip = clip
+                    card.set_selected(self._is_clip_selected(clip))
+                else:
+                    card = _ClipCard(self, clip)
                 self._cards_by_key[key] = card
                 cached = self._meta_cache.get(key)
                 if cached is None:
@@ -2763,11 +2785,13 @@ class GalleryWindow(Adw.ApplicationWindow):
                             thumb = None
                         cached = (known_duration, thumb)
                         self._meta_cache[key] = cached
+                is_reused = reused is not None
                 if cached is not None:
-                    card.set_meta(cached[0], cached[1])
+                    if not is_reused or card.picture is None:
+                        card.set_meta(cached[0], cached[1])
                     if cached[0] is None or cached[1] is None:
                         self._schedule_meta_job(clip, key)
-                else:
+                elif not is_reused or card.picture is None:
                     self._schedule_meta_job(clip, key)
                 flow.insert(card.child, -1)
                 if key in previous_keys:
@@ -2782,6 +2806,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._sections_box.append(section)
             self._section_headers[category] = header
             self._section_flows[category] = flow
+        self._sync_favorite_cards()
         if preserve_scroll and scroll_value > 0:
             GLib.idle_add(self._restore_scroll_position, scroll_value)
 

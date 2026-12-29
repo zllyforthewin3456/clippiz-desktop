@@ -388,6 +388,10 @@ def after_boot():
         if "latest" not in (win._stat_clip_box.get_tooltip_text() or "").lower():
             fail("latest capture stat card is not marked clickable")
         first_card = next(iter(win._cards_by_key.values()))
+        win._refresh_clips(force=True)
+        if next(iter(win._cards_by_key.values())) is not first_card:
+            fail("gallery refresh did not reuse existing clip cards")
+        first_card = next(iter(win._cards_by_key.values()))
         print("card_width=", first_card.card.get_width(), flush=True)
         if first_card.card.get_width() > 340:
             fail("large source thumbnails should fit the compact grid card")
