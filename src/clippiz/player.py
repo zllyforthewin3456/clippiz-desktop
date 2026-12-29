@@ -1186,6 +1186,8 @@ class PlayerWindow(Adw.Window):
         self._update_fullscreen_ui()
         self._update_mute_ui()
         self._update_frame_save_ui()
+        self._update_loop_ui()
+        self._update_speed_ui()
         self._update_play_controls()
 
     def _update_frame_save_ui(self) -> None:
@@ -1197,7 +1199,13 @@ class PlayerWindow(Adw.Window):
         label = format_playback_speed(self._speed)
         self._speed_btn.set_label(label)
         self._speed_btn.set_tooltip_text(
-            f"Playback speed: {label} (click to cycle)"
+            f"Playback speed: {label}{self._shortcut_hint('speed_next')} (click to cycle)"
+        )
+
+    def _update_loop_ui(self) -> None:
+        self._loop_btn.set_tooltip_text(
+            ("Loop playback: on" if self._loop else "Loop playback: off")
+            + self._shortcut_hint("loop_toggle")
         )
 
     def _update_mute_ui(self) -> None:
@@ -1221,9 +1229,7 @@ class PlayerWindow(Adw.Window):
         new_loop = bool(button.get_active())
         changed = new_loop != self._loop
         self._loop = new_loop
-        self._loop_btn.set_tooltip_text(
-            "Loop playback: on" if self._loop else "Loop playback: off"
-        )
+        self._update_loop_ui()
         if changed:
             self._update_config(player_loop=self._loop)
 
@@ -2001,6 +2007,12 @@ class PlayerWindow(Adw.Window):
             return True
         if action == "save_frame":
             self._save_frame()
+            return True
+        if action == "speed_next":
+            self._cycle_speed()
+            return True
+        if action == "loop_toggle":
+            self._loop_btn.set_active(not self._loop_btn.get_active())
             return True
         if action == "jump_start":
             self._seek_to(0.0)

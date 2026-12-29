@@ -250,10 +250,14 @@ class PlayerProbeTests(unittest.TestCase):
         for action, expected in config.PLAYER_HOTKEY_DEFAULTS.items():
             self.assertEqual(defaults[f"player_hotkey_{action}"], expected)
         self.assertEqual(defaults["player_hotkey_save_frame"], "C")
+        self.assertEqual(defaults["player_hotkey_speed_next"], "S")
+        self.assertEqual(defaults["player_hotkey_loop_toggle"], "L")
         self.assertIn(
             ("save_frame", "Save current frame"),
             config.PLAYER_HOTKEY_ACTIONS,
         )
+        self.assertIn(("speed_next", "Cycle playback speed"), config.PLAYER_HOTKEY_ACTIONS)
+        self.assertIn(("loop_toggle", "Toggle loop playback"), config.PLAYER_HOTKEY_ACTIONS)
         self.assertEqual(config.validate_player_hotkey("space"), "Space")
         self.assertEqual(config.validate_player_hotkey("left"), "Left")
         self.assertEqual(config.validate_player_hotkey("p"), "P")
@@ -406,6 +410,10 @@ def check_initial():
             fail("loop should start off")
         if "Loop" not in (pw._loop_btn.get_tooltip_text() or ""):
             fail("loop tooltip missing")
+        if "(L)" not in (pw._loop_btn.get_tooltip_text() or ""):
+            fail("loop toggle shortcut missing from tooltip")
+        if "(S)" not in (pw._speed_btn.get_tooltip_text() or ""):
+            fail("speed cycle shortcut missing from tooltip")
         if "(C)" not in (pw._frame_save_btn.get_tooltip_text() or ""):
             fail("save-frame shortcut missing from tooltip")
         if pw._volume_scale.get_value() != 100:

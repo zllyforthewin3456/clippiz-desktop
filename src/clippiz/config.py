@@ -32,6 +32,8 @@ PLAYER_HOTKEY_ACTIONS = [
     ("mute", "Mute / Unmute"),
     ("fullscreen", "Fullscreen"),
     ("save_frame", "Save current frame"),
+    ("speed_next", "Cycle playback speed"),
+    ("loop_toggle", "Toggle loop playback"),
     ("jump_start", "Jump to start"),
     ("jump_end", "Jump to end"),
 ]
@@ -42,6 +44,8 @@ PLAYER_HOTKEY_DEFAULTS = {
     "mute": "M",
     "fullscreen": "F",
     "save_frame": "C",
+    "speed_next": "S",
+    "loop_toggle": "L",
     "jump_start": "Home",
     "jump_end": "End",
 }
