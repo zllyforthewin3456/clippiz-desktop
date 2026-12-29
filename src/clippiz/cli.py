@@ -1273,6 +1273,34 @@ def cmd_trash(args: argparse.Namespace) -> int:
     return 2
 
 
+def cmd_retention(args: argparse.Namespace) -> int:
+    cfg = config.load_config()
+    candidates = maintenance.preview_retention(cfg)
+    applied: list[Path] = []
+    if getattr(args, "apply", False):
+        applied = maintenance.enforce_retention(cfg)
+    payload = {
+        "retention_days": int(cfg.get("retention_days") or 0),
+        "max_clips": int(cfg.get("max_clips") or 0),
+        "would_delete": [str(path) for path in candidates],
+        "deleted": [str(path) for path in applied],
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2))
+    else:
+        print(
+            f"Policy: keep {payload['retention_days']} days, max {payload['max_clips']} clips"
+        )
+        for path in payload["deleted"]:
+            print(f"Deleted: {path}")
+        for path in payload["would_delete"]:
+            if path not in payload["deleted"]:
+                print(f"Would delete: {path}")
+        if not payload["would_delete"] and not payload["deleted"]:
+            print("No clips match retention rules")
+    return 0
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
     removed_temps = maintenance.cleanup_stale_temp_files()
@@ -1825,6 +1853,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_retention = sub.add_parser("retention", help="preview or apply clip retention rules")
+    p_retention.add_argument("--apply", action="store_true", help="actually delete matching clips")
+    p_retention.add_argument("--json", action="store_true", help="print JSON")
+
     p_pos = sub.add_parser("positions", help="list/clear saved player resume positions")
     pos_sub = p_pos.add_subparsers(dest="positions_action")
     p_list = pos_sub.add_parser("list", help="list resume positions")
@@ -1976,6 +2008,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "retention": cmd_retention,
         "positions": cmd_positions,
         "autostart": cmd_autostart,
         "export-catalog": cmd_export_catalog,

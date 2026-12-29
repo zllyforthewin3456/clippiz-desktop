@@ -60,13 +60,13 @@ def _iter_clips(clips_dir: Path) -> list[tuple[Path, float]]:
     return entries
 
 
-def enforce_retention(
+def preview_retention(
     cfg: Optional[dict] = None,
     clips_dir: Optional[Path] = None,
     *,
     now: Optional[float] = None,
 ) -> list[Path]:
-    """Delete clips beyond retention/max-clip limits. Returns deleted paths."""
+    """Return clips that retention/max-clip rules would delete (no deletion)."""
     cfg = cfg if cfg is not None else config.load_config()
     root = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
     try:
@@ -79,29 +79,34 @@ def enforce_retention(
         max_clips = 0
     if retention_days <= 0 and max_clips <= 0:
         return []
-
     entries = _iter_clips(root)
     if not entries:
         return []
     current = time.time() if now is None else float(now)
     to_delete: dict[str, Path] = {}
-
     if retention_days > 0:
         cutoff = current - retention_days * 86400
         for path, mtime in entries:
             if mtime < cutoff:
                 to_delete[str(path)] = path
-
     if max_clips > 0:
         remaining = [(p, m) for p, m in entries if str(p) not in to_delete]
         if len(remaining) > max_clips:
-            # Keep the newest max_clips files; delete the oldest remainder.
             remaining.sort(key=lambda item: (item[1], item[0].name.casefold()), reverse=True)
             for path, _mtime in remaining[max_clips:]:
                 to_delete[str(path)] = path
+    return sorted(to_delete.values(), key=lambda p: str(p))
 
+
+def enforce_retention(
+    cfg: Optional[dict] = None,
+    clips_dir: Optional[Path] = None,
+    *,
+    now: Optional[float] = None,
+) -> list[Path]:
+    """Delete clips beyond retention/max-clip limits. Returns deleted paths."""
     deleted: list[Path] = []
-    for path in sorted(to_delete.values(), key=lambda p: str(p)):
+    for path in preview_retention(cfg, clips_dir, now=now):
         try:
             if path.is_symlink() or not path.is_file():
                 continue

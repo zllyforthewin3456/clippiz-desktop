@@ -708,6 +708,32 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertFalse(entry.exists())
 
+    def test_retention_cli_previews_and_applies(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        old = clips / "old.mp4"
+        new = clips / "new.mp4"
+        for path, age in ((old, 10), (new, 1)):
+            path.write_bytes(b"x")
+            stamp = time.time() - age * 86400
+            os.utime(path, (stamp, stamp))
+        set_cfg = self.run_cli("config", "set", "retention_days", "5")
+        self.assertEqual(set_cfg.returncode, 0, set_cfg.stderr)
+        preview = self.run_cli("retention", "--json")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        payload = json.loads(preview.stdout)
+        self.assertEqual(payload["would_delete"], [str(old)])
+        self.assertEqual(payload["deleted"], [])
+        self.assertTrue(old.exists())
+        human = self.run_cli("retention")
+        self.assertIn("Would delete:", human.stdout)
+        apply = self.run_cli("retention", "--apply", "--json")
+        self.assertEqual(apply.returncode, 0, apply.stderr)
+        applied = json.loads(apply.stdout)
+        self.assertEqual(applied["deleted"], [str(old)])
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
+
     def test_cleanup_command_prunes_stale_state(self) -> None:
         import sys as _sys
         from pathlib import Path as _Path

@@ -524,6 +524,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
 | `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
+| `./clippiz retention [--apply] [--json]` | Dry-run or apply configured clip retention/max-count rules |
 | `./clippiz trash [list|restore ID|empty --yes] [--json]` | Manage reversibly deleted clips |
 | `./clippiz share CLIP [--json]` | Prepare a shareable MP4 path (converting non-MP4 into cache) |
 | `./clippiz export-catalog [FILE]` | Export a JSON catalog of clips, durations, favorites, stats and category styles |

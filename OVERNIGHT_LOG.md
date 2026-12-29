@@ -72,3 +72,4 @@
 70. Added `clippiz positions list|clear` commands with JSON output and explicit `--all --yes` confirmation for bulk resume-position cleanup.
 71. Added `clippiz export-catalog [FILE]` to dump a versioned JSON snapshot of clips, metadata, durations, favorites, stats and category styles.
 72. Added 30-day trash expiry pruning (`trash.prune_trash`) and wired it into `clippiz cleanup`.
+73. Added non-destructive `maintenance.preview_retention` and `clippiz retention [--apply] [--json]` to preview/apply retention and max-clip rules.
