@@ -347,6 +347,38 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertTrue(renamed.exists())
 
+    def test_merge_command_combines_two_clips(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        sources = []
+        for name in ("one.mp4", "two.mp4"):
+            path = clips / name
+            create = subprocess.run(
+                [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "testsrc=duration=0.4:size=160x90:rate=15",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    str(path),
+                ],
+                capture_output=True, text=True, timeout=30, check=False,
+            )
+            if create.returncode != 0:
+                self.skipTest("ffmpeg/libx264 not available")
+            sources.append(path)
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            res = self.run_cli("merge", str(sources[0]), str(sources[1]), "--json")
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(res.returncode, 0, res.stderr)
+        output = Path(json.loads(res.stdout)["path"])
+        self.assertEqual(output.name, "one-merged.mp4")
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 0)
+        too_few = self.run_cli("merge", str(sources[0]))
+        self.assertEqual(too_few.returncode, 1)
+
     def test_trim_command_creates_new_clip(self) -> None:
         clips = self.root / "clips"
         clips.mkdir(parents=True, exist_ok=True)

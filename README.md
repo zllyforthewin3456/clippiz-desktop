@@ -529,6 +529,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz move CLIP [CATEGORY] [--json]` | Move a clip into a category (omit category for Uncategorized) |
 | `./clippiz frame CLIP [POSITION] [--json]` | Extract a JPEG frame at POSITION seconds |
 | `./clippiz trim CLIP START END [--json]` | Create a trimmed MP4 clip from START..END seconds |
+| `./clippiz merge CLIP... [--output-dir DIR] [--json]` | Merge clips in order into a normalized MP4 |
 | `./clippiz encoders` | Show gsr codecs and available encoder choices |
 | `./clippiz doctor` | Environment/config check with warnings and failures |
 | `./clippiz --version` | Print version |

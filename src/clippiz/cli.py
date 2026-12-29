@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, desktop, frame, gsr, maintenance, niri, paths, player_state, safe_fs, share, trim
+from . import __version__, categories, client, config, desktop, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -618,6 +618,27 @@ def _resolve_play_target(raw: str | None) -> Path:
     if not clips:
         raise FileNotFoundError(f"No clips in {paths.CLIPS_DIR}")
     return clips[0]
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
+    sources: list[Path] = []
+    for raw in args.clips:
+        try:
+            sources.append(_resolve_play_target(raw))
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    out_dir = Path(args.output_dir).expanduser() if getattr(args, "output_dir", None) else None
+    try:
+        result = merge.merge_clips(sources, output_dir=out_dir)
+    except merge.MergeError as exc:
+        print(f"Could not merge clips: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"sources": [str(p) for p in sources], "path": str(result)}, indent=2))
+    else:
+        print(str(result))
+    return 0
 
 
 def cmd_trim(args: argparse.Namespace) -> int:
@@ -1234,6 +1255,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_trim.add_argument("end", type=float, help="end seconds")
     p_trim.add_argument("--json", action="store_true", help="print JSON")
 
+    p_merge = sub.add_parser("merge", help="merge two or more clips into one MP4")
+    p_merge.add_argument("clips", nargs="+", help="clips to merge in order")
+    p_merge.add_argument("--output-dir", default=None, help="destination folder")
+    p_merge.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1266,6 +1292,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "move": cmd_move,
         "frame": cmd_frame,
         "trim": cmd_trim,
+        "merge": cmd_merge,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }
