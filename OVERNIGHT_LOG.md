@@ -126,3 +126,4 @@
 124. Settings → About now has Diagnostics → Copy, copying version, recorder version, paths, theme name, hotkey and live capture state for support/debugging.
 125. Added `--mute` to `clippiz play` and audio-disable flags to the shared external player command builder for ffplay/mpv.
 126. `clippiz stats` now reports filesystem free/total bytes alongside library size for capacity monitoring.
+127. `clippiz doctor` now reports trash status with restorable clip count/size and warns when Trash is non-empty.

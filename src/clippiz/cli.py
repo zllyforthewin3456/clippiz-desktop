@@ -2219,6 +2219,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         + (f", {_fmt_size(int(usage['free_bytes']))} free" if usage.get("free_bytes", -1) >= 0 else ""),
     )
     try:
+        trash_entries = trash.list_trash()
+        if trash_entries:
+            trash_size = sum(int(item.get("size") or 0) for item in trash_entries)
+            warn(
+                "Trash",
+                f"{len(trash_entries)} restorable clip(s), {_fmt_size(trash_size)} "
+                "(expires after 30 days or run `clippiz trash empty --yes`)",
+            )
+        else:
+            ok("Trash", "empty")
+    except Exception as exc:
+        warn("Trash", str(exc))
+    try:
         storage_warning = maintenance.disk_space_warning(cfg)
         if storage_warning:
             warn("Disk space", storage_warning)

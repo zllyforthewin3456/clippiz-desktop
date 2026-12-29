@@ -996,6 +996,19 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(checks["Config backup"]["level"], "ok")
         self.assertIn("Library usage", checks)
         self.assertIn("1 clips", checks["Library usage"]["detail"])
+        self.assertIn("Trash", checks)
+        self.assertEqual(checks["Trash"]["level"], "ok")
+        trashed = self.root / "clips" / ".trash"
+        trashed.mkdir()
+        (trashed / "a.mp4").write_bytes(b"old")
+        (trashed / "manifest.json").write_text(
+            json.dumps([{"id": "a", "original": "a.mp4", "stored": "a.mp4", "deleted_at": 1.0, "size": 3}]),
+            encoding="utf-8",
+        )
+        res2 = self.run_cli("doctor", "--json")
+        checks2 = {item["label"]: item for item in json.loads(res2.stdout)["checks"]}
+        self.assertEqual(checks2["Trash"]["level"], "warn")
+        self.assertIn("1 restorable", checks2["Trash"]["detail"])
 
     def test_doctor_reports_theme_status(self) -> None:
         theme = self.root / "theme"
