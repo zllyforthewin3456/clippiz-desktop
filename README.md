@@ -236,7 +236,7 @@ library; no personal clips or app data are shown. Details are in
   everything changed in the current upgrade batch.
 - **Autostart in tray**: optional **Start Clippiz in tray on login** switch in
   Settings → About. It writes/removes an XDG autostart entry
-  (`~/.config/autostart/clippiz.desktop`) launching `clippiz gui --minimized`;
+  (`~/.config/autostart/clippiz-arch-desktops.desktop`) launching `clippiz gui --minimized`;
   it opens hidden in the tray with capture still stopped.
 - **Notification action**: the "Clip saved" desktop notification offers a
   default **Open clip** action (when the notification server supports actions).

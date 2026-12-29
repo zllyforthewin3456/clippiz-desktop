@@ -274,7 +274,7 @@ def cmd_save(args: argparse.Namespace) -> int:
                 latest = client.daemon_status(timeout=0.7)
                 if latest is not None:
                     status = latest
-                elif not notified_picker:
+                else:
                     # Daemon vanished while starting; surface a useful error.
                     return give_up("Capture service stopped while starting")
             clip = client.request("save", payload or None, timeout=200.0)
@@ -376,7 +376,7 @@ def cmd_reload(args: argparse.Namespace) -> int:
         print("Reloaded; restarting capture for changed: " + ", ".join(changed))
     else:
         print("Reloaded; nothing affecting capture changed.")
-    if result.get("hotkey_changed"):
+    if result.get("hotkey_file_updated"):
         print("Hotkey file updated: " + str(paths.NIRI_BINDS_FILE))
     return 0
 
@@ -2102,10 +2102,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / "
             f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '-')}"
         )
-    if session == "wayland" and not os.environ.get("XDG_CURRENT_DESKTOP"):
-        warn(
-            "Desktop session", "XDG_CURRENT_DESKTOP is missing; the portal may choose the wrong backend",
-        )
+    if session == "wayland":
+        missing_env = [
+            name
+            for name in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP")
+            if not os.environ.get(name)
+            and not (name == "WAYLAND_DISPLAY" and os.environ.get("WAYLAND_SOCKET"))
+        ]
+        if missing_env:
+            warn(
+                "Desktop session",
+                f"{' and '.join(missing_env)} missing; export them with "
+                "`dbus-update-activation-environment --systemd "
+                "WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`",
+            )
     elif not session:
         warn("Desktop session", "Run Clippiz from a Wayland or X11 desktop")
 

@@ -46,6 +46,7 @@ class SettingsWindow(Adw.Window):
         self._on_applied = on_applied
         self._cfg = config.load_config()
         self._on_niri = desktop.is_niri_session()
+        self._on_x11 = desktop.session_type() == "x11"
         self._applying = False
         self._closed = False
         self._custom_sound_file = ""
@@ -144,7 +145,7 @@ class SettingsWindow(Adw.Window):
             "With Portal capture you may need to pick a screen again."
         )
 
-        on_x11 = desktop.session_type() == "x11"
+        on_x11 = self._on_x11
         automatic = "First monitor" if on_x11 else "Portal picker"
         source_items: list[tuple[str, str]] = [("auto", f"Automatic ({automatic})")]
         if not on_x11:
@@ -1978,6 +1979,9 @@ class SettingsWindow(Adw.Window):
                 else:
                     subtitle = (
                         "Not granted — click Grant… and enter your own Linux "
+                        "account password (not root) to avoid recorder authentication prompts"
+                        if self._on_x11 else
+                        "Not granted — click Grant… and enter your own Linux "
                         "account password (not root); Portal picker needs none"
                     )
             show_grant = not granted
@@ -2623,7 +2627,7 @@ class SettingsWindow(Adw.Window):
                             "Settings saved — capture is stopped; start capture "
                             "to apply the capture changes."
                         )
-                    elif result.get("hotkey_changed"):
+                    elif result.get("hotkey_file_updated"):
                         info_msg = "Settings saved — hotkey updated."
                     else:
                         info_msg = "Settings saved."

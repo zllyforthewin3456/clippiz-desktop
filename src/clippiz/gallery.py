@@ -1713,21 +1713,29 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _update_cfg_dependent_ui(self) -> None:
         cfg = self._cfg
-        hotkey = str(cfg.get("hotkey") or "") if desktop.is_niri_session() else "Ctrl+S"
+        on_niri = desktop.is_niri_session()
+        hotkey = str(cfg.get("hotkey") or "") if on_niri else "Ctrl+S"
         buffer_seconds = int(cfg.get("buffer_seconds") or 0)
         self._hotkey_hint.set_label(hotkey)
-        self._hotkey_hint.set_tooltip_text(f"Save clip hotkey: {hotkey}")
+        self._hotkey_hint.set_tooltip_text(
+            f"Save clip hotkey: {hotkey}" if on_niri
+            else "Ctrl+S saves a clip while Clippiz is focused"
+        )
         self._save_btn.set_tooltip_text(
-            f"Save the last {buffer_seconds} seconds (hotkey: {hotkey})"
+            f"Save the last {buffer_seconds} seconds (hotkey: {hotkey})" if on_niri
+            else f"Save the last {buffer_seconds} seconds (click, or press Ctrl+S in this window)"
         )
         self._empty_page.set_description(
             f"Press {hotkey} or click Save Clip during a game to save the last "
-            f"{buffer_seconds} seconds. Saved clips show up here."
+            f"{buffer_seconds} seconds. Saved clips show up here." if on_niri else
+            f"Click Save Clip or press Ctrl+S in this window to save the last "
+            f"{buffer_seconds} seconds. Set up a global save shortcut in "
+            "Settings → Hotkey to save while a game is focused. Saved clips show up here."
         )
         if hasattr(self, "_empty_hint"):
             self._empty_hint.set_label(
                 f"Hotkey {hotkey} · Ctrl+S saves a clip from this window"
-                if desktop.is_niri_session() else
+                if on_niri else
                 "Ctrl+S saves here · Global shortcut setup in Settings → Hotkey"
             )
         self._refresh_stats()

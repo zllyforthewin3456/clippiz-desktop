@@ -258,6 +258,82 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue((gsr_source / "SOURCE.md").is_file())
         self.assertTrue((gsr_source / "arch" / "PKGBUILD").is_file())
 
+    def test_source_downloader_prefers_built_local_dist(self) -> None:
+        if not shutil.which("curl") and not shutil.which("wget"):
+            self.skipTest("curl or wget is required for the downloader test")
+        build = subprocess.run(
+            [str(PROJECT / "packaging" / "portable" / "build.sh")],
+            cwd=str(PROJECT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(build.returncode, 0, build.stderr + build.stdout)
+
+        checkout = self.root / "source checkout"
+        (checkout / "src" / "clippiz").mkdir(parents=True)
+        shutil.copy2(
+            PROJECT / "src" / "clippiz" / "__init__.py",
+            checkout / "src" / "clippiz" / "__init__.py",
+        )
+        source_script = checkout / "download.sh"
+        shutil.copy2(PROJECT / "download.sh", source_script)
+        source_script.chmod(0o755)
+        (checkout / "dist").symlink_to(self.dist, target_is_directory=True)
+
+        bin_dir = self.root / "downloader-bin"
+        bin_dir.mkdir()
+        git_marker = self.root / "git-was-called"
+        git_stub = bin_dir / "git"
+        git_stub.write_text(
+            f"#!/bin/sh\n: > {shlex.quote(str(git_marker))}\n"
+            "printf '%s\\n' https://github.com/example/private-clippiz\n",
+            encoding="utf-8",
+        )
+        git_stub.chmod(0o755)
+        for tool in ("curl", "wget"):
+            real = shutil.which(tool)
+            if not real:
+                continue
+            stub = bin_dir / tool
+            stub.write_text(
+                "#!/bin/sh\n"
+                "for arg in \"$@\"; do\n"
+                "  case \"$arg\" in https://*) exit 22 ;; esac\n"
+                "done\n"
+                f"exec {shlex.quote(real)} \"$@\"\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+
+        dest = self.root / "source-download"
+        env = {
+            **self.env,
+            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        }
+        for key in (
+            "CLIPPIZ_VERSION",
+            "CLIPPIZ_REPO",
+            "CLIPPIZ_DOWNLOAD_BASE_URL",
+            "CLIPPIZ_DOWNLOAD_DIR",
+        ):
+            env.pop(key, None)
+        result = subprocess.run(
+            [str(source_script), "--dir", str(dest)],
+            cwd=str(checkout),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue((dest / f"{self.bundle}.run").is_file())
+        self.assertTrue((dest / f"{self.bundle}.tar.gz").is_file())
+        self.assertIn("Source: file://", result.stdout)
+        self.assertFalse(git_marker.exists(), "local dist should not query git remote")
+
     def test_download_script_downloads_verifies_and_installs(self) -> None:
         if not shutil.which("curl") and not shutil.which("wget"):
             self.skipTest("curl or wget is required for the downloader test")

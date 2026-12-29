@@ -1071,12 +1071,16 @@ def tick():
                     return False
                 assert not win._hotkey_banner.get_visible()
                 assert win._hotkey_hint.get_label() == "Ctrl+S"
+                tooltip = win._save_btn.get_tooltip_text() or ""
+                assert "hotkey: Ctrl+S" not in tooltip
+                assert "Ctrl+S in this window" in tooltip
                 win._open_settings()
                 settings = win._settings_win
                 assert settings is not None
                 assert not settings._mode_row.get_visible()
                 assert not settings._hotkey_record_btn.get_mapped()
                 assert settings._source_items[0] == ("auto", "Automatic (First monitor)")
+                assert "Portal picker" not in (settings._kms_row.get_subtitle() or "")
                 settings.close()
                 print("stopped_on_open=", win._status_label.get_label(), flush=True)
                 win._on_retry()

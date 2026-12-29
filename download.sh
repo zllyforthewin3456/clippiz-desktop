@@ -21,7 +21,8 @@ Usage:
 
 Source options:
   --repo OWNER/REPO    GitHub repository to download from
-                       (env: CLIPPIZ_REPO; default: this script's repository)
+                       (env: CLIPPIZ_REPO; default: local ./dist when built,
+                       otherwise this script's repository)
   --base-url URL       Download from a release folder or static host instead
                        of GitHub (env: CLIPPIZ_DOWNLOAD_BASE_URL)
   --version VERSION    Release version (default: latest GitHub release, or
@@ -148,6 +149,8 @@ VERSION="${CLIPPIZ_VERSION:-}"
 VERSION_EXPLICIT=0
 [ -n "$VERSION" ] && VERSION_EXPLICIT=1
 REPO="${CLIPPIZ_REPO:-}"
+REPO_EXPLICIT=0
+[ -n "$REPO" ] && REPO_EXPLICIT=1
 BASE_URL="${CLIPPIZ_DOWNLOAD_BASE_URL:-}"
 DEST="${CLIPPIZ_DOWNLOAD_DIR:-}"
 WANT_INSTALLER=0
@@ -172,10 +175,12 @@ while [ $# -gt 0 ]; do
         --repo)
             [ $# -ge 2 ] || die "Missing value for $1"
             REPO="$2"
+            REPO_EXPLICIT=1
             shift 2
             ;;
         --repo=*)
             REPO="${1#*=}"
+            REPO_EXPLICIT=1
             shift
             ;;
         --base-url)
@@ -248,8 +253,28 @@ fi
 
 if [ -z "$REPO" ] && [ -n "$DEFAULT_REPO" ]; then
     REPO="$DEFAULT_REPO"
+    REPO_EXPLICIT=1
 fi
-if [ -z "$REPO" ]; then
+
+LOCAL_DIST=0
+if [ -z "$BASE_URL" ] && [ "$REPO_EXPLICIT" = 0 ]; then
+    candidate_version="${VERSION:-$(local_version 2>/dev/null || true)}"
+    candidate_version="${candidate_version#v}"
+    case "$candidate_version" in
+        ""|*[!0-9A-Za-z._+-]*) ;;
+        *)
+            candidate_bundle="clippiz-${candidate_version}-archlinux-x86_64"
+            if [ -f "$SCRIPT_DIR/dist/${candidate_bundle}.run" ] &&
+                [ -f "$SCRIPT_DIR/dist/${candidate_bundle}.tar.gz" ]; then
+                VERSION="$candidate_version"
+                LOCAL_DIST=1
+                BASE_URL="file://${SCRIPT_DIR}/dist"
+            fi
+            ;;
+    esac
+fi
+
+if [ -z "$REPO" ] && [ "$LOCAL_DIST" = 0 ]; then
     remote="$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
     if [ -n "$remote" ]; then
         REPO="$(repo_from_remote "$remote" 2>/dev/null || true)"

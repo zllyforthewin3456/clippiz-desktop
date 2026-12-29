@@ -1315,8 +1315,10 @@ class CaptureDaemon:
                     if path.exists():
                         break
                     time.sleep(0.1)
-            if save_window is not None or save_profile is not None or (
-                self.cfg.get("auto_categorize")
+            if desktop.is_niri_session() and (
+                save_window is not None
+                or save_profile is not None
+                or self.cfg.get("auto_categorize")
                 or self.cfg.get("clip_name_template")
             ):
                 try:
@@ -1371,12 +1373,21 @@ class CaptureDaemon:
 
     def reload(self) -> dict:
         new_cfg = config.load_config()
-        if desktop.is_niri_session():
+        on_niri = desktop.is_niri_session()
+        if on_niri:
             niri.write_binds(new_cfg["hotkey"])
         with self._state_lock:
             old_cfg = self.cfg
             self.cfg = new_cfg
-            changed = sorted(k for k in config.RESTART_KEYS if old_cfg.get(k) != new_cfg.get(k))
+            changed = sorted(
+                key
+                for key in config.RESTART_KEYS
+                if old_cfg.get(key) != new_cfg.get(key)
+                and not (
+                    key == "capture_source"
+                    and gsr.capture_source(old_cfg) == gsr.capture_source(new_cfg)
+                )
+            )
             hotkey_changed = old_cfg.get("hotkey") != new_cfg.get("hotkey")
             stopped = self._state == "stopped"
             if stopped or (not changed and self._active_profile is None):
@@ -1384,6 +1395,7 @@ class CaptureDaemon:
         result = {
             "changed": changed,
             "hotkey_changed": hotkey_changed,
+            "hotkey_file_updated": bool(on_niri and hotkey_changed),
             "restarted": False,
             "stopped": stopped,
         }

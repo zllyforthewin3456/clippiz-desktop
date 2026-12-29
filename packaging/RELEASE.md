@@ -91,6 +91,6 @@ download.
 
 ## Arch / AUR package
 
-Arch packaging files live in `packaging/aur/` (`clippiz-git` PKGBUILD, launcher
+Arch packaging files live in `packaging/aur/` (`clippiz-arch-desktops-git` PKGBUILD, launcher
 wrapper and desktop entry). See `packaging/aur/README.md`; for a stable AUR
 release pin the next tagged source tarball and checksum there.

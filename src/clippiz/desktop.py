@@ -22,6 +22,10 @@ def session_type() -> str:
         return declared
     if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET"):
         return "wayland"
+    desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+    if "niri" in desktops or os.environ.get("NIRI_SOCKET"):
+        # niri is Wayland-only; DISPLAY may just be its Xwayland socket.
+        return "wayland"
     if os.environ.get("DISPLAY"):
         return "x11"
     return ""
