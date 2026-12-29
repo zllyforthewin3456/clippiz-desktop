@@ -58,3 +58,4 @@
 56. `clippiz clips --json` now includes each clip’s `favorite` flag alongside its cached duration.
 57. Added `clippiz favorites` subcommands (`list`, `add CLIP`, `remove CLIP`) using the same favorite markers and pruning as the gallery.
 58. `clippiz cleanup` now also prunes stale favorite markers and duration-cache entries for deleted/renamed clips.
+59. Added `clippiz open-folder [--category NAME] [--print-only] [--json]` to open the clips root or a category folder safely.

@@ -382,6 +382,22 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(listed("--limit", "2"), ["Beta.mkv", "Clutch.webm"])
         self.assertEqual(listed("--category", "Missing"), [])
 
+    def test_open_folder_command_prints_and_validates_category(self) -> None:
+        opener = self.stub_bin / "xdg-open"
+        opener.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        opener.chmod(0o755)
+        clips = self.root / "clips" / "Funny"
+        clips.mkdir(parents=True, exist_ok=True)
+        res = self.run_cli("open-folder", "--category", "Funny", "--print-only", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["path"], str(clips))
+        self.assertTrue(payload["command"][0].endswith("xdg-open"))
+        bad = self.run_cli("open-folder", "--category", "../bad", "--print-only")
+        self.assertEqual(bad.returncode, 2)
+        missing = self.run_cli("open-folder", "--category", "Missing", "--print-only")
+        self.assertEqual(missing.returncode, 1)
+
     def test_import_command_copies_clips_and_reports_errors(self) -> None:
         clips_dir = self.root / "clips"
         (clips_dir / "Funny").mkdir(parents=True, exist_ok=True)

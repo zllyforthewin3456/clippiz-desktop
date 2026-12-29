@@ -695,6 +695,46 @@ def cmd_favorites(args: argparse.Namespace) -> int:
     return 2
 
 
+def cmd_open_folder(args: argparse.Namespace) -> int:
+    category = getattr(args, "category", None)
+    if category is not None:
+        try:
+            category = categories.validate_category_name(category)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        folder = paths.CLIPS_DIR / category
+        if folder.is_symlink() or not folder.is_dir():
+            print(f"Category '{category}' does not exist", file=sys.stderr)
+            return 1
+    else:
+        folder = paths.CLIPS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    opener = shutil.which("xdg-open")
+    if not opener:
+        print("xdg-open is not installed", file=sys.stderr)
+        return 1
+    command = [opener, str(folder)]
+    if getattr(args, "json", False):
+        print(json.dumps({"path": str(folder), "command": command}, indent=2))
+    else:
+        print(str(folder))
+    if not getattr(args, "print_only", False):
+        try:
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            print(f"Could not open folder: {exc}", file=sys.stderr)
+            return 1
+    return 0
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     action = getattr(args, "settings_action", None) or "get"
     cfg = config.load_config()
@@ -1541,6 +1581,11 @@ def build_parser() -> argparse.ArgumentParser:
         f_cmd.add_argument("clip")
         f_cmd.add_argument("--json", action="store_true", help="print JSON")
 
+    p_open = sub.add_parser("open-folder", help="open the clips folder in the file manager")
+    p_open.add_argument("--category", default=None, help="open a category subfolder")
+    p_open.add_argument("--print-only", action="store_true", help="print path without opening")
+    p_open.add_argument("--json", action="store_true", help="print JSON")
+
     p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
     p_play.add_argument("--json", action="store_true", help="print JSON")
@@ -1622,6 +1667,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "restore-config": cmd_restore_config,
         "config": cmd_config,
         "favorites": cmd_favorites,
+        "open-folder": cmd_open_folder,
         "play": cmd_play,
         "rename": cmd_rename,
         "move": cmd_move,
