@@ -13,19 +13,59 @@ from typing import Any, Optional
 from . import paths
 
 
+def format_size(num: int) -> str:
+    value = float(max(0, int(num)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{num} B"
+
+
 def probe_duration(path: Path) -> Optional[float]:
-    """Return media duration in seconds via ffprobe, or None."""
+    """Return container duration, falling back to the first video stream."""
+    return probe_clip_timing(path)[0]
+
+
+def parse_frame_rate(value: Any) -> float:
+    """Parse an ffprobe frame rate, including values like 30000/1001."""
+    try:
+        if isinstance(value, str) and "/" in value:
+            numerator, denominator = value.split("/", 1)
+            rate = float(numerator) / float(denominator)
+        elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            rate = float(value)
+        else:
+            return 0.0
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        return 0.0
+    return rate if math.isfinite(rate) and rate > 0 else 0.0
+
+
+def format_fps(fps: float) -> str:
+    if not math.isfinite(fps) or fps <= 0:
+        return ""
+    rounded = round(fps)
+    if abs(fps - rounded) < 0.02:
+        return str(int(rounded))
+    return f"{fps:.3f}".rstrip("0").rstrip(".")
+
+
+def probe_clip_timing(path: Path) -> tuple[Optional[float], float]:
+    """Return duration and nominal fps in one lightweight ffprobe call."""
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
-        return None
+        return None, 0.0
     cmd = [
         ffprobe,
         "-v",
         "error",
+        "-select_streams",
+        "v:0",
         "-show_entries",
-        "format=duration",
+        "format=duration:stream=duration,avg_frame_rate,r_frame_rate",
         "-of",
-        "default=noprint_wrappers=1:nokey=1",
+        "json",
         str(path),
     ]
     try:
@@ -37,104 +77,27 @@ def probe_duration(path: Path) -> Optional[float]:
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return None
-    for line in (result.stdout or "").splitlines():
+        return None, 0.0
+    if result.returncode != 0:
+        return None, 0.0
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, 0.0
+    streams = data.get("streams", [])
+    stream = streams[0] if streams else {}
+    fps = parse_frame_rate(stream.get("avg_frame_rate")) or parse_frame_rate(
+        stream.get("r_frame_rate")
+    )
+    for entry in (data.get("format", {}), stream):
         try:
-            value = float(line.strip())
-        except ValueError:
+            value = float(entry.get("duration"))
+        except (TypeError, ValueError):
             continue
         if math.isfinite(value) and value > 0:
-            return value
-    return None
+            return value, fps
+    return None, fps
 
-
-def _parse_probe_rate(value: Any) -> float:
-    """Parse an ffprobe rational/integer frame-rate value."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        rate = float(value)
-        return rate if math.isfinite(rate) and rate > 0 else 0.0
-    if not isinstance(value, str):
-        return 0.0
-    raw = value.strip()
-    if not raw:
-        return 0.0
-    try:
-        if "/" in raw:
-            num, den = raw.split("/", 1)
-            numerator = float(num)
-            denominator = float(den)
-            rate = numerator / denominator if denominator else 0.0
-        else:
-            rate = float(raw)
-    except (TypeError, ValueError, ZeroDivisionError):
-        return 0.0
-    return rate if math.isfinite(rate) and rate > 0 else 0.0
-
-
-def probe_clip_info(path: Path) -> dict[str, Any]:
-    """Return best-effort duration, resolution and frame rate for a clip."""
-    result: dict[str, Any] = {"duration": None, "width": 0, "height": 0, "fps": 0.0}
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
-        return result
-    cmd = [
-        ffprobe,
-        "-v",
-        "error",
-        "-show_entries",
-        "stream=codec_type,width,height,duration,avg_frame_rate,r_frame_rate:format=duration",
-        "-of",
-        "json",
-        str(path),
-    ]
-    try:
-        outcome = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=15, check=False
-        )
-    except (OSError, subprocess.SubprocessError):
-        return result
-    if outcome.returncode != 0:
-        return result
-    try:
-        data = json.loads(outcome.stdout or "{}")
-    except json.JSONDecodeError:
-        return result
-    width = height = 0
-    fps = 0.0
-    stream_duration = 0.0
-    for stream in data.get("streams") or []:
-        if not isinstance(stream, dict) or stream.get("codec_type") != "video":
-            continue
-        try:
-            width = int(stream.get("width") or 0)
-            height = int(stream.get("height") or 0)
-        except (TypeError, ValueError):
-            width = height = 0
-        fps = _parse_probe_rate(stream.get("avg_frame_rate"))
-        if fps <= 0:
-            fps = _parse_probe_rate(stream.get("r_frame_rate"))
-        try:
-            stream_duration = max(
-                stream_duration, float(stream.get("duration") or 0.0)
-            )
-        except (TypeError, ValueError):
-            pass
-        if width > 0 and height > 0:
-            break
-    duration = 0.0
-    try:
-        raw_duration = float((data.get("format") or {}).get("duration") or 0.0)
-        if math.isfinite(raw_duration) and raw_duration > 0:
-            duration = raw_duration
-    except (TypeError, ValueError):
-        pass
-    if duration <= 0 and math.isfinite(stream_duration) and stream_duration > 0:
-        duration = stream_duration
-    result["duration"] = duration if duration > 0 else None
-    result["width"] = max(0, width)
-    result["height"] = max(0, height)
-    result["fps"] = fps if math.isfinite(fps) and fps > 0 else 0.0
-    return result
 
 def generate_thumbnail(
     clip_path: Path, dest: Path, duration: Optional[float] = None

@@ -12,20 +12,22 @@ plain Clippiz symbol is shown.  Clicking the icon opens the gallery.
 from __future__ import annotations
 
 import logging
-import math
 import os
 import threading
+from pathlib import Path
 from typing import Any, Callable, Optional
 
-import cairo
 import gi
 
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 
-from gi.repository import Gio, GLib  # noqa: E402
+from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402
 
 log = logging.getLogger("clippiz.tray")
+
+_ASSETS = Path(__file__).resolve().parent / "assets"
 
 IFACE = "org.kde.StatusNotifierItem"
 OBJECT_PATH = "/StatusNotifierItem"
@@ -159,87 +161,32 @@ _MENU_XML = """
 """
 
 
-def _rounded_rect(cr: Any, x: float, y: float, width: float, height: float, radius: float) -> None:
-    cr.new_sub_path()
-    cr.arc(x + width - radius, y + radius, radius, -math.pi / 2.0, 0.0)
-    cr.arc(x + width - radius, y + height - radius, radius, 0.0, math.pi / 2.0)
-    cr.arc(x + radius, y + height - radius, radius, math.pi / 2.0, math.pi)
-    cr.arc(x + radius, y + radius, radius, math.pi, 3.0 * math.pi / 2.0)
-    cr.close_path()
-
-
 def _render_pixmap(size: int, recording: bool) -> bytes:
     """Render a tray icon at *size* and return big-endian ARGB32 bytes."""
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
-    cr = cairo.Context(surface)
-    scale = size / 64.0
-    cr.scale(scale, scale)
-
-    # App symbol: rounded dark tile.
-    gradient = cairo.LinearGradient(0.0, 0.0, 64.0, 64.0)
-    gradient.add_color_stop_rgb(0.0, 0.188, 0.204, 0.310)
-    gradient.add_color_stop_rgb(1.0, 0.059, 0.067, 0.118)
-    cr.set_source(gradient)
-    _rounded_rect(cr, 4.0, 4.0, 56.0, 56.0, 14.0)
-    cr.fill()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
-    cr.set_line_width(1.6)
-    _rounded_rect(cr, 4.8, 4.8, 54.4, 54.4, 13.2)
-    cr.stroke()
-
-    # Ring and play glyph.
-    gold = cairo.LinearGradient(0.0, 12.0, 0.0, 48.0)
-    gold.add_color_stop_rgb(0.0, 1.0, 0.820, 0.400)
-    gold.add_color_stop_rgb(1.0, 0.957, 0.467, 0.231)
-    cr.set_source(gold)
-    cr.arc(32.0, 29.0, 18.5, 0.0, 2.0 * math.pi)
-    cr.fill()
-    cr.set_source_rgb(0.082, 0.094, 0.141)
-    cr.arc(32.0, 29.0, 13.0, 0.0, 2.0 * math.pi)
-    cr.fill()
-    cr.set_source_rgb(1.0, 1.0, 1.0)
-    cr.set_line_width(2.2)
-    cr.set_line_join(cairo.LINE_JOIN_ROUND)
-    cr.move_to(27.0, 20.5)
-    cr.line_to(42.0, 29.0)
-    cr.line_to(27.0, 37.5)
-    cr.close_path()
-    cr.fill_preserve()
-    cr.stroke()
-
+    icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+        str(_ASSETS / "clippiz.svg"), size, size, True
+    ).add_alpha(False, 0, 0, 0)
     if recording:
-        # Green recording dot with a dark cut-out border, bottom-right.
-        cr.set_source_rgb(0.043, 0.051, 0.071)
-        cr.arc(51.0, 51.0, 12.0, 0.0, 2.0 * math.pi)
-        cr.fill()
-        cr.set_source_rgb(0.180, 0.761, 0.494)
-        cr.arc(51.0, 51.0, 9.0, 0.0, 2.0 * math.pi)
-        cr.fill()
+        badge = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            str(_ASSETS / "tray-recording-badge.svg"), size, size, True
+        )
+        badge.composite(
+            icon, 0, 0, size, size, 0, 0, 1, 1, GdkPixbuf.InterpType.NEAREST, 255
+        )
 
-    surface.flush()
-    stride = surface.get_stride()
-    raw = bytes(surface.get_data())
+    pixels = icon.get_pixels()
+    stride = icon.get_rowstride()
     out = bytearray(size * size * 4)
-    idx = 0
+    # Convert Pixbuf's straight RGBA to the tray protocol's straight ARGB.
     for y in range(size):
-        row = y * stride
-        for x in range(size):
-            p = row + x * 4
-            b = raw[p]
-            g = raw[p + 1]
-            r = raw[p + 2]
-            a = raw[p + 3]
-            if a and a != 255:
-                # Cairo uses premultiplied alpha; SNI wants straight ARGB32.
-                r = min(255, (r * 255 + a // 2) // a)
-                g = min(255, (g * 255 + a // 2) // a)
-                b = min(255, (b * 255 + a // 2) // a)
-            # Network byte order ARGB32 -> A, R, G, B bytes.
-            out[idx] = a
-            out[idx + 1] = r
-            out[idx + 2] = g
-            out[idx + 3] = b
-            idx += 4
+        start = y * stride
+        rgba = pixels[start : start + size * 4]
+        start = y * size * 4
+        end = start + size * 4
+        out[start:end:4] = rgba[3::4]
+        out[start + 1 : end : 4] = rgba[0::4]
+        out[start + 2 : end : 4] = rgba[1::4]
+        out[start + 3 : end : 4] = rgba[2::4]
     return bytes(out)
 
 

@@ -392,8 +392,8 @@ def after_boot():
         assert win._clip_count_label.get_label() == "1 clip"
         if win._stat_buffer_val.get_label() == "—":
             fail("replay buffer stat card did not update")
-        if win._stat_hotkey_val.get_label() != config.DEFAULTS["hotkey"]:
-            fail("hotkey stat card did not update")
+        if win._hotkey_hint.get_label() != config.DEFAULTS["hotkey"]:
+            fail("recorder rail did not show the save shortcut")
         if win._stat_library_val.get_label() != "1 clip":
             fail("library stat card count wrong: " + win._stat_library_val.get_label())
         if not win._folder_btn.get_visible():
@@ -408,11 +408,25 @@ def after_boot():
         print("card_width=", first_card.card.get_width(), flush=True)
         if first_card.card.get_width() > 340:
             fail("large source thumbnails should fit the compact grid card")
-        assert first_card.revealer.get_reveal_child()
-        assert first_card.revealer.get_transition_duration() == 220
         assert first_card.picture is not None
-        if first_card.picture.get_opacity() < 0.98:
-            fail("thumbnail fade-in should complete after the card appears")
+        assert first_card.badge.get_label() == "0:02 · 30 fps"
+        win._view_mode.set_selected(1)
+        assert tuple(first_card.thumb_overlay.get_size_request()) == (176, 99)
+        win._view_mode.set_selected(0)
+        assert win._rail.get_next_sibling() is win._stack.get_parent()
+        menu_button = first_card.menu_button
+        assert menu_button.get_parent().has_css_class("clip-body")
+        assert menu_button.grab_focus(), "card actions should be keyboard focusable"
+        assert menu_button.has_focus()
+        assert win._context_popover is None, "focus alone should not open the menu"
+        menu_button.emit("clicked")
+        popover = win._context_popover
+        assert popover is not None and popover.get_parent() is menu_button
+        assert popover.get_child().get_orientation().value_nick == "vertical"
+        assert {"Trim clip…", "Rename…", "Delete…", "Open in folder"} <= {
+            item.get_label() for item in popover.get_child()
+        }
+        popover.popdown()
         # Search filters the grid and shows an empty state; clearing restores it.
         win._search_entry.set_text("no-such-clip")
         win._on_search_changed(win._search_entry)
@@ -444,7 +458,7 @@ def after_boot():
         if len(win._selected_paths) != 1 or not win._selection_bar.get_reveal_child():
             fail("select-all-visible did not select clips")
         win._handle_escape()
-        if win._selected_paths or win._selection_bar.get_reveal_child():
+        if win._selected_paths or win._selection_bar.get_visible():
             fail("clear-selection action did not clear clips")
         # Multi-select toggle, batch favorite, and clear.
         first_card = next(iter(win._cards_by_key.values()))

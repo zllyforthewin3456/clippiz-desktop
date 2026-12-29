@@ -14,10 +14,10 @@ Choose one of these downloads:
 ## Download helper (recommended)
 
 From the project's GitHub Releases page
-(<https://github.com/zllyforthewin3456/clippiz/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
 
 ```bash
-curl -fsSLO https://github.com/zllyforthewin3456/clippiz/releases/latest/download/download.sh
+curl -fsSLO https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
 chmod +x download.sh
 ./download.sh
 ./download.sh --install   # optional: run the verified installer

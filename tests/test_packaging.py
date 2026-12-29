@@ -118,10 +118,13 @@ class PackagingTests(unittest.TestCase):
             / "clippiz.svg"
         )
         self.assertTrue(desktop.is_file())
-        self.assertTrue(icon.is_file())
+        self.assertEqual(
+            icon.read_bytes(),
+            (install_dir / "src" / "clippiz" / "assets" / "clippiz.svg").read_bytes(),
+        )
         desktop_text = desktop.read_text(encoding="utf-8")
         self.assertIn(f'Exec="{install_dir}/clippiz"', desktop_text)
-        self.assertIn("Icon=clippiz", desktop_text)
+        self.assertIn(f"Icon={install_dir}/clippiz.svg\n", desktop_text)
         if shutil.which("desktop-file-validate"):
             valid = subprocess.run(
                 ["desktop-file-validate", str(desktop)],

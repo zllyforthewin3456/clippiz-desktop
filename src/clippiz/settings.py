@@ -21,6 +21,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
 from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, player_state, sounds, theme, trash, window_capture  # noqa: E402
+from .media import format_size  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -32,15 +33,6 @@ def _log_setting_error(message: str) -> None:
             fh.write(f"{message}\n")
     except OSError:
         pass
-
-
-def _format_bytes(num: int) -> str:
-    value = float(max(0, int(num)))
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if value < 1024 or unit == "TB":
-            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    return f"{num} B"
 
 
 class SettingsWindow(Adw.Window):
@@ -84,6 +76,8 @@ class SettingsWindow(Adw.Window):
 
         theme.install_theme()
         self.add_css_class("app-window")
+        self.add_css_class("app-dialog")
+        self.add_css_class("settings-window")
         self.set_title(f"{theme.active_app_name()} Settings")
         self.set_default_size(1060, 760)
         self.set_size_request(760, 520)
@@ -123,6 +117,7 @@ class SettingsWindow(Adw.Window):
         header.set_title_widget(Gtk.Label(label="Settings"))
 
         self._cancel_btn = Gtk.Button(label="Cancel")
+        self._cancel_btn.add_css_class("flat")
         self._cancel_btn.connect("clicked", lambda *_: self.close())
         header_start = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header_start.set_valign(Gtk.Align.CENTER)
@@ -142,7 +137,7 @@ class SettingsWindow(Adw.Window):
 
         # -- Capture ------------------------------------------------------
         capture_group = Adw.PreferencesGroup()
-        capture_group.set_title("Capture")
+        capture_group.set_title("Recording")
         capture_group.set_description(
             "Changing capture or encoding settings restarts the replay buffer. "
             "With Portal capture you may need to pick a screen again."
@@ -162,9 +157,8 @@ class SettingsWindow(Adw.Window):
             source_items.append((current_source, current_source))
         self._source_items = source_items
 
-        self._source_row = Adw.ComboRow()
+        self._source_row = theme.inline_combo_row()
         self._source_row.set_title("Capture source")
-        self._source_row.set_use_subtitle(True)
         self._source_row.set_subtitle(
             "Portal asks you to pick a monitor or window; no extra permissions needed. "
             "Direct monitor capture may require CAP_SYS_ADMIN on gsr-kms-server."
@@ -177,9 +171,8 @@ class SettingsWindow(Adw.Window):
             ("fullscreen", "Full Screen"),
             ("window", "Specific App / Game"),
         ]
-        self._mode_row = Adw.ComboRow()
+        self._mode_row = theme.inline_combo_row()
         self._mode_row.set_title("Recording source")
-        self._mode_row.set_use_subtitle(True)
         self._mode_row.set_subtitle(
             "Record the selected monitor/source as configured below."
         )
@@ -189,9 +182,8 @@ class SettingsWindow(Adw.Window):
         self._mode_row.connect("notify::selected", self._on_mode_changed)
         capture_group.add(self._mode_row)
 
-        self._window_row = Adw.ComboRow()
+        self._window_row = theme.inline_combo_row()
         self._window_row.set_title("Application window")
-        self._window_row.set_use_subtitle(True)
         self._window_row.set_subtitle("Choose one running application window.")
         self._window_row.set_model(
             Gtk.StringList.new(["Select an application window…"])
@@ -218,12 +210,7 @@ class SettingsWindow(Adw.Window):
         )
         self._window_status_label.set_xalign(0.0)
         self._window_status_label.set_wrap(True)
-        self._window_status_label.set_margin_top(4)
-        self._window_status_label.set_margin_bottom(4)
-        self._window_status_label.set_margin_start(12)
-        self._window_status_label.set_margin_end(12)
         self._window_status_label.add_css_class("dim")
-        self._window_status_label.add_css_class("mono")
         self._window_status_row = Adw.PreferencesRow()
         self._window_status_row.set_activatable(False)
         self._window_status_row.set_selectable(False)
@@ -303,9 +290,8 @@ class SettingsWindow(Adw.Window):
                 label += " — not reported by gsr --info"
             encoder_labels.append(label)
 
-        self._encoder_row = Adw.ComboRow()
+        self._encoder_row = theme.inline_combo_row()
         self._encoder_row.set_title("Video encoder")
-        self._encoder_row.set_use_subtitle(True)
         self._encoder_row.set_subtitle(
             "GPU H.264 is a safe default on AMD; CPU H.264 works without GPU encode."
         )
@@ -313,7 +299,7 @@ class SettingsWindow(Adw.Window):
         self._encoder_row.connect("notify::selected", self._on_encoder_changed)
         encoding_group.add(self._encoder_row)
 
-        self._quality_row = Adw.ComboRow()
+        self._quality_row = theme.inline_combo_row()
         self._quality_row.set_title("Quality (auto rate control)")
         self._quality_row.set_model(
             Gtk.StringList.new(
@@ -322,7 +308,7 @@ class SettingsWindow(Adw.Window):
         )
         encoding_group.add(self._quality_row)
 
-        self._rate_row = Adw.ComboRow()
+        self._rate_row = theme.inline_combo_row()
         self._rate_row.set_title("Rate control")
         self._rate_row.set_model(
             Gtk.StringList.new(["Auto — constant quality", "CBR — constant bitrate"])
@@ -368,9 +354,8 @@ class SettingsWindow(Adw.Window):
             "output",
             str(self._cfg.get("audio_output_device") or "default_output"),
         )
-        self._audio_output_device_row = Adw.ComboRow()
+        self._audio_output_device_row = theme.inline_combo_row()
         self._audio_output_device_row.set_title("Desktop audio device")
-        self._audio_output_device_row.set_use_subtitle(True)
         self._audio_output_device_row.set_subtitle(
             "Default follows the system output; monitor sources are listed too."
         )
@@ -384,9 +369,8 @@ class SettingsWindow(Adw.Window):
             "input",
             str(self._cfg.get("audio_input_device") or "default_input"),
         )
-        self._audio_input_device_row = Adw.ComboRow()
+        self._audio_input_device_row = theme.inline_combo_row()
         self._audio_input_device_row.set_title("Microphone device")
-        self._audio_input_device_row.set_use_subtitle(True)
         self._audio_input_device_row.set_subtitle(
             "Default follows the system input; or pick a specific microphone."
         )
@@ -402,7 +386,7 @@ class SettingsWindow(Adw.Window):
             "Play a short sound after every successful clip save. Changes "
             "apply to the next clip save (GUI, CLI or niri hotkey)."
         )
-        self._sound_row = Adw.ComboRow()
+        self._sound_row = theme.inline_combo_row()
         self._sound_row.set_title("Clip saved sound")
         self._sound_row.set_subtitle("Played each time a clip is saved.")
         self._sound_row.set_model(
@@ -444,15 +428,16 @@ class SettingsWindow(Adw.Window):
 
         # -- Hotkey -------------------------------------------------------
         hotkey_group = Adw.PreferencesGroup()
-        hotkey_group.set_title("Hotkey")
+        hotkey_group.set_title("Hotkeys")
         hotkey_group.set_description(
             "Click Record and press your shortcut — no niri config editing "
             "needed. Clippiz writes the binding and enables its include line "
             "automatically when you click Apply."
         )
-        self._hotkey_row = Adw.EntryRow()
-        self._hotkey_row.set_title("Save clip shortcut")
-        self._hotkey_row.set_show_apply_button(False)
+        shortcut_row, self._hotkey_row = theme.inline_entry_row("Save clip shortcut")
+        self._hotkey_row.add_css_class("hotkey-chip")
+        self._hotkey_row.set_width_chars(14)
+        self._hotkey_row.set_max_width_chars(18)
         self._hotkey_row.connect("notify::text", self._on_hotkey_changed)
         self._hotkey_record_btn = Gtk.Button(label="Record…")
         self._hotkey_record_btn.set_valign(Gtk.Align.CENTER)
@@ -463,18 +448,13 @@ class SettingsWindow(Adw.Window):
         self._hotkey_record_btn.connect(
             "clicked", lambda *_: self._open_hotkey_recorder()
         )
-        self._hotkey_row.add_suffix(self._hotkey_record_btn)
-        hotkey_group.add(self._hotkey_row)
+        shortcut_row.add_suffix(self._hotkey_record_btn)
+        hotkey_group.add(shortcut_row)
 
         self._hotkey_status_label = Gtk.Label(label="")
         self._hotkey_status_label.set_xalign(0.0)
         self._hotkey_status_label.set_wrap(True)
-        self._hotkey_status_label.set_margin_top(4)
-        self._hotkey_status_label.set_margin_bottom(4)
-        self._hotkey_status_label.set_margin_start(12)
-        self._hotkey_status_label.set_margin_end(12)
         self._hotkey_status_label.add_css_class("dim")
-        self._hotkey_status_label.add_css_class("mono")
         status_row = Adw.PreferencesRow()
         status_row.set_activatable(False)
         status_row.set_selectable(False)
@@ -486,6 +466,7 @@ class SettingsWindow(Adw.Window):
         include_row.set_title("Automatic niri setup")
         include_row.set_subtitle(niri.include_line())
         include_row.set_subtitle_selectable(True)
+        include_row.set_subtitle_lines(1)
         include_row.set_tooltip_text(niri.include_line())
         include_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         include_buttons.set_valign(Gtk.Align.CENTER)
@@ -512,6 +493,8 @@ class SettingsWindow(Adw.Window):
         binds_row.set_title("Generated binds file")
         binds_row.set_subtitle(str(paths.NIRI_BINDS_FILE))
         binds_row.set_subtitle_selectable(True)
+        binds_row.set_subtitle_lines(1)
+        binds_row.set_tooltip_text(str(paths.NIRI_BINDS_FILE))
         hotkey_group.add(binds_row)
 
         # -- Built-in player shortcuts -----------------------------------
@@ -540,7 +523,8 @@ class SettingsWindow(Adw.Window):
         ]
         self._player_hotkey_rows: dict[str, Adw.ComboRow] = {}
         for action, action_label in config.PLAYER_HOTKEY_ACTIONS:
-            row = Adw.ComboRow()
+            row = theme.inline_combo_row(10)
+            row.add_css_class("hotkey-choice")
             row.set_title(action_label)
             row.set_model(Gtk.StringList.new(choice_labels))
             player_group.add(row)
@@ -561,10 +545,8 @@ class SettingsWindow(Adw.Window):
         )
         apps_group.add(self._auto_categorize_row)
 
-        self._name_template_row = Adw.EntryRow()
-        self._name_template_row.set_title("Clip filename template")
-        self._name_template_row.set_show_apply_button(False)
-        apps_group.add(self._name_template_row)
+        template_row, self._name_template_row = theme.inline_entry_row("Clip filename template")
+        apps_group.add(template_row)
 
         template_hint_label = Gtk.Label(
             label=(
@@ -575,10 +557,6 @@ class SettingsWindow(Adw.Window):
         )
         template_hint_label.set_xalign(0.0)
         template_hint_label.set_wrap(True)
-        template_hint_label.set_margin_top(4)
-        template_hint_label.set_margin_bottom(4)
-        template_hint_label.set_margin_start(12)
-        template_hint_label.set_margin_end(12)
         template_hint_label.add_css_class("dim")
         template_hint_row = Adw.PreferencesRow()
         template_hint_row.set_activatable(False)
@@ -634,6 +612,7 @@ class SettingsWindow(Adw.Window):
         output_group.add(folder_row)
 
         self._library_usage_row = Adw.ActionRow()
+        self._library_usage_row.add_css_class("mono-row")
         self._library_usage_row.set_title("Library usage")
         self._library_usage_row.set_subtitle("—")
         usage_refresh_btn = Gtk.Button(label="Refresh")
@@ -712,6 +691,7 @@ class SettingsWindow(Adw.Window):
         storage_group.add(self._clear_positions_row)
 
         self._trash_row = Adw.ActionRow()
+        self._trash_row.add_css_class("mono-row")
         self._trash_row.set_title("Trash")
         self._trash_row.set_subtitle("Trash is empty")
         trash_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -835,13 +815,10 @@ class SettingsWindow(Adw.Window):
             ("storage", "Storage", "folder-symbolic", (output_group, storage_group)),
             ("about", "About", "emblem-system-symbolic", (about_group,)),
         )
-        # Custom compact tab bar: Adw.ViewSwitcher truncates all labels to "…"
-        # when nine tabs compete for width.
         self._view_switcher = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=3
+            orientation=Gtk.Orientation.HORIZONTAL, homogeneous=True
         )
         self._view_switcher.add_css_class("clippiz-settings-tabs")
-        self._view_switcher.set_halign(Gtk.Align.CENTER)
         self._view_tab_buttons: dict[str, Gtk.ToggleButton] = {}
         self._syncing_tabs = False
         for name, title, icon_name, groups in sections:
@@ -851,19 +828,9 @@ class SettingsWindow(Adw.Window):
             for group in groups:
                 page.add(group)
             self._view_stack.add_titled_with_icon(page, name, title, icon_name)
-            button = Gtk.ToggleButton()
+            button = Gtk.ToggleButton(label=title)
             button.add_css_class("settings-tab")
             button.set_tooltip_text(title)
-            tab_icon = Gtk.Image.new_from_icon_name(icon_name)
-            tab_icon.set_pixel_size(15)
-            tab_label = Gtk.Label(label=title)
-            tab_label.set_width_chars(len(title))
-            tab_box = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=6
-            )
-            tab_box.append(tab_icon)
-            tab_box.append(tab_label)
-            button.set_child(tab_box)
             button.connect(
                 "toggled",
                 lambda btn, section=name: self._on_settings_tab_toggled(btn, section),
@@ -873,15 +840,9 @@ class SettingsWindow(Adw.Window):
         self._view_stack.set_visible_child_name("capture")
         self._view_stack.connect("notify::visible-child-name", self._sync_settings_tabs)
         self._sync_settings_tabs()
-        tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        tab_bar.set_halign(Gtk.Align.CENTER)
-        tab_bar.set_margin_top(6)
-        tab_bar.set_margin_bottom(4)
-        tab_bar.append(self._view_switcher)
-
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         content.append(self._error_banner)
-        content.append(tab_bar)
+        content.append(self._view_switcher)
         content.append(self._view_stack)
 
         self._toasts = Adw.ToastOverlay()
@@ -1000,6 +961,7 @@ class SettingsWindow(Adw.Window):
                 self._upgrades_dialog = None
         dialog = Adw.Window()
         dialog.add_css_class("app-window")
+        dialog.add_css_class("app-dialog")
         dialog.set_title("Clippiz Upgrades")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -1054,6 +1016,8 @@ class SettingsWindow(Adw.Window):
             page_increment=page,
         )
         row = Adw.SpinRow.new(adjustment, float(step), 0)
+        row.set_width_chars(7)
+        row.set_max_width_chars(7)
         row.set_title(title)
         row.set_subtitle(subtitle)
         return row
@@ -1268,6 +1232,7 @@ class SettingsWindow(Adw.Window):
 
         dialog = Adw.Window()
         dialog.add_css_class("app-window")
+        dialog.add_css_class("app-dialog")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
         dialog.set_title(
@@ -1303,29 +1268,22 @@ class SettingsWindow(Adw.Window):
             "Case-insensitive. App ID supports * wildcards; title matches "
             "part of the window title. At least one is required."
         )
-        name_entry = Adw.EntryRow()
-        name_entry.set_title("Profile name (optional)")
+        name_row, name_entry = theme.inline_entry_row("Profile name (optional)")
         name_entry.set_text(str(profile.get("name") or ""))
-        name_entry.set_show_apply_button(False)
-        match_group.add(name_entry)
+        match_group.add(name_row)
 
-        app_entry = Adw.EntryRow()
-        app_entry.set_title("App ID match (e.g. steam* or minecraft)")
+        app_row, app_entry = theme.inline_entry_row("App ID match")
+        app_entry.set_placeholder_text("e.g. steam* or minecraft")
         app_entry.set_text(str(profile.get("match_app_id") or ""))
-        app_entry.set_show_apply_button(False)
-        match_group.add(app_entry)
+        match_group.add(app_row)
 
-        title_entry = Adw.EntryRow()
-        title_entry.set_title("Window title contains")
+        title_row, title_entry = theme.inline_entry_row("Window title contains")
         title_entry.set_text(str(profile.get("match_title") or ""))
-        title_entry.set_show_apply_button(False)
-        match_group.add(title_entry)
+        match_group.add(title_row)
 
-        category_entry = Adw.EntryRow()
-        category_entry.set_title("Category override (optional)")
+        category_row, category_entry = theme.inline_entry_row("Category override (optional)")
         category_entry.set_text(str(profile.get("category") or ""))
-        category_entry.set_show_apply_button(False)
-        match_group.add(category_entry)
+        match_group.add(category_row)
         page.add(match_group)
 
         override_group = Adw.PreferencesGroup()
@@ -1370,7 +1328,7 @@ class SettingsWindow(Adw.Window):
         encoder_labels = ["Use global encoder"] + [
             choice["label"] for choice in config.ENCODER_CHOICES
         ]
-        encoder_row = Adw.ComboRow()
+        encoder_row = theme.inline_combo_row()
         encoder_row.set_title("Encoder override")
         encoder_row.set_subtitle("Also selects the H.264/HEVC/AV1 codec.")
         encoder_row.set_model(Gtk.StringList.new(encoder_labels))
@@ -1385,7 +1343,7 @@ class SettingsWindow(Adw.Window):
         encoder_row.set_selected(selected_encoder)
         override_group.add(encoder_row)
 
-        audio_output_row = Adw.ComboRow()
+        audio_output_row = theme.inline_combo_row()
         audio_output_row.set_title("Desktop audio override")
         audio_output_row.set_model(
             Gtk.StringList.new(["Use global setting", "On", "Off"])
@@ -1396,7 +1354,7 @@ class SettingsWindow(Adw.Window):
         )
         override_group.add(audio_output_row)
 
-        audio_mic_row = Adw.ComboRow()
+        audio_mic_row = theme.inline_combo_row()
         audio_mic_row.set_title("Microphone override")
         audio_mic_row.set_model(
             Gtk.StringList.new(["Use global setting", "On", "Off"])
@@ -1418,7 +1376,7 @@ class SettingsWindow(Adw.Window):
             output_device_choices.append(
                 (current_output_device, f"{current_output_device} (saved / custom)")
             )
-        output_device_row = Adw.ComboRow()
+        output_device_row = theme.inline_combo_row()
         output_device_row.set_title("Desktop audio device override")
         output_device_row.set_model(
             Gtk.StringList.new(
@@ -1448,7 +1406,7 @@ class SettingsWindow(Adw.Window):
             input_device_choices.append(
                 (current_input_device, f"{current_input_device} (saved / custom)")
             )
-        input_device_row = Adw.ComboRow()
+        input_device_row = theme.inline_combo_row()
         input_device_row.set_title("Microphone device override")
         input_device_row.set_model(
             Gtk.StringList.new([label for _cid, label in input_device_choices])
@@ -2211,6 +2169,7 @@ class SettingsWindow(Adw.Window):
                 self._hotkey_dialog = None
         dialog = Adw.Window()
         dialog.add_css_class("app-window")
+        dialog.add_css_class("app-dialog")
         dialog.set_title("Record save shortcut")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -2220,8 +2179,7 @@ class SettingsWindow(Adw.Window):
         cancel_btn = Gtk.Button(label="Cancel")
         cancel_btn.connect("clicked", lambda *_: dialog.close())
         header.pack_start(cancel_btn)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        body.set_halign(Gtk.Align.CENTER)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         body.set_valign(Gtk.Align.CENTER)
         body.set_hexpand(True)
         body.set_vexpand(True)
@@ -2230,11 +2188,13 @@ class SettingsWindow(Adw.Window):
         body.set_margin_start(16)
         body.set_margin_end(16)
         key_icon = Gtk.Image.new_from_icon_name("input-keyboard-symbolic")
-        key_icon.set_pixel_size(42)
-        body.append(key_icon)
-        title = Gtk.Label(label="Press your shortcut now")
-        title.add_css_class("title-2")
-        body.append(title)
+        key_icon.set_pixel_size(20)
+        prompt = Gtk.Box(spacing=8)
+        prompt.append(key_icon)
+        title = Gtk.Label(label="Press your shortcut now", xalign=0.0)
+        title.add_css_class("title-3")
+        prompt.append(title)
+        body.append(prompt)
         hint = Gtk.Label(
             label=(
                 "Include at least one modifier (Mod, Ctrl, Alt or Shift) plus a key. "
@@ -2242,12 +2202,12 @@ class SettingsWindow(Adw.Window):
             )
         )
         hint.set_wrap(True)
-        hint.set_justify(Gtk.Justification.CENTER)
+        hint.set_xalign(0.0)
         hint.add_css_class("dim")
         body.append(hint)
-        preview = Gtk.Label(label="")
-        preview.add_css_class("mono")
-        preview.set_margin_top(4)
+        preview = Gtk.Label(label="Waiting for keys", halign=Gtk.Align.START, xalign=0.0)
+        preview.add_css_class("hotkey-chip")
+        preview.set_wrap(True)
         body.append(preview)
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
@@ -2333,7 +2293,7 @@ class SettingsWindow(Adw.Window):
             total = sum(int(item.get("size") or 0) for item in entries)
             noun = "clip" if len(entries) == 1 else "clips"
             self._trash_row.set_subtitle(
-                f"{len(entries)} {noun} · {_format_bytes(total)} · restorable"
+                f"{len(entries)} {noun} · {format_size(total)} · restorable"
             )
         except Exception as exc:  # noqa: BLE001
             self._trash_row.set_subtitle(f"Unavailable: {exc}")
@@ -2423,9 +2383,9 @@ class SettingsWindow(Adw.Window):
         try:
             usage = maintenance.library_usage()
             count = int(usage.get("clips") or 0)
-            size = _format_bytes(int(usage.get("total_size") or 0))
+            size = format_size(int(usage.get("total_size") or 0))
             free_raw = int(usage.get("free_bytes") or -1)
-            free = _format_bytes(free_raw) if free_raw >= 0 else "unknown"
+            free = format_size(free_raw) if free_raw >= 0 else "unknown"
             noun = "clip" if count == 1 else "clips"
             self._library_usage_row.set_subtitle(
                 f"{count} {noun} · {size} used · {free} free on disk"

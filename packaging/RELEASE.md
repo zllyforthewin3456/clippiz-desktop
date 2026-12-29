@@ -44,7 +44,7 @@ identity first if needed):
 git init
 git add .
 git commit -m "Clippiz 0.1.1"
-git remote add origin git@github.com:zllyforthewin3456/clippiz.git
+git remote add origin git@github.com:zllyforthewin3456/clippiz-desktop.git
 git push -u origin HEAD
 git tag -a v0.1.1 -m "Clippiz 0.1.1"
 git push origin v0.1.1
@@ -58,10 +58,10 @@ tarball, their checksums, `SHA256SUMS`, and `dist/download.sh` attached. Public
 download URL shape:
 
 ```text
-https://github.com/zllyforthewin3456/clippiz/releases/latest/download/download.sh
-https://github.com/zllyforthewin3456/clippiz/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.run
-https://github.com/zllyforthewin3456/clippiz/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.tar.gz
-https://github.com/zllyforthewin3456/clippiz/releases/latest/download/gpu-screen-recorder-6.2.4-source.tar.gz
+https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
+https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.run
+https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.tar.gz
+https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/gpu-screen-recorder-6.2.4-source.tar.gz
 ```
 
 The workflow needs the repository's default `GITHUB_TOKEN` with
@@ -72,7 +72,7 @@ The workflow needs the repository's default `GITHUB_TOKEN` with
 For a local build, you can set the default repository yourself:
 
 ```bash
-CLIPPIZ_REPO=zllyforthewin3456/clippiz ./packaging/portable/build.sh
+CLIPPIZ_REPO=zllyforthewin3456/clippiz-desktop ./packaging/portable/build.sh
 ```
 
 ## Manual upload / GitHub CLI
@@ -96,7 +96,7 @@ gh release create v0.1.1 \
 Or upload the same files to any static file host / release page. Always publish
 `SHA256SUMS` (or the matching `.sha256` files) and
 `gpu-screen-recorder-6.2.4-source.tar.gz` next to the downloads. Pass
-`--repo zllyforthewin3456/clippiz --version 0.1.1` or `--base-url URL` to
+`--repo zllyforthewin3456/clippiz-desktop --version 0.1.1` or `--base-url URL` to
 `download.sh` if it is hosted somewhere other than GitHub Releases.
 `download.sh` reports checksum mismatches and refuses to keep a corrupted
 download.

@@ -513,7 +513,7 @@ deleted after each test):
 - `download.sh` is the verified end-user downloader. `build.sh` renders it
   into `dist/download.sh` with the current version and release repository
   filled in (`CLIPPIZ_REPO`, else `GITHUB_REPOSITORY`, else
-  `zllyforthewin3456/clippiz`). It resolves GitHub Releases, a `--base-url`
+  `zllyforthewin3456/clippiz-desktop`). It resolves GitHub Releases, a `--base-url`
   static host, or a local `dist/` folder, downloads with `mktemp` private temp
   files, requires `https://`/`file://` (plain `http://` needs
   `CLIPPIZ_ALLOW_INSECURE_HTTP=1`), verifies every SHA-256 digest from

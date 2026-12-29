@@ -1,14 +1,43 @@
 # Clippiz
 
-A local-only game clipping software for **Arch Linux + niri (Wayland)**.
-It keeps a configurable replay buffer in RAM, saves the last N seconds as an
-MP4 clip with a hotkey or one click, and shows your clips in a GTK4/libadwaita
-gallery with thumbnails and playback.
+**Clippiz is a local-only game clipping app for Arch Linux + niri: one hotkey saves the last minute of gameplay to an MP4, then a native gallery lets you find, trim, merge, and share it.**
+
+It keeps a configurable replay buffer in RAM using the vendored
+`gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4 when
+you press your shortcut or click **Save Clip**, and shows your clips in a
+GTK4/libadwaita gallery with thumbnails, playback, and organization tools.
 
 Runtime state (config, clips, logs, cache, portal token) stays inside the
-app's writable install/bundle folder, and the optional installer only adds
-per-user desktop shortcuts. No cloud, no accounts, and no system-wide
-installation; the app itself makes no network calls.
+app's writable install folder, and the optional installer only adds per-user
+desktop shortcuts. No cloud, no accounts, no uploads, no telemetry, and no
+system-wide installation.
+
+## Showcase
+
+### Library: find and filter clips
+
+![Clippiz library tour](docs/showcase/library-tour.gif)
+
+Filter by game, search by name, reveal card actions, and pick a game from the
+toolbar filter. [Open the full-quality MP4](docs/showcase/library-tour.mp4).
+
+### Player: play and inspect clips
+
+![Clippiz player tour](docs/showcase/player-tour.gif)
+
+Play a clip in the built-in player and open the details drawer for resolution,
+frame rate, codecs, bitrate, size, and path. [Open the full-quality MP4](docs/showcase/player-tour.mp4).
+
+### Settings: tune capture and record a hotkey
+
+![Clippiz settings and hotkey tour](docs/showcase/settings-tour.gif)
+
+Move between settings tabs, adjust audio options, and record a new save
+shortcut in the shortcut dialog. [Open the full-quality MP4](docs/showcase/settings-tour.mp4).
+
+The showcase recordings use generated placeholder gameplay clips in an isolated
+library; no personal clips or app data are shown. Details are in
+[`docs/showcase/README.md`](docs/showcase/README.md).
 
 ---
 
@@ -127,13 +156,12 @@ installation; the app itself makes no network calls.
   **Clear**, and **Play** buttons. Custom audio files keep their original
   location and are played with `ffplay` (supports MP3, WAV, OGG, FLAC, M4A,
   AAC, OPUS).
-- **Refined dark UI theme**: deep navy-black ambient gradient surfaces,
-  layered glass-style cards and panels, a stronger typography hierarchy with a
-  small library eyebrow/heading/count pill, gradient dark-blue primary buttons
-  and status/chip highlights, compact rounded clip action toolbars, polished
-  hover/focus/selection states, restyled player stage/control bar and seek
-  slider, tabbed-settings styling, styled dialogs/tooltips/scrollbars, and the
-  rounded app logo in gallery/player/Settings headers.
+- **Refined dark slate UI**: cool charcoal surfaces with one muted dark-blue
+  accent, sharp 16:9 clip cards and thumbnail rails, borderless settings lists
+  with quiet uppercase section headings, rounded inline dropdowns and spin
+  controls, compact pill switches, subtle dividers, segmented settings tabs
+  with one active underline, a collapsible player details drawer, and crisp
+  hover/focus/selection states.
 - **App theme folder (`theme/`)**: personalize the app from a single editable
   folder inside the app data root (`theme/theme.json` plus optional image
   files). Set `name`, `app_name`, `accent` (plus optional accent overrides),
@@ -157,8 +185,8 @@ installation; the app itself makes no network calls.
   `~/.config/niri/config.kdl` automatically (validated with `niri validate`
   when available, with a one-time `.clippiz-backup`). No manual niri config
   editing is required; changing the shortcut updates it live.
-- **Upgraded library UI**: Medal-inspired stats strip (**Replay buffer**,
-  **Latest capture**, **Save shortcut**), header **Open clips folder** button,
+- **Upgraded library UI**: live stats strip (**Replay buffer**, **Latest
+  capture**, **Save shortcut**), header **Open clips folder** button,
   **NEW** badges on recent clips, polished dark cards/controls, **Ctrl+F**
   search focus, and instant refresh when the daemon reports a newly saved clip.
 - **Full upgrade list**: see [`upgrades/README.md`](upgrades/README.md) for
@@ -218,10 +246,10 @@ and `file://` sources are accepted; plain `http://` is refused unless you set
 `CLIPPIZ_ALLOW_INSECURE_HTTP=1`.
 
 From a published GitHub Release
-(<https://github.com/zllyforthewin3456/clippiz/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
 
 ```bash
-curl -fsSLO https://github.com/zllyforthewin3456/clippiz/releases/latest/download/download.sh
+curl -fsSLO https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
 chmod +x download.sh
 ./download.sh                 # downloads into ./clippiz-download and verifies
 ./download.sh --install       # verify, then run the installer (optional)
@@ -648,7 +676,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 107 tests run in ~86 seconds; all artifacts stay under `tests/tmp/` and are
+- 209 tests run in ~2 minutes; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.

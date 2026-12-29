@@ -433,13 +433,26 @@ def check_initial():
             fail("progress did not advance")
         if "/ 0:04" not in pw._time_label.get_label():
             fail("time label wrong: %r" % pw._time_label.get_label())
-        info = pw._info_label.get_label()
+        info = pw._info_text
         print("info:", info, flush=True)
         for fragment in ("640×360", "30 fps", "H.264", "AAC"):
             if fragment not in info:
                 fail("media info missing %r: %r" % (fragment, info))
-        if not pw._info_label.get_visible():
-            fail("media info label not visible")
+        if not pw._frame_label.get_label().startswith("Frame"):
+            fail("frame readout missing")
+        assert not pw._inspector.get_reveal_child()
+        pw._details_btn.set_active(True)
+        assert pw._inspector.get_reveal_child()
+        details = pw._inspector.get_child().get_child().get_child()
+        fields = {}
+        field = details.get_first_child().get_next_sibling().get_next_sibling()
+        while field is not None:
+            fields[field.get_first_child().get_label()] = field.get_last_child().get_label()
+            field = field.get_next_sibling()
+        if fields.get("File path") != str(pw.path) or not fields.get("Average bitrate", "").endswith("kb/s"):
+            fail("clip details missing path or bitrate: %r" % fields)
+        pw._details_btn.set_active(False)
+        assert not pw._inspector.get_reveal_child()
         if pw._speed_btn.get_label() != "1×":
             fail("initial speed label wrong: %r" % pw._speed_btn.get_label())
         if pw._loop_btn.get_active() or pw._loop:
@@ -845,7 +858,7 @@ def check_reopened():
             fail("reopened player rendered no frames")
         if not pw2._fullscreen or not pw2._fullscreen_restored:
             fail("fullscreen was not restored on open")
-        if "640×360" not in pw2._info_label.get_label():
+        if "640×360" not in pw2._info_text:
             fail("info label missing after reopen")
         pw2._toggle_fullscreen()
         if pw2._fullscreen:

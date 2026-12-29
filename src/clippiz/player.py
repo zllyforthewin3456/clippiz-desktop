@@ -39,6 +39,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import config, desktop, frame, paths, player_state, theme  # noqa: E402
+from .media import format_fps, format_size, parse_frame_rate  # noqa: E402
 
 log = logging.getLogger("clippiz.player")
 
@@ -74,149 +75,64 @@ _CODEC_LABELS = {
 }
 
 _PLAYER_CSS = b"""
-.player-root {
-    background-color: transparent;
-}
-.player-title {
-    font-weight: 650;
-    font-size: 0.94em;
-    color: #eef2f7;
-}
-.player-stage {
-    background-color: #05070a;
-    border: 1px solid #222a35;
+.player-title { font-size: 0.95em; font-weight: 650; }
+.player-stage, .player-picture {
+    background-color: @video_bg;
     border-radius: 8px;
-    box-shadow: none;
 }
-.player-picture {
-    border-radius: 7px;
-    background-color: #000000;
-}
-.player-center-button {
-    background-color: rgba(13, 18, 25, 0.90);
-    border: 1px solid #3a485a;
-    color: #f2f6fb;
-    border-radius: 8px;
-    padding: 10px;
-    box-shadow: none;
-    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
-}
-.player-center-button:hover {
-    background-color: #2f69ad;
-    border-color: #6d9fd3;
-}
+.player-stage { border: 1px solid @hairline; }
 .player-controls {
-    background-color: #10141b;
-    background-image: none;
-    border: 1px solid #222a35;
+    background-color: @bg_panel;
+    border: 1px solid @hairline;
     border-radius: 8px;
-    padding: 8px 12px 10px 12px;
-    box-shadow: none;
+    padding: 4px 8px 8px;
 }
-.player-control-button {
-    background-color: transparent;
-    border: 1px solid transparent;
-    color: #dce3ec;
-    border-radius: 4px;
-    min-width: 30px;
-    min-height: 30px;
+window.app-window button.player-control-button {
+    min-width: 24px;
+    min-height: 24px;
     padding: 4px;
-    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out;
 }
-.player-control-button:hover {
-    background-color: #1c2430;
-    border-color: #354357;
-    color: #ffffff;
-}
-.player-control-button:checked {
-    background-color: #1b2a3c;
-    border-color: #4b84bf;
-    color: #ffffff;
-}
-.player-play-button {
-    background-color: #2f69ad;
-    background-image: none;
-    border: 1px solid #4b84bf;
-    color: #ffffff;
-    border-radius: 5px;
-    min-width: 34px;
-    min-height: 34px;
-    padding: 6px;
-    box-shadow: none;
-}
-.player-play-button:hover {
-    background-color: #3a79c0;
-    border-color: #6da4dd;
-}
-.player-skip-label {
-    color: #cfd8e4;
-    font-size: 0.68em;
-    font-weight: 600;
-}
-.player-frame-button {
-    min-width: 26px;
-    min-height: 26px;
-    padding: 3px;
-}
-.player-speed-button {
-    background-color: #151b24;
-    border: 1px solid #2a3442;
-    border-radius: 4px;
-    color: #e8edf4;
-    font-weight: 650;
-    font-size: 0.78em;
-    min-width: 42px;
-    padding-left: 6px;
-    padding-right: 6px;
-}
-.player-speed-button:hover {
-    background-color: #1c2430;
-    border-color: #3d5878;
-}
-.player-time {
-    color: #d8e0ec;
-    font-size: 0.80em;
-    font-weight: 550;
-}
-.player-volume-scale {
-    padding: 0 4px;
-}
-.player-volume-scale trough {
-    min-height: 3px;
-    background-color: #2a323e;
-    border-radius: 2px;
-}
-.player-volume-scale highlight {
-    background-color: #2f69ad;
-    border-radius: 2px;
-}
-.player-volume-scale slider {
-    background-color: #e8edf4;
-    border-radius: 2px;
-    min-width: 10px;
-    min-height: 10px;
-    box-shadow: none;
-}
-.player-info {
-    color: #7f8b9a;
-    font-size: 0.70em;
-    margin-left: 2px;
-    margin-top: 2px;
-}
-.player-loading-label {
-    color: #b4c0ce;
-    font-weight: 600;
-}
-.player-loading-detail {
-    color: #7f8b9a;
-    font-size: 0.74em;
-}
-.player-error {
-    color: #ffb4ab;
-    background-color: rgba(13, 18, 25, 0.92);
-    border: 1px solid rgba(255, 180, 171, 0.28);
-    padding: 8px 12px;
+window.app-window button.player-center-button {
+    background-color: @video_scrim;
+    border-color: @video_border;
+    color: @video_ink;
     border-radius: 6px;
+    padding: 8px;
+}
+window.app-window button.player-center-button:hover {
+    background-color: @accent_bg_color;
+    border-color: @accent_color;
+}
+window.app-window button.player-speed-button { min-width: 44px; }
+.player-time { font-size: 0.9em; color: @ink; }
+.player-skip-label, .player-frame-counter, .player-loading-detail, .clip-details-caption {
+    font-size: 0.85em;
+    color: @ink_muted;
+}
+.player-inspector {
+    background-color: @bg_panel;
+    border-left: 1px solid @hairline;
+    padding: 16px 12px;
+}
+.inspector-field {
+    padding: 12px 0;
+}
+.inspector-field + .inspector-field {
+    border-top: 1px solid @hairline;
+}
+.player-timeline-labels {
+    padding: 4px 8px 0;
+}
+.player-volume-scale trough { min-height: 4px; background-color: @hairline; }
+.player-volume-scale highlight { background-color: @accent_color; }
+.player-volume-scale slider { border-radius: 4px; box-shadow: none; }
+.player-loading-label { font-weight: 650; }
+.player-error {
+    color: @error_color;
+    background-color: @video_scrim;
+    border: 1px solid @video_border;
+    border-radius: 8px;
+    padding: 8px 12px;
 }
 """
 
@@ -258,42 +174,6 @@ def format_clock(seconds: Any) -> str:
     return f"{minutes}:{secs:02d}"
 
 
-def _parse_frame_rate(value: Any) -> float:
-    """Parse an ffprobe frame-rate string like ``30000/1001`` into fps."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        rate = float(value)
-        return rate if math.isfinite(rate) and rate > 0 else 0.0
-    if not isinstance(value, str):
-        return 0.0
-    text = value.strip()
-    if not text:
-        return 0.0
-    try:
-        if "/" in text:
-            num_text, den_text = text.split("/", 1)
-            numerator = float(num_text)
-            denominator = float(den_text)
-            if denominator == 0 or not math.isfinite(numerator):
-                return 0.0
-            rate = numerator / denominator
-        else:
-            rate = float(text)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
-    if not math.isfinite(rate) or rate <= 0:
-        return 0.0
-    return rate
-
-
-def _format_fps(fps: float) -> str:
-    if not math.isfinite(fps) or fps <= 0:
-        return ""
-    rounded = round(fps)
-    if abs(fps - rounded) < 0.02:
-        return str(int(rounded))
-    return f"{fps:.3f}".rstrip("0").rstrip(".")
-
-
 def format_codec_name(name: Any) -> str:
     """Turn an ffprobe codec name into a compact display label."""
     if not isinstance(name, str):
@@ -314,9 +194,9 @@ def format_media_info(info: dict[str, Any]) -> str:
         width = height = 0
     if width > 0 and height > 0:
         parts.append(f"{width}×{height}")
-    fps = _parse_frame_rate(info.get("fps"))
+    fps = parse_frame_rate(info.get("fps"))
     if fps > 0:
-        parts.append(f"{_format_fps(fps)} fps")
+        parts.append(f"{format_fps(fps)} fps")
     for key in ("video_codec", "audio_codec"):
         label = format_codec_name(info.get(key))
         if label:
@@ -325,7 +205,7 @@ def format_media_info(info: dict[str, Any]) -> str:
 
 
 def probe_media(path: Path) -> dict[str, Any]:
-    """Probe a clip with ffprobe for duration, audio, geometry, fps and codecs."""
+    """Probe playback properties and file details with ffprobe."""
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         raise RuntimeError("ffprobe is not installed")
@@ -335,7 +215,7 @@ def probe_media(path: Path) -> dict[str, Any]:
         "error",
         "-show_entries",
         "stream=codec_type,codec_name,width,height,duration,avg_frame_rate,"
-        "r_frame_rate:format=duration",
+        "r_frame_rate:format=duration,bit_rate",
         "-of",
         "json",
         str(path),
@@ -376,9 +256,9 @@ def probe_media(path: Path) -> dict[str, Any]:
                 if isinstance(raw_codec, str):
                     video_codec = raw_codec.strip()
             if fps <= 0:
-                fps = _parse_frame_rate(stream.get("avg_frame_rate"))
+                fps = parse_frame_rate(stream.get("avg_frame_rate"))
                 if fps <= 0:
-                    fps = _parse_frame_rate(stream.get("r_frame_rate"))
+                    fps = parse_frame_rate(stream.get("r_frame_rate"))
             try:
                 stream_duration = max(
                     stream_duration, float(stream.get("duration") or 0.0)
@@ -393,15 +273,20 @@ def probe_media(path: Path) -> dict[str, Any]:
                     audio_codec = raw_codec.strip()
     if width <= 0 or height <= 0:
         raise RuntimeError("The clip has no video stream")
+    file_info = data.get("format") or {}
     duration = 0.0
     try:
-        raw_format_duration = float((data.get("format") or {}).get("duration") or 0.0)
+        raw_format_duration = float(file_info.get("duration") or 0.0)
         if math.isfinite(raw_format_duration) and raw_format_duration > 0:
             duration = raw_format_duration
     except (TypeError, ValueError):
         pass
     if duration <= 0 and math.isfinite(stream_duration) and stream_duration > 0:
         duration = stream_duration
+    try:
+        bit_rate = max(0, int(file_info.get("bit_rate") or 0))
+    except (TypeError, ValueError, OverflowError):
+        bit_rate = 0
     scale = min(1.0, MAX_VIDEO_WIDTH / width, MAX_VIDEO_HEIGHT / height)
     out_w = max(2, int(width * scale) & ~1)
     out_h = max(2, int(height * scale) & ~1)
@@ -415,6 +300,7 @@ def probe_media(path: Path) -> dict[str, Any]:
         "fps": fps,
         "video_codec": video_codec,
         "audio_codec": audio_codec,
+        "bit_rate": bit_rate,
     }
 
 
@@ -576,22 +462,22 @@ class _ProgressBar(Gtk.DrawingArea):
         x1 = max(x0 + 1.0, width - self.PAD)
         x = x0 + (x1 - x0) * self._fraction
         active = self._hover or self._pressed
+        style = self.get_style_context()
+        _, ink = style.lookup_color("ink")
+        _, accent = style.lookup_color("accent_color")
         cr.set_line_cap(cairo.LINE_CAP_BUTT)
         cr.set_line_width(3.0 if active else 2.0)
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+        cr.set_source_rgba(ink.red, ink.green, ink.blue, 0.20)
         cr.move_to(x0, cy)
         cr.line_to(x1, cy)
         cr.stroke()
         if self._fraction > 0:
-            if active:
-                cr.set_source_rgba(0.373, 0.584, 0.784, 1.0)
-            else:
-                cr.set_source_rgba(0.184, 0.412, 0.678, 1.0)
+            cr.set_source_rgba(accent.red, accent.green, accent.blue, 1.0)
             cr.move_to(x0, cy)
             cr.line_to(x, cy)
             cr.stroke()
         half = 5.0 if active else 4.0
-        cr.set_source_rgba(0.93, 0.95, 0.98, 1.0)
+        cr.set_source_rgba(ink.red, ink.green, ink.blue, 1.0)
         cr.rectangle(x - half, cy - half, half * 2, half * 2)
         cr.fill()
 
@@ -623,9 +509,11 @@ class PlayerWindow(Adw.Window):
         self._hotkeys: dict[str, str] = {}
         self._hotkey_labels: dict[str, str] = {}
         self._fps = FALLBACK_FPS
+        self._source_fps = 0.0
         self._video_codec = ""
         self._audio_codec = ""
         self._info_text = ""
+        self._bit_rate = 0
         self._window_width = config.PLAYER_DEFAULT_WIDTH
         self._window_height = config.PLAYER_DEFAULT_HEIGHT
         self._windowed_size = (self._window_width, self._window_height)
@@ -647,11 +535,12 @@ class PlayerWindow(Adw.Window):
             self._out_h = int(info["out_h"])
             self._src_w = int(info["width"])
             self._src_h = int(info["height"])
-            probed_fps = _parse_frame_rate(info.get("fps"))
-            if probed_fps > 0:
-                self._fps = probed_fps
+            self._source_fps = parse_frame_rate(info.get("fps"))
+            if self._source_fps > 0:
+                self._fps = self._source_fps
             self._video_codec = str(info.get("video_codec") or "")
             self._audio_codec = str(info.get("audio_codec") or "")
+            self._bit_rate = info.get("bit_rate", 0)
             self._info_text = format_media_info(info)
         except Exception as exc:  # noqa: BLE001 - shown to the user
             self._media_error = str(exc) or exc.__class__.__name__
@@ -714,6 +603,7 @@ class PlayerWindow(Adw.Window):
         header.pack_start(theme.make_app_logo(24))
         title_label = Gtk.Label(label=self.clip_name)
         title_label.add_css_class("player-title")
+        title_label.set_single_line_mode(True)
         title_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         title_label.set_max_width_chars(48)
         title_label.set_tooltip_text(self.clip_name)
@@ -728,12 +618,16 @@ class PlayerWindow(Adw.Window):
         self._reveal_btn.set_tooltip_text("Show clip in file manager")
         self._reveal_btn.connect("clicked", lambda *_: self._reveal_clip())
         header.pack_end(self._reveal_btn)
+        self._details_btn = Gtk.ToggleButton()
+        self._details_btn.set_icon_name("document-properties-symbolic")
+        self._details_btn.add_css_class("flat")
+        self._details_btn.set_tooltip_text("Clip details")
+        header.pack_end(self._details_btn)
 
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        root.add_css_class("player-root")
         root.set_margin_top(12)
         root.set_margin_bottom(12)
         root.set_margin_start(12)
@@ -743,9 +637,9 @@ class PlayerWindow(Adw.Window):
 
         stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         stage.add_css_class("player-stage")
+        stage.set_overflow(Gtk.Overflow.HIDDEN)
         stage.set_hexpand(True)
         stage.set_vexpand(True)
-        stage.set_size_request(560, 300)
 
         self._overlay = Gtk.Overlay()
         self._overlay.set_hexpand(True)
@@ -757,7 +651,6 @@ class PlayerWindow(Adw.Window):
         self._picture.set_can_shrink(True)
         self._picture.set_hexpand(True)
         self._picture.set_vexpand(True)
-        self._picture.set_size_request(560, 300)
         picture_click = Gtk.GestureClick()
         picture_click.set_button(1)
         picture_click.connect("released", self._on_picture_clicked)
@@ -778,11 +671,12 @@ class PlayerWindow(Adw.Window):
         self._spinner.set_size_request(32, 32)
         loading_label = Gtk.Label(label="Loading clip…")
         loading_label.add_css_class("player-loading-label")
-        loading_detail = Gtk.Label(label=self._info_text or self.clip_name)
+        loading_detail = Gtk.Label(label=self.clip_name)
         loading_detail.add_css_class("player-loading-detail")
         loading_detail.add_css_class("mono")
         loading_detail.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         loading_detail.set_max_width_chars(48)
+        loading_detail.set_single_line_mode(True)
         self._loading.append(self._spinner)
         self._loading.append(loading_label)
         self._loading.append(loading_detail)
@@ -807,17 +701,43 @@ class PlayerWindow(Adw.Window):
         self._center_btn.set_valign(Gtk.Align.CENTER)
         self._center_btn.set_tooltip_text("Play (Space)")
         self._center_icon = Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
-        self._center_icon.set_pixel_size(32)
+        self._center_icon.set_pixel_size(24)
         self._center_btn.set_child(self._center_icon)
         self._center_btn.connect("clicked", lambda *_: self._toggle_play())
         self._overlay.add_overlay(self._center_btn)
 
         stage.append(self._overlay)
-        root.append(stage)
+        workspace = Gtk.Box(spacing=0, vexpand=True)
+        workspace.append(stage)
+        self._inspector = Gtk.Revealer(
+            transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT, transition_duration=120
+        )
+        inspector_panel = self._build_clip_details()
+        inspector_panel.set_margin_start(12)
+        self._inspector.set_child(inspector_panel)
+        workspace.append(self._inspector)
+        self._details_btn.bind_property(
+            "active", self._inspector, "reveal-child", GObject.BindingFlags.SYNC_CREATE
+        )
+        root.append(workspace)
 
-        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         controls.add_css_class("player-controls")
         controls.set_hexpand(True)
+
+        timeline_labels = Gtk.Box(spacing=8)
+        timeline_labels.add_css_class("player-timeline-labels")
+        self._time_label = Gtk.Label(label="0:00 / 0:00", xalign=0.0, hexpand=True)
+        self._time_label.add_css_class("player-time")
+        self._time_label.add_css_class("mono")
+        timeline_labels.append(self._time_label)
+        self._frame_label = Gtk.Label(xalign=1.0)
+        self._frame_label.add_css_class("player-frame-counter")
+        self._frame_label.add_css_class("mono")
+        self._frame_label.set_visible(self._source_fps > 0)
+        self._frame_label.set_tooltip_text("Approximate frame at the clip’s reported frame rate")
+        timeline_labels.append(self._frame_label)
+        controls.append(timeline_labels)
 
         self._progress = _ProgressBar(
             on_preview=self._on_progress_preview,
@@ -825,7 +745,7 @@ class PlayerWindow(Adw.Window):
         )
         controls.append(self._progress)
 
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         row.set_valign(Gtk.Align.CENTER)
 
         self._back_btn = self._make_skip_button(
@@ -835,7 +755,7 @@ class PlayerWindow(Adw.Window):
 
         self._play_btn = Gtk.Button()
         self._play_btn.add_css_class("player-control-button")
-        self._play_btn.add_css_class("player-play-button")
+        self._play_btn.add_css_class("suggested-action")
         self._play_btn.set_tooltip_text("Pause (Space)")
         self._play_icon = Gtk.Image.new_from_icon_name("media-playback-pause-symbolic")
         self._play_icon.set_pixel_size(18)
@@ -861,14 +781,9 @@ class PlayerWindow(Adw.Window):
         self._speed_btn = Gtk.Button(label=format_playback_speed(self._speed))
         self._speed_btn.add_css_class("player-control-button")
         self._speed_btn.add_css_class("player-speed-button")
+        self._speed_btn.add_css_class("mono")
         self._speed_btn.connect("clicked", lambda *_: self._cycle_speed())
         row.append(self._speed_btn)
-
-        self._time_label = Gtk.Label(label="0:00 / 0:00")
-        self._time_label.add_css_class("player-time")
-        self._time_label.set_xalign(0.0)
-        self._time_label.set_margin_start(4)
-        row.append(self._time_label)
 
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
@@ -891,6 +806,7 @@ class PlayerWindow(Adw.Window):
 
         self._mute_btn = Gtk.Button()
         self._mute_btn.add_css_class("player-control-button")
+        self._mute_btn.add_css_class("flat")
         self._mute_btn.set_tooltip_text("Mute (M)")
         self._mute_icon = Gtk.Image.new_from_icon_name(
             "audio-volume-muted-symbolic" if self._muted else "audio-volume-high-symbolic"
@@ -903,6 +819,7 @@ class PlayerWindow(Adw.Window):
 
         self._frame_save_btn = Gtk.Button()
         self._frame_save_btn.add_css_class("player-control-button")
+        self._frame_save_btn.add_css_class("flat")
         self._frame_save_btn.set_tooltip_text("Save current frame as JPEG")
         self._frame_save_icon = Gtk.Image.new_from_icon_name(
             "camera-photo-symbolic"
@@ -914,6 +831,7 @@ class PlayerWindow(Adw.Window):
 
         self._loop_btn = Gtk.ToggleButton()
         self._loop_btn.add_css_class("player-control-button")
+        self._loop_btn.add_css_class("flat")
         self._loop_icon = Gtk.Image.new_from_icon_name("media-playlist-repeat-symbolic")
         self._loop_icon.set_pixel_size(18)
         self._loop_btn.set_child(self._loop_icon)
@@ -924,6 +842,7 @@ class PlayerWindow(Adw.Window):
 
         self._fullscreen_btn = Gtk.Button()
         self._fullscreen_btn.add_css_class("player-control-button")
+        self._fullscreen_btn.add_css_class("flat")
         self._fullscreen_btn.set_tooltip_text("Fullscreen (F / F11)")
         self._fullscreen_icon = Gtk.Image.new_from_icon_name("view-fullscreen-symbolic")
         self._fullscreen_icon.set_pixel_size(18)
@@ -932,14 +851,6 @@ class PlayerWindow(Adw.Window):
         row.append(self._fullscreen_btn)
 
         controls.append(row)
-
-        self._info_label = Gtk.Label(label=self._info_text)
-        self._info_label.add_css_class("player-info")
-        self._info_label.set_xalign(0.0)
-        self._info_label.set_ellipsize(Pango.EllipsizeMode.END)
-        self._info_label.set_tooltip_text(self._info_text or None)
-        self._info_label.set_visible(bool(self._info_text))
-        controls.append(self._info_label)
 
         root.append(controls)
         self._toasts = Adw.ToastOverlay()
@@ -969,9 +880,55 @@ class PlayerWindow(Adw.Window):
                 widget.set_sensitive(False)
             self._center_btn.set_visible(False)
 
+    def _build_clip_details(self) -> Gtk.ScrolledWindow:
+        scroller = Gtk.ScrolledWindow(width_request=204)
+        scroller.add_css_class("player-inspector")
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        scroller.set_child(fields)
+        heading = Gtk.Label(label="Clip details", xalign=0.0)
+        heading.add_css_class("preference-heading")
+        heading.set_margin_bottom(8)
+        fields.append(heading)
+        fields.append(Gtk.Separator())
+
+        try:
+            size = format_size(self.path.stat().st_size)
+        except OSError:
+            size = "Unavailable"
+        bitrate = f"{self._bit_rate / 1000:,.0f} kb/s" if self._bit_rate else "Unavailable"
+        resolution = format_media_info(
+            {"width": self._src_w, "height": self._src_h, "fps": self._source_fps}
+        )
+        codecs = " / ".join(filter(None, (
+            format_codec_name(self._video_codec), format_codec_name(self._audio_codec),
+        )))
+        for key, value in (
+            ("Resolution / rate", resolution or "Unavailable"),
+            ("Codecs", codecs or "Unavailable"),
+            ("Average bitrate", bitrate),
+            ("File size", size),
+            ("File path", str(self.path.absolute())),
+        ):
+            field = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            field.add_css_class("inspector-field")
+            caption = Gtk.Label(label=key, xalign=0.0)
+            caption.add_css_class("clip-details-caption")
+            field.append(caption)
+            text = Gtk.Label(label=value, xalign=0.0, selectable=True)
+            text.add_css_class("mono")
+            text.set_single_line_mode(True)
+            text.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            text.set_max_width_chars(20)
+            text.set_tooltip_text(value)
+            field.append(text)
+            fields.append(field)
+        return scroller
+
     def _make_skip_button(self, icon_name: str, tooltip: str, delta: float) -> Gtk.Button:
         button = Gtk.Button()
         button.add_css_class("player-control-button")
+        button.add_css_class("flat")
         button.set_tooltip_text(tooltip)
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         box.set_halign(Gtk.Align.CENTER)
@@ -980,6 +937,7 @@ class PlayerWindow(Adw.Window):
         icon.set_pixel_size(18)
         label = Gtk.Label(label=str(int(abs(delta))))
         label.add_css_class("player-skip-label")
+        label.add_css_class("mono")
         box.append(icon)
         box.append(label)
         button.set_child(box)
@@ -991,7 +949,7 @@ class PlayerWindow(Adw.Window):
     ) -> Gtk.Button:
         button = Gtk.Button()
         button.add_css_class("player-control-button")
-        button.add_css_class("player-frame-button")
+        button.add_css_class("flat")
         button.set_tooltip_text(tooltip)
         icon = Gtk.Image.new_from_icon_name(icon_name)
         icon.set_pixel_size(16)
@@ -1452,6 +1410,11 @@ class PlayerWindow(Adw.Window):
         self._time_label.set_label(
             f"{format_clock(pos)} / {format_clock(self._duration)}"
         )
+        if self._source_fps > 0:
+            index = int(pos * self._source_fps)
+            if self._duration > 0:
+                index = min(index, math.ceil(self._duration * self._source_fps) - 1)
+            self._frame_label.set_label(f"Frame ≈ {index + 1:,}")
 
     def _update_progress(self, position: Optional[float] = None) -> None:
         if self._duration <= 0:

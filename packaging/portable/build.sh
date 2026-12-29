@@ -28,11 +28,11 @@ ARCHIVE="$ROOT/dist/${BUNDLE}.tar.gz"
 INSTALLER="$ROOT/dist/${BUNDLE}.run"
 DOWNLOAD_SCRIPT="$ROOT/dist/download.sh"
 GSR_SOURCE_OUT="$ROOT/dist/${GSR_SOURCE_NAME}"
-RELEASE_REPO="${CLIPPIZ_REPO:-${GITHUB_REPOSITORY:-zllyforthewin3456/clippiz}}"
+RELEASE_REPO="${CLIPPIZ_REPO:-${GITHUB_REPOSITORY:-zllyforthewin3456/clippiz-desktop}}"
 
 # Explicitly include runtime files and bundled third-party source only. User
 # config, clips, logs, caches, test roots, scratch artifacts, and Git metadata
-# never enter the download.
+# never enter the download. Use the runtime artwork for the top-level icon too.
 tar \
     --sort=name \
     --mtime='@0' \
@@ -43,7 +43,6 @@ tar \
     --exclude='*.pyc' \
     --transform='s,^packaging/portable/launch.sh$,launch.sh,' \
     --transform='s,^packaging/portable/README.md$,PORTABLE-INSTALL.md,' \
-    --transform='s,^packaging/portable/clippiz.svg$,clippiz.svg,' \
     --transform="s,^,${BUNDLE}/," \
     --use-compress-program='gzip -n' \
     -cf "$ARCHIVE" \
@@ -56,12 +55,13 @@ tar \
     LICENSE \
     THIRD_PARTY_NOTICES.md \
     docs/architecture.md \
+    docs/showcase \
     bugs/known-issues.md \
     upgrades \
     packaging/portable/README.md \
     packaging/portable/launch.sh \
-    packaging/portable/clippiz.svg \
-    third_party/gpu-screen-recorder
+    third_party/gpu-screen-recorder \
+    -C src/clippiz/assets clippiz.svg
 
 # Single-file download: a shell installer header followed by the tar.gz bytes.
 {
