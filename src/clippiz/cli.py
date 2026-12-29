@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, autostart, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, media, merge, niri, paths, player_state, safe_fs, share, trash, trim
+from . import __version__, autostart, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, media, merge, niri, paths, player_state, safe_fs, share, theme_config, trash, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -2137,6 +2137,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             ok(tool, found)
         else:
             warn(tool, f"missing — {purpose} may not work")
+
+    # Theme folder
+    try:
+        palette = theme_config.load_theme(paths.THEME_DIR)
+        detail = f"{palette.get('name') or 'Default'} ({palette.get('app_name') or 'Clippiz'})"
+        if palette.get("manifest_exists"):
+            ok("Theme folder", detail + " — theme.json loaded")
+        else:
+            ok("Theme folder", detail + " — using built-in defaults")
+        if palette.get("background_image"):
+            ok("Theme background image", str(palette["background_image"]))
+    except Exception as exc:
+        warn("Theme folder", str(exc))
 
     # Config
     try:

@@ -978,6 +978,18 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Library usage", checks)
         self.assertIn("1 clips", checks["Library usage"]["detail"])
 
+    def test_doctor_reports_theme_status(self) -> None:
+        theme = self.root / "theme"
+        theme.mkdir(parents=True, exist_ok=True)
+        (theme / "theme.json").write_text(json.dumps({"name": "Ocean", "app_name": "Clips"}), encoding="utf-8")
+        res = self.run_cli("doctor", "--json")
+        payload = json.loads(res.stdout)
+        checks = {item["label"]: item for item in payload["checks"]}
+        self.assertIn("Theme folder", checks)
+        self.assertEqual(checks["Theme folder"]["level"], "ok")
+        self.assertIn("Ocean", checks["Theme folder"]["detail"])
+        self.assertIn("theme.json loaded", checks["Theme folder"]["detail"])
+
     def test_doctor_reports_hotkey_conflict(self) -> None:
         xdg = self.root / "xdg-config" / "niri"
         xdg.mkdir(parents=True, exist_ok=True)
