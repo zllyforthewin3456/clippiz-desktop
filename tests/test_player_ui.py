@@ -254,6 +254,10 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(defaults["player_hotkey_loop_toggle"], "L")
         self.assertEqual(defaults["player_hotkey_volume_up"], "Up")
         self.assertEqual(defaults["player_hotkey_volume_down"], "Down")
+        self.assertEqual(defaults["player_hotkey_skip_back_long"], "Page_Up")
+        self.assertEqual(defaults["player_hotkey_skip_forward_long"], "Page_Down")
+        self.assertIn(("skip_back_long", "Skip back 60 seconds"), config.PLAYER_HOTKEY_ACTIONS)
+        self.assertIn(("skip_forward_long", "Skip forward 60 seconds"), config.PLAYER_HOTKEY_ACTIONS)
         self.assertIn(
             ("save_frame", "Save current frame"),
             config.PLAYER_HOTKEY_ACTIONS,

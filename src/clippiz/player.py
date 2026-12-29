@@ -46,6 +46,7 @@ AUDIO_ENABLED = os.environ.get("CLIPPIZ_PLAYER_AUDIO", "1") != "0"
 MAX_VIDEO_WIDTH = 960
 MAX_VIDEO_HEIGHT = 540
 SKIP_SECONDS = 10.0
+LONG_SKIP_SECONDS = 60.0
 FALLBACK_FPS = 30.0
 PLAYBACK_SPEEDS = config.PLAYER_SPEED_CHOICES
 DEFAULT_PLAYBACK_SPEED = config.PLAYER_DEFAULT_SPEED
@@ -2053,6 +2054,12 @@ class PlayerWindow(Adw.Window):
             return True
         if action == "skip_forward":
             self._skip(SKIP_SECONDS)
+            return True
+        if action == "skip_back_long":
+            self._skip(-LONG_SKIP_SECONDS)
+            return True
+        if action == "skip_forward_long":
+            self._skip(LONG_SKIP_SECONDS)
             return True
         if action == "mute":
             self._toggle_mute()
