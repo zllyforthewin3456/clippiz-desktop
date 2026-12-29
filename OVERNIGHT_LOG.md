@@ -88,3 +88,4 @@
 86. Added a “Clean up storage now” action in Settings → Storage that runs safe housekeeping in a worker thread and reports the removed item count.
 87. `clippiz stats` now reports trash count/size plus thumbnail and share-cache file counts and storage usage.
 88. Added `clippiz cleanup --trash-days DAYS` to control how aggressively expired trash entries are pruned.
+89. CLI category rename/delete now remaps favorite markers and saved player resume positions along with moved clips.

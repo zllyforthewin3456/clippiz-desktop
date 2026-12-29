@@ -874,12 +874,29 @@ def cmd_categories(args: argparse.Namespace) -> int:
             print(f"Created category: {name}")
         return 0
     if action == "rename":
+        old_clean = args.old
         try:
-            renamed = categories.rename_category(args.old, args.new)
+            old_clean = categories.validate_category_name(args.old)
+            renamed = categories.rename_category(old_clean, args.new)
         except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
             print(f"Could not rename category: {exc}", file=sys.stderr)
             return 1
-        categories.rename_category_meta(args.old, renamed)
+        categories.rename_category_meta(old_clean, renamed)
+        player_state.remap_prefix_positions(
+            paths.CLIPS_DIR / old_clean, paths.CLIPS_DIR / renamed
+        )
+        fav_keys = favorites.load_favorites()
+        prefix = old_clean + "/"
+        remapped = set()
+        fav_changed = False
+        for key in fav_keys:
+            if key.startswith(prefix):
+                remapped.add(renamed + "/" + key[len(prefix):])
+                fav_changed = True
+            else:
+                remapped.add(key)
+        if fav_changed:
+            favorites.save_favorites(remapped)
         if as_json:
             print(json.dumps({"old": args.old, "name": renamed}, indent=2))
         else:
@@ -901,11 +918,26 @@ def cmd_categories(args: argparse.Namespace) -> int:
             print("Refusing to delete a category without --yes (clips move to Uncategorized)", file=sys.stderr)
             return 2
         try:
-            moved = categories.delete_category(args.name)
+            name_clean = categories.validate_category_name(args.name)
+            moved_map = categories.delete_category_with_map(name_clean)
+            moved = list(moved_map.values())
         except (ValueError, FileNotFoundError, OSError) as exc:
             print(f"Could not delete category: {exc}", file=sys.stderr)
             return 1
-        categories.delete_category_meta(args.name)
+        categories.delete_category_meta(name_clean)
+        player_state.remap_positions(moved_map)
+        fav_keys = favorites.load_favorites()
+        updated_favs = set(fav_keys)
+        fav_changed = False
+        for old_path, new_path in moved_map.items():
+            old_key = f"{name_clean}/{old_path.name}"
+            new_key = favorites.clip_key(new_path)
+            if old_key in updated_favs:
+                updated_favs.discard(old_key)
+                updated_favs.add(new_key)
+                fav_changed = True
+        if fav_changed:
+            favorites.save_favorites(updated_favs)
         if as_json:
             print(
                 json.dumps(
