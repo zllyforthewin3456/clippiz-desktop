@@ -340,6 +340,14 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in json.loads(res.stdout)], ["fresh.mp4"])
         none_res = self.run_cli("clips", "--recent", "0.000001", "--json")
         self.assertEqual(json.loads(none_res.stdout), [])
+        older = self.run_cli("clips", "--older-than", "5", "--json")
+        self.assertEqual([item["name"] for item in json.loads(older.stdout)], ["old.mp4"])
+        big = clips_dir / "big.mp4"
+        big.write_bytes(b"x" * 100)
+        min_res = self.run_cli("clips", "--min-size", "50", "--json")
+        self.assertEqual([item["name"] for item in json.loads(min_res.stdout)], ["big.mp4"])
+        max_res = self.run_cli("clips", "--max-size", "10", "--json")
+        self.assertEqual(sorted(item["name"] for item in json.loads(max_res.stdout)), ["fresh.mp4", "old.mp4"])
 
     def test_favorites_cli_add_list_remove(self) -> None:
         clips = self.root / "clips"

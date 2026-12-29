@@ -501,6 +501,9 @@ def _filter_sort_clip_entries(
     limit: Optional[int] = None,
     favorites_only: bool = False,
     recent_days: Optional[float] = None,
+    older_than_days: Optional[float] = None,
+    min_size_bytes: Optional[int] = None,
+    max_size_bytes: Optional[int] = None,
     durations: Optional[dict[tuple[str, int, int], float]] = None,
 ) -> list[tuple[Path, os.stat_result]]:
     def clip_category(path: Path) -> str:
@@ -517,6 +520,17 @@ def _filter_sort_clip_entries(
             days = 0.0
         cutoff = time.time() - days * 86400.0
         result = [(path, st) for path, st in result if st.st_mtime >= cutoff]
+    if older_than_days is not None:
+        try:
+            older_days = max(0.0, float(older_than_days))
+        except (TypeError, ValueError):
+            older_days = 0.0
+        cutoff = time.time() - older_days * 86400.0
+        result = [(path, st) for path, st in result if st.st_mtime <= cutoff]
+    if min_size_bytes is not None:
+        result = [(path, st) for path, st in result if st.st_size >= int(min_size_bytes)]
+    if max_size_bytes is not None:
+        result = [(path, st) for path, st in result if st.st_size <= int(max_size_bytes)]
     if category is not None:
         needle_cat = category.strip().casefold()
         result = [
@@ -588,6 +602,9 @@ def cmd_clips(args: argparse.Namespace) -> int:
         limit=getattr(args, "limit", None),
         favorites_only=bool(getattr(args, "favorites", False)),
         recent_days=getattr(args, "recent", None),
+        older_than_days=getattr(args, "older_than", None),
+        min_size_bytes=getattr(args, "min_size", None),
+        max_size_bytes=getattr(args, "max_size", None),
         durations=None,
     )
     duration_map = clip_meta.load_duration_cache()
@@ -1891,6 +1908,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
     p_clips.add_argument("--favorites", action="store_true", help="only favorite clips")
     p_clips.add_argument("--recent", type=float, default=None, metavar="DAYS", help="only clips saved in the last N days")
+    p_clips.add_argument("--older-than", type=float, default=None, metavar="DAYS", help="only clips older than N days")
+    p_clips.add_argument("--min-size", type=int, default=None, metavar="BYTES", help="minimum clip size in bytes")
+    p_clips.add_argument("--max-size", type=int, default=None, metavar="BYTES", help="maximum clip size in bytes")
 
     p_stats = sub.add_parser("stats", help="show library size/category summary")
     p_stats.add_argument("--json", action="store_true", help="print JSON")

@@ -78,3 +78,4 @@
 76. Scrolling the mouse wheel over the player stage adjusts volume in 5% steps with the same persisted/debounced path as the slider.
 77. Restored the clip-path formatter after the shared filename refactor and added a “Duplicate clip” context-menu action using collision-safe copy.
 78. Added `clippiz clip-info [CLIP] [--hash] [--json]` showing size, mtime, category, cached duration, favorite state, resume position and optional SHA-256.
+79. Expanded `clippiz clips` filters with `--older-than DAYS`, `--min-size BYTES` and `--max-size BYTES` for retention/audit scripts.
