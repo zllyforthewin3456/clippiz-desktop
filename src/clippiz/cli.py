@@ -1454,6 +1454,28 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as exc:
         fail("Config", str(exc))
         cfg = dict(config.DEFAULTS)
+    backup_path = paths.CONFIG_FILE.with_name(paths.CONFIG_FILE.name + ".bak")
+    if backup_path.is_file() and not backup_path.is_symlink():
+        try:
+            raw_backup = json.loads(backup_path.read_text(encoding="utf-8"))
+            if isinstance(raw_backup, dict):
+                ok("Config backup", str(backup_path))
+            else:
+                warn("Config backup", "backup is not a JSON object")
+        except (OSError, ValueError):
+            warn("Config backup", "backup is unreadable or invalid JSON")
+    usage = maintenance.library_usage()
+    ok(
+        "Library usage",
+        f"{usage['clips']} clips, {_fmt_size(int(usage['total_size']))}"
+        + (f", {_fmt_size(int(usage['free_bytes']))} free" if usage.get("free_bytes", -1) >= 0 else ""),
+    )
+    try:
+        storage_warning = maintenance.disk_space_warning(cfg)
+        if storage_warning:
+            warn("Disk space", storage_warning)
+    except Exception as exc:
+        warn("Disk space", str(exc))
 
     # Portal restore token (session token persisted by gpu-screen-recorder)
     token_mode = str(cfg.get("capture_mode") or "fullscreen")

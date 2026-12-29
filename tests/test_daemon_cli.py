@@ -654,6 +654,20 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(text.returncode, 0, text.stderr)
         self.assertIn("Removed stale temp files: 0", text.stdout)
 
+    def test_doctor_reports_library_usage_and_config_backup(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        (clips / "clip.mp4").write_bytes(b"12345")
+        cfg = self.run_cli("config", "set", "player_volume", "50")
+        self.assertEqual(cfg.returncode, 0, cfg.stderr)
+        res = self.run_cli("doctor", "--json")
+        payload = json.loads(res.stdout)
+        checks = {item["label"]: item for item in payload["checks"]}
+        self.assertIn("Config backup", checks)
+        self.assertEqual(checks["Config backup"]["level"], "ok")
+        self.assertIn("Library usage", checks)
+        self.assertIn("1 clips", checks["Library usage"]["detail"])
+
     def test_doctor_reports_hotkey_conflict(self) -> None:
         xdg = self.root / "xdg-config" / "niri"
         xdg.mkdir(parents=True, exist_ok=True)

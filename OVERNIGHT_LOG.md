@@ -63,3 +63,4 @@
 61. Added `clippiz config list [--json]` to inspect all normalized settings in text or JSON form.
 62. Added `clippiz config reset --yes [--json]` to atomically restore validated default settings while keeping the old file as config.json.bak.
 63. Added `clippiz config export [FILE]` and `config import FILE [--json]` for sharing or restoring validated JSON settings.
+64. `clippiz doctor` now checks config backup integrity and reports library clip count/size/free space plus low-disk warnings.
