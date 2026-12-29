@@ -620,6 +620,36 @@ def _resolve_play_target(raw: str | None) -> Path:
     return clips[0]
 
 
+def cmd_move(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    category = args.category.strip() if getattr(args, "category", None) is not None else None
+    if category == "":
+        category = None
+    try:
+        target = categories.move_clip(source, category)
+    except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+        print(f"Could not move clip: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "old_path": str(source),
+                    "path": str(target),
+                    "category": target.parent.name if target.parent != paths.CLIPS_DIR else "",
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(str(target))
+    return 0
+
+
 def cmd_rename(args: argparse.Namespace) -> int:
     try:
         source = _resolve_play_target(getattr(args, "clip", None))
@@ -1152,6 +1182,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rename.add_argument("new_name", help="new filename (extension preserved if omitted)")
     p_rename.add_argument("--json", action="store_true", help="print JSON")
 
+    p_move = sub.add_parser("move", help="move a clip to a category folder")
+    p_move.add_argument("clip", help="clip path or filename")
+    p_move.add_argument("category", nargs="?", default="", help="destination category (empty = Uncategorized)")
+    p_move.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1181,6 +1216,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "cleanup": cmd_cleanup,
         "play": cmd_play,
         "rename": cmd_rename,
+        "move": cmd_move,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }

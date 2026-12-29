@@ -275,6 +275,26 @@ class DaemonCliTests(unittest.TestCase):
         missing_cat = self.run_cli("import", str(source), "--category", "Missing")
         self.assertEqual(missing_cat.returncode, 1)
 
+    def test_move_command_moves_to_category_and_back(self) -> None:
+        clips = self.root / "clips"
+        (clips / "Funny").mkdir(parents=True, exist_ok=True)
+        source = clips / "clip.mp4"
+        source.write_bytes(b"x")
+        res = self.run_cli("move", str(source), "Funny", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        moved = clips / "Funny" / "clip.mp4"
+        self.assertEqual(payload["path"], str(moved))
+        self.assertEqual(payload["category"], "Funny")
+        self.assertTrue(moved.is_file())
+        back = self.run_cli("move", str(moved), "--json")
+        self.assertEqual(back.returncode, 0, back.stderr)
+        self.assertEqual(json.loads(back.stdout)["path"], str(source))
+        self.assertEqual(json.loads(back.stdout)["category"], "")
+        missing = self.run_cli("move", str(source), "Missing")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("does not exist", missing.stderr)
+
     def test_rename_command_is_collision_safe(self) -> None:
         clips = self.root / "clips"
         clips.mkdir(parents=True, exist_ok=True)

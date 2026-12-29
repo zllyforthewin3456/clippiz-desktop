@@ -42,3 +42,4 @@
 40. Settings → About now has an “Upgrades & changelog” viewer that displays the bundled upgrades/README.md in a scrollable, selectable dialog.
 41. Extracted clip filename validation into shared `clip_names.py` so gallery and CLI commands use identical extension/control-character rules.
 42. Added `clippiz rename CLIP NEW_NAME [--json]` using shared filename validation and collision-safe no-overwrite rename.
+43. Added `clippiz move CLIP [CATEGORY] [--json]` for safe category moves from scripts and terminals.
