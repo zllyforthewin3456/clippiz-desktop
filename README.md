@@ -525,6 +525,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
 | `./clippiz play [CLIP] [--json]` | Play a clip (newest by default) in an external player |
+| `./clippiz rename CLIP NEW_NAME [--json]` | Safely rename a clip without overwriting an existing file |
 | `./clippiz encoders` | Show gsr codecs and available encoder choices |
 | `./clippiz doctor` | Environment/config check with warnings and failures |
 | `./clippiz --version` | Print version |

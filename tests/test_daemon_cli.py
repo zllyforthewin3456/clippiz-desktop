@@ -275,6 +275,28 @@ class DaemonCliTests(unittest.TestCase):
         missing_cat = self.run_cli("import", str(source), "--category", "Missing")
         self.assertEqual(missing_cat.returncode, 1)
 
+    def test_rename_command_is_collision_safe(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        source = clips / "Old.mp4"
+        source.write_bytes(b"clip")
+        existing = clips / "Taken.mp4"
+        existing.write_bytes(b"existing")
+        res = self.run_cli("rename", str(source), "New Clip", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        renamed = clips / "New Clip.mp4"
+        self.assertEqual(payload["path"], str(renamed))
+        self.assertTrue(renamed.is_file())
+        self.assertFalse(source.exists())
+        conflict = self.run_cli("rename", str(renamed), "Taken.mp4")
+        self.assertEqual(conflict.returncode, 1)
+        self.assertIn("already exists", conflict.stderr)
+        self.assertTrue(renamed.exists())
+        bad = self.run_cli("rename", str(renamed), "../escape.mp4")
+        self.assertEqual(bad.returncode, 1)
+        self.assertTrue(renamed.exists())
+
     def test_play_command_launches_external_player_for_latest_clip(self) -> None:
         clips = self.root / "clips" / "Funny"
         clips.mkdir(parents=True, exist_ok=True)

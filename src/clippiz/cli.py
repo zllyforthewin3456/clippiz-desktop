@@ -31,7 +31,8 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, desktop, gsr, maintenance, niri, paths, player_state, share
+from . import __version__, categories, client, config, desktop, gsr, maintenance, niri, paths, player_state, safe_fs, share
+from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 APP_NAME = "Clippiz"
@@ -619,6 +620,28 @@ def _resolve_play_target(raw: str | None) -> Path:
     return clips[0]
 
 
+def cmd_rename(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
+        cleaned = normalize_clip_filename(args.new_name, source.name)
+        target = safe_fs.rename_no_replace(source, cleaned)
+    except FileExistsError:
+        print(f"A clip named '{cleaned}' already exists here", file=sys.stderr)
+        return 1
+    except (ValueError, OSError) as exc:
+        print(f"Could not rename clip: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"old_path": str(source), "path": str(target)}, indent=2))
+    else:
+        print(str(target))
+    return 0
+
+
 def cmd_play(args: argparse.Namespace) -> int:
     try:
         target = _resolve_play_target(getattr(args, "clip", None))
@@ -1124,6 +1147,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
     p_play.add_argument("--json", action="store_true", help="print JSON")
 
+    p_rename = sub.add_parser("rename", help="safely rename a clip without overwriting")
+    p_rename.add_argument("clip", help="clip path or filename")
+    p_rename.add_argument("new_name", help="new filename (extension preserved if omitted)")
+    p_rename.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1152,6 +1180,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "import": cmd_import,
         "cleanup": cmd_cleanup,
         "play": cmd_play,
+        "rename": cmd_rename,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }
