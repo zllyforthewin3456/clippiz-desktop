@@ -53,6 +53,8 @@ SORT_OPTIONS = [
     ("name_desc", "Name Z–A"),
     ("largest", "Largest first"),
     ("smallest", "Smallest first"),
+    ("longest", "Longest first"),
+    ("shortest", "Shortest first"),
 ]
 
 DURATION_CACHE_NAME = "clip_meta.json"
@@ -133,9 +135,17 @@ def save_duration_cache(cache: dict[tuple[str, int, int], float]) -> bool:
 
 
 def filter_sort_clips(
-    clips: list[Clip], query: str = "", sort_mode: str = "newest"
+    clips: list[Clip],
+    query: str = "",
+    sort_mode: str = "newest",
+    durations: Optional[dict[Any, Any]] = None,
 ) -> list[Clip]:
-    """Filter *clips* by name/category text and sort by the chosen mode."""
+    """Filter *clips* by name/category text and sort by the chosen mode.
+
+    ``durations`` may map either ``clip.cache_key()`` tuples or clip path
+    strings to seconds; clips without a known duration sort after known ones
+    for the duration-based modes.
+    """
     needle = (query or "").strip().casefold()
     result = [
         clip
@@ -144,6 +154,21 @@ def filter_sort_clips(
         or needle in clip.name.casefold()
         or needle in clip.category.casefold()
     ]
+
+    def duration_of(clip: Clip) -> Optional[float]:
+        if not durations:
+            return None
+        raw = durations.get(clip.cache_key())
+        if raw is None:
+            raw = durations.get(str(clip.path))
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        return value
+
     if sort_mode == "oldest":
         result.sort(key=lambda c: (c.mtime, c.name.casefold()))
     elif sort_mode == "name_asc":
@@ -154,6 +179,15 @@ def filter_sort_clips(
         result.sort(key=lambda c: (c.size, c.mtime, c.name.casefold()), reverse=True)
     elif sort_mode == "smallest":
         result.sort(key=lambda c: (c.size, -c.mtime, c.name.casefold()))
+    elif sort_mode in ("longest", "shortest"):
+        def duration_key(clip: Clip) -> tuple:
+            seconds = duration_of(clip)
+            if seconds is None:
+                return (1, 0.0, -clip.mtime, clip.name.casefold())
+            ordered = -seconds if sort_mode == "longest" else seconds
+            return (0, ordered, -clip.mtime, clip.name.casefold())
+
+        result.sort(key=duration_key)
     else:
         result.sort(key=lambda c: (c.mtime, c.name.casefold()), reverse=True)
     return result
@@ -1310,6 +1344,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._section_flows: dict[str, Gtk.FlowBox] = {}
         self._duration_cache: dict[tuple[str, int, int], float] = load_duration_cache()
         self._duration_save_id = 0
+        self._duration_sort_refresh_id = 0
         self._texture_cache: dict[str, Gdk.Texture] = {}
         self._clips_loaded = False
         self._last_clips_dir_sig: Any = None
@@ -1827,6 +1862,12 @@ class GalleryWindow(Adw.ApplicationWindow):
                 pass
             self._duration_save_id = 0
             save_duration_cache(self._duration_cache)
+        if self._duration_sort_refresh_id:
+            try:
+                GLib.source_remove(self._duration_sort_refresh_id)
+            except Exception:  # noqa: BLE001
+                pass
+            self._duration_sort_refresh_id = 0
         self._closed = True
         self._poll_wake.set()
         if self._settings_win is not None:
@@ -2083,7 +2124,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         else:
             category_clips = [c for c in all_clips if c.category == self._active_category]
         query = self._search_text.strip()
-        clips = filter_sort_clips(category_clips, query, self._sort_mode)
+        durations = dict(self._duration_cache)
+        for meta_key, (meta_duration, _thumb) in self._meta_cache.items():
+            if meta_duration is not None:
+                durations[meta_key] = meta_duration
+        clips = filter_sort_clips(
+            category_clips, query, self._sort_mode, durations=durations
+        )
         sig = (
             self._active_category,
             query.casefold(),
@@ -2507,10 +2554,25 @@ class GalleryWindow(Adw.ApplicationWindow):
             if known is None or abs(known - float(meta[0])) > 0.001:
                 self._duration_cache[key] = float(meta[0])
                 self._schedule_duration_save()
+                if self._sort_mode in ("longest", "shortest"):
+                    self._schedule_duration_sort_refresh()
         card = self._cards_by_key.get(key)
         if meta is None or card is None:
             return
         card.set_meta(meta[0], meta[1])
+
+    def _schedule_duration_sort_refresh(self) -> None:
+        if self._duration_sort_refresh_id or self._closed:
+            return
+        self._duration_sort_refresh_id = GLib.timeout_add(
+            250, self._duration_sort_refresh_now
+        )
+
+    def _duration_sort_refresh_now(self) -> bool:
+        self._duration_sort_refresh_id = 0
+        if not self._closed:
+            self._refresh_clips(force=True)
+        return GLib.SOURCE_REMOVE
 
     def _texture_for(self, thumb: Path) -> Optional[Gdk.Texture]:
         key = str(thumb)

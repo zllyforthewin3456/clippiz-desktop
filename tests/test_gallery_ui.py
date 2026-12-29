@@ -206,6 +206,29 @@ class GalleryNonGuiTests(unittest.TestCase):
             ["Gamma.mov"],
         )
         self.assertEqual(gallery.filter_sort_clips(clips, "missing", "newest"), [])
+        durations = {
+            clips[0].cache_key(): 12.5,
+            clips[1].cache_key(): 45.0,
+            clips[2].cache_key(): 3.0,
+        }
+        # clips order: Gamma (0), alpha (1), Beta (2) by mtime desc; durations 12.5/45/3.
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "longest", durations)),
+            ["alpha.mkv", "Gamma.mov", "Beta.MP4"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "shortest", durations)),
+            ["Beta.MP4", "Gamma.mov", "alpha.mkv"],
+        )
+        partial = {clips[0].cache_key(): 4.0}
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "shortest", partial)),
+            ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
+        )
+        self.assertEqual(
+            names(gallery.filter_sort_clips(clips, "", "longest", partial)),
+            ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
+        )
 
     def test_duration_cache_roundtrip_and_safety(self) -> None:
         key = (str(paths.CLIPS_DIR / "clip.mp4"), 1_700_000_000_000_000_000, 1234)

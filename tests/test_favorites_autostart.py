@@ -137,6 +137,11 @@ class FavoritesAndAutostartTests(unittest.TestCase):
         saved = config.save_config(normalized)
         loaded = config.load_config()
         self.assertEqual(saved["gallery_sort"], loaded["gallery_sort"])
+        for mode in ("longest", "shortest"):
+            self.assertEqual(
+                config.normalize_config({"gallery_sort": mode})["gallery_sort"],
+                mode,
+            )
 
     def test_notification_args_and_cli_minimized_parser(self) -> None:
         args = daemon._clip_notification_args(

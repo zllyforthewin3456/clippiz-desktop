@@ -156,6 +156,17 @@ def validate_player_speed(value: object) -> float:
             return choice
     raise ValueError("Unsupported playback speed")
 
+GALLERY_SORT_MODES = (
+    "newest",
+    "oldest",
+    "name_asc",
+    "name_desc",
+    "largest",
+    "smallest",
+    "longest",
+    "shortest",
+)
+
 SAVE_SOUND_CHOICES = ["chime", "pop", "success", "custom", "off"]
 
 # Per-app intelligence: clip naming placeholders and profile overrides.
@@ -701,7 +712,7 @@ def normalize_config(raw: object) -> dict:
         search = ""
     cfg["gallery_search"] = search.strip()[:200]
     sort_mode = cfg.get("gallery_sort")
-    if sort_mode not in ("newest", "oldest", "name_asc", "name_desc", "largest", "smallest"):
+    if sort_mode not in GALLERY_SORT_MODES:
         sort_mode = "newest"
     cfg["gallery_sort"] = sort_mode
     filt = cfg.get("gallery_filter")

@@ -5,3 +5,4 @@
 3. `clippiz clips` now ignores symlinked clips/categories and uses one lstat snapshot, avoiding crashes when files disappear during listing.
 4. Stale category styles are pruned when folders disappear from disk, and duration caches are cleaned when categories are renamed/deleted.
 5. Added a configurable player shortcut (default `C`) to save the current frame as JPEG, with tooltip and Settings support.
+6. Added Longest-first and Shortest-first gallery sorting backed by cached clip durations, re-sorting automatically as durations finish loading.
