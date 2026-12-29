@@ -1741,6 +1741,8 @@ class GalleryWindow(Adw.ApplicationWindow):
                 "select-all": lambda *_: self._select_all_visible(),
                 "clear-selection": lambda *_: self._clear_selection(),
                 "toggle-favorite": lambda *_: self._toggle_selected_favorites(),
+                "copy-paths": lambda *_: self._copy_selected_paths(),
+                "open-folder": lambda *_: self._open_clips_folder(),
                 "escape": lambda *_: self._handle_escape(),
             }
             for name, callback in actions.items():
@@ -1760,6 +1762,8 @@ class GalleryWindow(Adw.ApplicationWindow):
                 ("<Control>a", "win.select-all"),
                 ("<Control><Shift>a", "win.clear-selection"),
                 ("<Control><Shift>f", "win.toggle-favorite"),
+                ("<Control><Shift>c", "win.copy-paths"),
+                ("<Control>o", "win.open-folder"),
                 ("Escape", "win.escape"),
                 ("F5", "win.refresh"),
             ):

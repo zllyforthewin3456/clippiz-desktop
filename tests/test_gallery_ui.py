@@ -438,6 +438,8 @@ def after_boot():
             fail("select-all action missing")
         if win.lookup_action("toggle-favorite") is None:
             fail("toggle-favorite action missing")
+        if win.lookup_action("copy-paths") is None or win.lookup_action("open-folder") is None:
+            fail("copy-paths/open-folder actions missing")
         win._select_all_visible()
         if len(win._selected_paths) != 1 or not win._selection_bar.get_reveal_child():
             fail("select-all-visible did not select clips")

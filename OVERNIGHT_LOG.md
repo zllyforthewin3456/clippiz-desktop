@@ -118,3 +118,4 @@
 116. Added `trash.restore_all()` and routed the Settings Trash restore-all action through it for consistent oldest-first collision-safe restores.
 117. Added `--loop` to `clippiz play` and loop flags to the shared external player command builder for ffplay/mpv.
 118. Added Ctrl+Shift+F gallery shortcut/action to favorite or unfavorite all selected clips.
+119. Added Ctrl+Shift+C to copy selected clip paths and Ctrl+O to open the clips folder from the gallery.
