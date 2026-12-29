@@ -173,3 +173,114 @@ def resume_position_for(
     return resume_position(
         get_position(clip_path, positions_path), duration
     )
+
+
+def move_position(
+    old_path: Any,
+    new_path: Any,
+    positions_path: Path | str | None = None,
+) -> bool:
+    old_key = clip_key(old_path)
+    new_key = clip_key(new_path)
+    if old_key == new_key:
+        return True
+    target = _resolve_path(positions_path)
+    with _lock:
+        positions = _read_positions_unlocked(target)
+        if old_key not in positions:
+            return True
+        positions[new_key] = positions.pop(old_key)
+        try:
+            _write_positions_unlocked(target, positions)
+        except OSError:
+            return False
+    return True
+
+
+def remap_positions(
+    mapping: dict[Any, Any], positions_path: Path | str | None = None
+) -> int:
+    changes = {
+        clip_key(old): clip_key(new)
+        for old, new in mapping.items()
+        if clip_key(old) != clip_key(new)
+    }
+    if not changes:
+        return 0
+    target = _resolve_path(positions_path)
+    with _lock:
+        positions = _read_positions_unlocked(target)
+        moved = 0
+        for old_key, new_key in changes.items():
+            if old_key in positions:
+                positions[new_key] = positions.pop(old_key)
+                moved += 1
+        if moved:
+            try:
+                _write_positions_unlocked(target, positions)
+            except OSError:
+                return 0
+    return moved
+
+
+def remap_prefix_positions(
+    old_prefix: Any,
+    new_prefix: Any,
+    positions_path: Path | str | None = None,
+) -> int:
+    old_dir = os.fspath(old_prefix).rstrip(os.sep) + os.sep
+    new_dir = os.fspath(new_prefix).rstrip(os.sep) + os.sep
+    if old_dir == new_dir:
+        return 0
+    target = _resolve_path(positions_path)
+    with _lock:
+        positions = _read_positions_unlocked(target)
+        moved = 0
+        updated: dict[str, float] = {}
+        for key, position in positions.items():
+            if key.startswith(old_dir):
+                updated[new_dir + key[len(old_dir):]] = position
+                moved += 1
+            else:
+                updated[key] = position
+        if moved:
+            try:
+                _write_positions_unlocked(target, updated)
+            except OSError:
+                return 0
+    return moved
+
+
+def clear_all_positions(
+    positions_path: Path | str | None = None,
+) -> int:
+    target = _resolve_path(positions_path)
+    with _lock:
+        positions = _read_positions_unlocked(target)
+        count = len(positions)
+        if not count:
+            return 0
+        try:
+            _write_positions_unlocked(target, {})
+        except OSError:
+            return 0
+    return count
+
+
+def prune_missing_positions(
+    valid_paths: Any, positions_path: Path | str | None = None
+) -> list[str]:
+    valid = {clip_key(path) for path in valid_paths}
+    target = _resolve_path(positions_path)
+    with _lock:
+        positions = _read_positions_unlocked(target)
+        stale = [key for key in positions if key not in valid]
+        if not stale:
+            return []
+        for key in stale:
+            positions.pop(key, None)
+        try:
+            _write_positions_unlocked(target, positions)
+        except OSError:
+            return []
+    return stale

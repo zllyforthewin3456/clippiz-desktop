@@ -50,9 +50,13 @@ def _dshow_audio_spec(value: Any) -> str:
 
 def _audio_devices(cfg: dict[str, Any]) -> list[str]:
     devices: list[str] = []
-    for key in ("capture_audio_device", "capture_mic_device"):
+    for key, enabled_key in (
+        ("capture_audio_device", "audio_output"),
+        ("capture_mic_device", "audio_mic"),
+    ):
         spec = _dshow_audio_spec(cfg.get(key))
-        if spec and spec not in devices:
+        enabled = bool(cfg.get(enabled_key, bool(spec)))
+        if spec and enabled and spec not in devices:
             devices.append(spec)
     return devices
 
@@ -105,6 +109,9 @@ def build_capture_command(
     keep = _keep_segment_count(cfg, segment)
     session = Path(session_dir)
     input_spec = capture_input_spec(cfg)
+    rate_mode = str(cfg.get("capture_rate_mode") or "cbr").strip().lower()
+    quality = str(cfg.get("capture_quality") or "high").strip().lower()
+    crf_by_quality = {"medium": 23, "high": 20, "very_high": 18, "ultra": 16}
 
     cmd: list[str] = [
         str(ffmpeg_path),
@@ -117,6 +124,8 @@ def build_capture_command(
         "gdigrab",
         "-framerate",
         str(fps),
+        "-draw_mouse",
+        "1" if bool(cfg.get("record_cursor", True)) else "0",
         "-i",
         input_spec,
     ]
@@ -144,12 +153,24 @@ def build_capture_command(
             "zerolatency",
             "-pix_fmt",
             "yuv420p",
-            "-b:v",
-            f"{bitrate}k",
-            "-maxrate",
-            f"{bitrate}k",
-            "-bufsize",
-            f"{bitrate * 2}k",
+        ]
+    )
+    if rate_mode == "auto":
+        crf = crf_by_quality.get(quality, 20)
+        cmd.extend(["-crf", str(crf), "-maxrate", f"{bitrate}k", "-bufsize", f"{bitrate * 2}k"])
+    else:
+        cmd.extend(
+            [
+                "-b:v",
+                f"{bitrate}k",
+                "-maxrate",
+                f"{bitrate}k",
+                "-bufsize",
+                f"{bitrate * 2}k",
+            ]
+        )
+    cmd.extend(
+        [
             "-g",
             str(gop),
             "-keyint_min",
@@ -246,8 +267,13 @@ def _capture_signature(cfg: dict[str, Any]) -> tuple[Any, ...]:
         int(cfg.get("buffer_seconds") or 60),
         int(cfg.get("capture_fps") or 60),
         int(cfg.get("capture_bitrate_kbps") or 12000),
+        str(cfg.get("capture_rate_mode") or "cbr"),
+        str(cfg.get("capture_quality") or "high"),
+        bool(cfg.get("record_cursor", True)),
         str(cfg.get("capture_audio_device") or ""),
         str(cfg.get("capture_mic_device") or ""),
+        bool(cfg.get("audio_output", bool(cfg.get("capture_audio_device")))),
+        bool(cfg.get("audio_mic", bool(cfg.get("capture_mic_device")))),
         str(cfg.get("capture_mode") or "fullscreen").strip().lower(),
         _window_id(cfg),
         str(cfg.get("capture_window_title") or "").strip(),

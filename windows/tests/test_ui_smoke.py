@@ -108,8 +108,8 @@ class UiSmokeTests(unittest.TestCase):
                 start_timers=False,
             )
             self.assertEqual(
-                window._category_combo.count(), 4
-            )  # All, Uncategorized, Favorites, Funny
+                window._category_combo.count(), 5
+            )  # All, Recent, Uncategorized, Favorites, Funny
             self.assertGreaterEqual(
                 window._category_combo.findData("__favorites__"), 0
             )
@@ -129,15 +129,17 @@ class UiSmokeTests(unittest.TestCase):
             tab_labels = [
                 dialog._tabs.tabText(i) for i in range(dialog._tabs.count())
             ]
-            self.assertGreaterEqual(dialog._tabs.count(), 7)
+            self.assertEqual(dialog._tabs.count(), 9)
             for label in (
                 "Capture",
                 "Apps",
+                "Encoding",
+                "Audio",
                 "Sounds",
+                "Hotkey",
                 "Player",
                 "Storage",
-                "Hotkey & Startup",
-                "OBS (Legacy)",
+                "About",
             ):
                 self.assertIn(label, tab_labels)
             dialog._engine.setCurrentIndex(dialog._engine.findData("obs"))
@@ -147,7 +149,7 @@ class UiSmokeTests(unittest.TestCase):
             dialog.deleteLater()
             controller.state = "running"
             window._apply_status(controller.status())
-            self.assertEqual(window._capture_btn.text(), "Stop Capture")
+            self.assertEqual(window._capture_btn.text(), "Stop capture")
             self.assertFalse(window._copy_btn.isEnabled())
             window._clip_list.setCurrentRow(0)
             self.assertTrue(window._copy_btn.isEnabled())
@@ -332,14 +334,16 @@ class UiSmokeTests(unittest.TestCase):
             window._search_edit.setText("")
             self.assertEqual(window._clip_list.count(), 3)
 
-            # All six sort modes are available and persisted.
-            self.assertEqual(window._sort_combo.count(), 6)
+            # All eight sort modes are available and persisted.
+            self.assertEqual(window._sort_combo.count(), 8)
             for label, mode in (
                 ("Oldest first", "oldest"),
-                ("Name A-Z", "name_asc"),
-                ("Name Z-A", "name_desc"),
+                ("Name A–Z", "name_asc"),
+                ("Name Z–A", "name_desc"),
                 ("Largest first", "largest"),
                 ("Smallest first", "smallest"),
+                ("Longest first", "longest"),
+                ("Shortest first", "shortest"),
                 ("Newest first", "newest"),
             ):
                 index = window._sort_combo.findData(mode)
@@ -834,14 +838,16 @@ class UiSmokeTests(unittest.TestCase):
             labels = captured[0].labels
             for wanted in (
                 "Play",
+                "Play in external player",
                 "Trim clip…",
-                "Copy clip to clipboard",
+                "Share (copy MP4 to paste)",
                 "Open in folder",
                 "Copy path",
+                "Duplicate clip",
                 "Rename…",
                 "Remove from favorites",
                 "Move to category…",
-                "Delete clip",
+                "Delete…",
             ):
                 self.assertIn(wanted, labels)
 
@@ -970,11 +976,13 @@ class UiSmokeTests(unittest.TestCase):
                 [
                     "Capture",
                     "Apps",
+                    "Encoding",
+                    "Audio",
                     "Sounds",
+                    "Hotkey",
                     "Player",
                     "Storage",
-                    "Hotkey & Startup",
-                    "OBS (Legacy)",
+                    "About",
                 ],
             )
             # Existing controls still live and usable across tabs.
@@ -1007,14 +1015,9 @@ class UiSmokeTests(unittest.TestCase):
             duplicate._player_hotkey_combos["play_pause"].setCurrentIndex(
                 duplicate._player_hotkey_combos["play_pause"].findData("P")
             )
-            with mock.patch.object(
-                main_window_module.QMessageBox, "warning"
-            ) as warning:
-                duplicate._on_accept()
-            warning.assert_called_once()
-            self.assertIn(
-                "assigned to both", warning.call_args.args[2]
-            )
+            duplicate._on_accept()
+            self.assertFalse(duplicate._error_banner.isHidden())
+            self.assertIn("assigned to both", duplicate._error_banner.text())
             self.assertNotEqual(
                 duplicate.result(), SettingsDialog.DialogCode.Accepted
             )
@@ -1717,11 +1720,9 @@ class UiSmokeTests(unittest.TestCase):
             dialog._clip_name_template.setText("{bad}")
             self.assertFalse(dialog._validate_template_field())
             self.assertIn("Unknown", dialog._template_status_label.text())
-            with mock.patch.object(
-                main_window_module.QMessageBox, "warning"
-            ) as warning:
-                dialog._on_accept()
-            warning.assert_called_once()
+            dialog._on_accept()
+            self.assertFalse(dialog._error_banner.isHidden())
+            self.assertIn("Unknown", dialog._error_banner.text())
             self.assertNotEqual(
                 dialog.result(), SettingsDialog.DialogCode.Accepted
             )
@@ -1777,32 +1778,20 @@ class UiSmokeTests(unittest.TestCase):
 
             # Direct profile editor validation and roundtrip.
             editor = ProfileDialog(None, ["Existing"])
-            with mock.patch.object(
-                profile_dialog_module.QMessageBox, "warning"
-            ) as warning:
-                editor._on_accept()
-            warning.assert_called_once()
+            editor._on_accept()
+            self.assertIn("process wildcard", editor._error_label.text())
             editor.name_edit.setText("My Game")
-            with mock.patch.object(
-                profile_dialog_module.QMessageBox, "warning"
-            ) as warning:
-                editor._on_accept()
-            warning.assert_called_once()
+            editor._on_accept()
+            self.assertIn("process wildcard", editor._error_label.text())
             editor.match_process_edit.setText("C:\\Games\\MyGame.exe")
             editor.match_title_edit.setText("My Game")
             editor.category_combo.setEditText("bad/name")
-            with mock.patch.object(
-                profile_dialog_module.QMessageBox, "warning"
-            ) as warning:
-                editor._on_accept()
-            warning.assert_called_once()
+            editor._on_accept()
+            self.assertIn("Category name is invalid", editor._error_label.text())
             editor.category_combo.setEditText("MyCategory")
             editor.buffer_seconds.setValue(3)
-            with mock.patch.object(
-                profile_dialog_module.QMessageBox, "warning"
-            ) as warning:
-                editor._on_accept()
-            warning.assert_called_once()
+            editor._on_accept()
+            self.assertIn("Buffer seconds", editor._error_label.text())
             editor.buffer_seconds.setValue(90)
             editor.capture_fps.setValue(45)
             editor.capture_bitrate.setValue(9000)
@@ -1912,13 +1901,10 @@ class UiSmokeTests(unittest.TestCase):
                     for text in missing_texts
                 )
             )
-            with mock.patch.object(
-                main_window_module.QMessageBox, "warning"
-            ) as warning:
-                missing_dialog._on_accept()
-            warning.assert_called_once()
+            missing_dialog._on_accept()
+            self.assertFalse(missing_dialog._error_banner.isHidden())
             self.assertIn(
-                "not currently open", warning.call_args.args[2]
+                "not currently open", missing_dialog._error_banner.text()
             )
             missing_dialog.deleteLater()
 
@@ -2659,7 +2645,7 @@ class UiSmokeTests(unittest.TestCase):
                     self.assertFalse(window._brand_logo_label.pixmap().isNull())
                     dialog = SettingsDialog(window.cfg, window)
                     self.assertEqual(dialog.windowTitle(), "My Clippiz Settings")
-                    self.assertIn("My Clippiz", dialog._heading.text())
+                    self.assertEqual(dialog._heading.text(), "Settings")
                     self.assertEqual(
                         dialog._theme_status_label.text(), "Theme: Ocean Rose"
                     )

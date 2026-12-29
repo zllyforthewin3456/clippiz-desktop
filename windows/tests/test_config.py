@@ -81,9 +81,9 @@ class ConfigTests(unittest.TestCase):
             }
         )
         self.assertEqual(invalid["capture_engine"], "builtin")
-        self.assertEqual(invalid["buffer_seconds"], 60)
-        self.assertEqual(invalid["capture_fps"], 60)
-        self.assertEqual(invalid["capture_bitrate_kbps"], 12000)
+        self.assertEqual(invalid["buffer_seconds"], 2)
+        self.assertEqual(invalid["capture_fps"], 240)
+        self.assertEqual(invalid["capture_bitrate_kbps"], 500)
 
         bad_hotkey = config.normalize_config({"hotkey": "not a hotkey"})
         self.assertEqual(bad_hotkey["hotkey"], "Ctrl+Shift+S")

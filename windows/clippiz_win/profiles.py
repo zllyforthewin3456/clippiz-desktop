@@ -281,4 +281,14 @@ def profile_summary(profile: dict[str, Any]) -> str:
         parts.append(f"desktop audio {profile['capture_audio_device']}")
     if profile.get("capture_mic_device"):
         parts.append(f"mic {profile['capture_mic_device']}")
+    if profile.get("capture_quality"):
+        parts.append(f"quality {profile['capture_quality']}")
+    if profile.get("capture_rate_mode"):
+        parts.append(f"rate {profile['capture_rate_mode']}")
+    if profile.get("record_cursor") is not None:
+        parts.append("cursor " + ("on" if profile["record_cursor"] else "off"))
+    if profile.get("audio_output") is not None:
+        parts.append("desktop audio " + ("on" if profile["audio_output"] else "off"))
+    if profile.get("audio_mic") is not None:
+        parts.append("mic " + ("on" if profile["audio_mic"] else "off"))
     return " · ".join(parts) or "Matches the app/game without overrides"

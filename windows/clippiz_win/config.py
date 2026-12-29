@@ -6,6 +6,7 @@ atomic and every value is normalized so a bad edit cannot crash the app.
 from __future__ import annotations
 
 import json
+import math
 import os
 import string
 import tempfile
@@ -19,6 +20,15 @@ from .hotkey import DEFAULT_HOTKEY, normalize_hotkey
 
 SAVE_SOUND_CHOICES = ("chime", "pop", "success", "custom", "off")
 CAPTURE_ENGINES = ("builtin", "obs")
+CAPTURE_ENCODER_CHOICES = ("cpu-h264",)
+CAPTURE_QUALITY_CHOICES = ("medium", "high", "very_high", "ultra")
+CAPTURE_QUALITY_LABELS = {
+    "medium": "Medium",
+    "high": "High",
+    "very_high": "Very high",
+    "ultra": "Ultra",
+}
+CAPTURE_RATE_MODES = ("auto", "cbr")
 GALLERY_SORT_MODES = (
     "newest",
     "oldest",
@@ -26,16 +36,30 @@ GALLERY_SORT_MODES = (
     "name_desc",
     "largest",
     "smallest",
+    "longest",
+    "shortest",
 )
 GALLERY_FILTER_ALL = "__all__"
 GALLERY_FILTER_FAVORITES = "__favorites__"
+GALLERY_FILTER_RECENT = "__recent__"
+RECENT_DAYS = 7
 
 PLAYER_HOTKEY_ACTIONS = [
     ("play_pause", "Play / Pause"),
     ("skip_back", "Skip back 10 seconds"),
     ("skip_forward", "Skip forward 10 seconds"),
+    ("skip_back_long", "Skip back 60 seconds"),
+    ("skip_forward_long", "Skip forward 60 seconds"),
+    ("frame_back", "Previous frame"),
+    ("frame_forward", "Next frame"),
     ("mute", "Mute / Unmute"),
+    ("volume_down", "Volume down"),
+    ("volume_up", "Volume up"),
     ("fullscreen", "Fullscreen"),
+    ("save_frame", "Save current frame"),
+    ("speed_next", "Cycle playback speed"),
+    ("speed_reset", "Reset playback speed to 1x"),
+    ("loop_toggle", "Toggle loop playback"),
     ("jump_start", "Jump to start"),
     ("jump_end", "Jump to end"),
 ]
@@ -43,14 +67,25 @@ PLAYER_HOTKEY_DEFAULTS = {
     "play_pause": "Space",
     "skip_back": "Left",
     "skip_forward": "Right",
+    "skip_back_long": "Page_Up",
+    "skip_forward_long": "Page_Down",
+    "frame_back": "Comma",
+    "frame_forward": "Period",
     "mute": "M",
+    "volume_down": "Down",
+    "volume_up": "Up",
     "fullscreen": "F",
+    "save_frame": "C",
+    "speed_next": "S",
+    "speed_reset": "1",
+    "loop_toggle": "L",
     "jump_start": "Home",
     "jump_end": "End",
 }
 _PLAYER_KEY_NAMES = (
     ["None", "Space", "Left", "Right", "Up", "Down", "Home", "End",
-     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab"]
+     "Page_Up", "Page_Down", "Escape", "Return", "BackSpace", "Tab",
+     "Comma", "Period"]
     + [chr(code) for code in range(ord("A"), ord("Z") + 1)]
     + [str(digit) for digit in range(10)]
     + [f"F{number}" for number in range(1, 13)]
@@ -90,6 +125,10 @@ _PLAYER_KEY_ALIASES: dict[str, str] = {
     "backspace": "BackSpace",
     "back_space": "BackSpace",
     "tab": "Tab",
+    "comma": "Comma",
+    ",": "Comma",
+    "period": "Period",
+    ".": "Period",
 }
 for _letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
     _PLAYER_KEY_ALIASES[_letter] = _letter
@@ -104,6 +143,8 @@ PLAYER_HOTKEY_CONFIG_KEYS = {
     "player_hotkeys_enabled",
     *(f"player_hotkey_{action}" for action, _label in PLAYER_HOTKEY_ACTIONS),
 }
+PLAYER_SPEED_CHOICES = (0.25, 0.5, 1.0, 1.5, 2.0)
+PLAYER_DEFAULT_SPEED = 1.0
 PLAYER_DEFAULT_WIDTH = 1000
 PLAYER_DEFAULT_HEIGHT = 680
 PLAYER_MIN_WIDTH = 620
@@ -113,10 +154,26 @@ PLAYER_MAX_HEIGHT = 4320
 PLAYER_STATE_CONFIG_KEYS = {
     "player_volume",
     "player_muted",
+    "player_speed",
+    "player_loop",
     "player_width",
     "player_height",
     "player_fullscreen",
 }
+
+
+def validate_player_speed(value: object) -> float:
+    """Return a supported playback speed or raise ValueError."""
+    try:
+        speed = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Playback speed must be a number") from exc
+    if not math.isfinite(speed):
+        raise ValueError("Playback speed must be finite")
+    for choice in PLAYER_SPEED_CHOICES:
+        if abs(speed - choice) < 1e-9:
+            return choice
+    raise ValueError("Unsupported playback speed")
 
 CLIP_NAME_TEMPLATE_FIELDS = ("app", "title", "date", "time", "profile")
 APP_PROFILE_MAX_COUNT = 40
@@ -124,6 +181,12 @@ APP_PROFILE_CAPTURE_KEYS = (
     "buffer_seconds",
     "capture_fps",
     "capture_bitrate_kbps",
+    "capture_encoder",
+    "capture_quality",
+    "capture_rate_mode",
+    "record_cursor",
+    "audio_output",
+    "audio_mic",
     "capture_audio_device",
     "capture_mic_device",
 )
@@ -275,6 +338,33 @@ def normalize_app_profile(raw: object) -> Optional[dict[str, Any]]:
         or match_title[:64].strip()
     )
     category = _validate_profile_category(raw.get("category"))
+    encoder = raw.get("capture_encoder")
+    if encoder not in ("cpu-h264",):
+        encoder = None
+    quality = raw.get("capture_quality")
+    if not isinstance(quality, str) or quality.strip().lower() not in CAPTURE_QUALITY_CHOICES:
+        quality = None
+    else:
+        quality = quality.strip().lower()
+    rate_mode = raw.get("capture_rate_mode")
+    if not isinstance(rate_mode, str) or rate_mode.strip().lower() not in ("cbr", "auto"):
+        rate_mode = None
+    else:
+        rate_mode = rate_mode.strip().lower()
+
+    def bool_override(value):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str):
+            low = value.strip().lower()
+            if low in ("1", "true", "yes", "on"):
+                return True
+            if low in ("0", "false", "no", "off"):
+                return False
+        return None
+
     return {
         "name": name,
         "match_process": match_process,
@@ -285,6 +375,12 @@ def normalize_app_profile(raw: object) -> Optional[dict[str, Any]]:
         "capture_bitrate_kbps": _optional_int(
             raw.get("capture_bitrate_kbps"), 1000, 100000
         ),
+        "capture_encoder": encoder,
+        "capture_quality": quality,
+        "capture_rate_mode": rate_mode,
+        "record_cursor": bool_override(raw.get("record_cursor")),
+        "audio_output": bool_override(raw.get("audio_output")),
+        "audio_mic": bool_override(raw.get("audio_mic")),
         "capture_audio_device": _audio_device_or_none(
             raw.get("capture_audio_device")
         ),
@@ -344,6 +440,12 @@ DEFAULTS: dict[str, Any] = {
     "hotkey": DEFAULT_HOTKEY,
     "auto_categorize": True,
     "start_with_windows": False,
+    "capture_encoder": "cpu-h264",
+    "capture_quality": "high",
+    "capture_rate_mode": "cbr",
+    "record_cursor": True,
+    "audio_output": False,
+    "audio_mic": False,
     "save_sound": "chime",
     "save_sound_file": "",
     "gallery_search": "",
@@ -359,6 +461,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "player_volume": 100,
     "player_muted": False,
+    "player_speed": PLAYER_DEFAULT_SPEED,
+    "player_loop": False,
     "player_width": PLAYER_DEFAULT_WIDTH,
     "player_height": PLAYER_DEFAULT_HEIGHT,
     "player_fullscreen": False,
@@ -435,17 +539,47 @@ def normalize_config(raw: Any) -> dict[str, Any]:
     else:
         cfg["capture_engine"] = DEFAULTS["capture_engine"]
 
-    cfg["buffer_seconds"] = _as_int(
-        raw.get("buffer_seconds"), cfg["buffer_seconds"], 5, 600
+    cfg["buffer_seconds"] = _clamp_int(
+        raw.get("buffer_seconds"), cfg["buffer_seconds"], 2, 86400
     )
-    cfg["capture_fps"] = _as_int(
-        raw.get("capture_fps"), cfg["capture_fps"], 15, 120
+    cfg["capture_fps"] = _clamp_int(
+        raw.get("capture_fps"), cfg["capture_fps"], 15, 240
     )
-    cfg["capture_bitrate_kbps"] = _as_int(
-        raw.get("capture_bitrate_kbps"), cfg["capture_bitrate_kbps"], 1000, 100000
+    cfg["capture_bitrate_kbps"] = _clamp_int(
+        raw.get("capture_bitrate_kbps"), cfg["capture_bitrate_kbps"], 500, 200000
     )
     cfg["capture_audio_device"] = _clean_device(raw.get("capture_audio_device"))
     cfg["capture_mic_device"] = _clean_device(raw.get("capture_mic_device"))
+    cfg["audio_output"] = _as_bool(
+        raw.get("audio_output"), bool(cfg["capture_audio_device"])
+    )
+    cfg["audio_mic"] = _as_bool(
+        raw.get("audio_mic"), bool(cfg["capture_mic_device"])
+    )
+    encoder = raw.get("capture_encoder")
+    cfg["capture_encoder"] = (
+        encoder.strip().lower()
+        if isinstance(encoder, str)
+        and encoder.strip().lower() in CAPTURE_ENCODER_CHOICES
+        else DEFAULTS["capture_encoder"]
+    )
+    quality = raw.get("capture_quality")
+    cfg["capture_quality"] = (
+        quality.strip().lower()
+        if isinstance(quality, str)
+        and quality.strip().lower() in CAPTURE_QUALITY_CHOICES
+        else DEFAULTS["capture_quality"]
+    )
+    rate_mode = raw.get("capture_rate_mode")
+    cfg["capture_rate_mode"] = (
+        rate_mode.strip().lower()
+        if isinstance(rate_mode, str)
+        and rate_mode.strip().lower() in CAPTURE_RATE_MODES
+        else DEFAULTS["capture_rate_mode"]
+    )
+    cfg["record_cursor"] = _as_bool(
+        raw.get("record_cursor"), cfg["record_cursor"]
+    )
 
     mode = raw.get("capture_mode")
     if isinstance(mode, str) and mode.strip().lower() in ("fullscreen", "window"):
@@ -552,6 +686,7 @@ def normalize_config(raw: Any) -> dict[str, Any]:
         if filter_value.startswith("__") and filter_value not in (
             GALLERY_FILTER_ALL,
             GALLERY_FILTER_FAVORITES,
+            GALLERY_FILTER_RECENT,
         ):
             filter_value = GALLERY_FILTER_ALL
     cfg["gallery_filter"] = filter_value
@@ -571,6 +706,13 @@ def normalize_config(raw: Any) -> dict[str, Any]:
     cfg["player_muted"] = _as_bool(
         raw.get("player_muted"), cfg["player_muted"]
     )
+    try:
+        cfg["player_speed"] = validate_player_speed(
+            raw.get("player_speed", cfg["player_speed"])
+        )
+    except ValueError:
+        cfg["player_speed"] = PLAYER_DEFAULT_SPEED
+    cfg["player_loop"] = _as_bool(raw.get("player_loop"), cfg["player_loop"])
     cfg["player_width"] = _clamp_int(
         raw.get("player_width"),
         cfg["player_width"],

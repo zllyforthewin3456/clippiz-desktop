@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (
     QEventLoop,
+    QFileSystemWatcher,
     QObject,
     QRunnable,
     QSize,
@@ -17,22 +18,17 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
-    QListView,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -57,16 +53,20 @@ from .. import (
     library,
     maintenance,
     paths,
+    player_state,
     profiles,
     share,
     sounds,
+    trash,
     winutil,
 )
 from ..backend import create_controller
 from ..obs import ObsError
 from . import theme
 from .category_style_dialog import CategoryStyleDialog
+from .clip_grid import ClipGrid, ClipItem, RailChipButton
 from .hotkey_filter import WinHotkeyFilter
+from .message_dialogs import QInputDialog, QMessageBox
 from .player import PlayerWindow
 from .settings_dialog import SettingsDialog
 from .trim_dialog import TrimDialog
@@ -287,6 +287,14 @@ class MainWindow(QMainWindow):
         self._really_quit = False
         self._status_timer: QTimer | None = None
         self._clip_timer: QTimer | None = None
+        self._tile_size = (224, 126)
+        self._view_mode = "grid"
+        self._theme_watcher: QFileSystemWatcher | None = None
+        self._theme_reload_timer = QTimer(self)
+        self._theme_reload_timer.setSingleShot(True)
+        self._theme_reload_timer.setInterval(250)
+        self._theme_reload_timer.timeout.connect(self._reload_theme_from_watcher)
+        self._shortcuts: list[QShortcut] = []
 
         self._enforce_storage_limits(announce=False)
         self.setWindowTitle(theme.active_app_name())
@@ -297,8 +305,10 @@ class MainWindow(QMainWindow):
         self._populate_categories()
         self._refresh_clips(force=True)
         self._update_profile_ui()
+        self._setup_shortcuts()
         self._setup_tray()
         self._setup_hotkey()
+        self._setup_theme_watcher()
 
         if start_timers:
             self._status_timer = QTimer(self)
@@ -320,180 +330,230 @@ class MainWindow(QMainWindow):
         central = theme.AmbientWidget(self)
         central.setObjectName("ambientRoot")
         self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(22, 16, 22, 12)
-        layout.setSpacing(12)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # ------------------------------------------------------- header
-        header = QHBoxLayout()
-        header.setSpacing(11)
-        self._brand_logo_label = QLabel(self)
-        self._brand_logo_label.setPixmap(theme.brand_pixmap(42))
-        self._brand_logo_label.setFixedSize(42, 42)
-        header.addWidget(self._brand_logo_label)
-
-        brand_col = QVBoxLayout()
-        brand_col.setSpacing(0)
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(9)
-        self._app_title_label = QLabel(theme.active_app_name(), self)
-        self._app_title_label.setObjectName("title")
-        brand_row.addWidget(self._app_title_label)
-        self._profile_label = QLabel("", self)
+        # ------------------------------------------------ header bar
+        header = QFrame(central)
+        header.setObjectName("headerBar")
+        header.setFixedHeight(44)
+        h = QHBoxLayout(header)
+        h.setContentsMargins(12, 5, 12, 5)
+        h.setSpacing(6)
+        self._brand_logo_label = QLabel(header)
+        self._brand_logo_label.setPixmap(theme.logo_pixmap(26))
+        self._brand_logo_label.setFixedSize(26, 26)
+        h.addWidget(self._brand_logo_label)
+        self._app_title_label = QLabel(theme.active_app_name(), header)
+        self._app_title_label.setObjectName("appHeaderTitle")
+        h.addWidget(self._app_title_label)
+        self._refresh_btn = QPushButton(header)
+        self._refresh_btn.setObjectName("iconButton")
+        self._refresh_btn.setIcon(theme.icon("refresh", None, 16))
+        self._refresh_btn.setIconSize(QSize(16, 16))
+        self._refresh_btn.setToolTip("Refresh clips (F5)")
+        self._refresh_btn.setAccessibleName("Refresh clips")
+        self._refresh_btn.clicked.connect(self._on_refresh_clicked)
+        h.addWidget(self._refresh_btn)
+        self._profile_label = QLabel("", header)
         self._profile_label.setObjectName("profileBadge")
         self._profile_label.setVisible(False)
-        brand_row.addWidget(self._profile_label)
-        brand_row.addStretch(1)
-        brand_col.addLayout(brand_row)
-        brand_subtitle = QLabel("REPLAY STUDIO  ·  WINDOWS", self)
-        brand_subtitle.setObjectName("brandSubtitle")
-        brand_col.addWidget(brand_subtitle)
-        header.addLayout(brand_col)
-        header.addStretch(1)
-
-        self._refresh_btn = QPushButton("⟳", self)
-        self._refresh_btn.setObjectName("iconButton")
-        self._refresh_btn.setToolTip("Refresh clips and capture status")
-        self._refresh_btn.setAccessibleName("Refresh")
-        self._refresh_btn.clicked.connect(self._on_refresh_clicked)
-        header.addWidget(self._refresh_btn)
-
-        self._settings_btn = QPushButton("⚙", self)
+        h.addWidget(self._profile_label)
+        h.addStretch(1)
+        self._save_btn = QPushButton(" Save Clip", header)
+        self._save_btn.setObjectName("saveClipButton")
+        self._save_btn.setIcon(theme.icon("record", None, 15))
+        self._save_btn.setIconSize(QSize(15, 15))
+        self._save_btn.setToolTip("Save the current replay buffer clip")
+        self._save_btn.clicked.connect(self._on_save_clip)
+        h.addWidget(self._save_btn)
+        self._settings_btn = QPushButton(header)
         self._settings_btn.setObjectName("iconButton")
+        self._settings_btn.setIcon(theme.icon("settings", None, 16))
+        self._settings_btn.setIconSize(QSize(16, 16))
         self._settings_btn.setToolTip("Settings")
         self._settings_btn.setAccessibleName("Settings")
         self._settings_btn.clicked.connect(self._on_settings)
-        header.addWidget(self._settings_btn)
+        h.addWidget(self._settings_btn)
+        self._folder_btn = QPushButton(header)
+        self._folder_btn.setObjectName("iconButton")
+        self._folder_btn.setIcon(theme.icon("folder", None, 16))
+        self._folder_btn.setIconSize(QSize(16, 16))
+        self._folder_btn.setToolTip("Open clips folder")
+        self._folder_btn.setAccessibleName("Open clips folder")
+        self._folder_btn.clicked.connect(self._open_clips_folder)
+        self._open_folder_btn = self._folder_btn
+        h.addWidget(self._folder_btn)
+        outer.addWidget(header)
 
-        self._capture_btn = QPushButton("Start Capture", self)
-        self._capture_btn.setObjectName("captureButton")
-        self._capture_btn.setProperty("running", False)
-        self._capture_btn.setToolTip(
-            "Start or stop the replay buffer capture"
-        )
+        # ------------------------------------------------- body row
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        outer.addLayout(body, 1)
+
+        # Left rail: library navigation + recent stats + recorder controls.
+        rail = QFrame(central)
+        rail.setObjectName("libraryRail")
+        rail.setFixedWidth(190)
+        self._rail = rail
+        rail_col = QVBoxLayout(rail)
+        rail_col.setContentsMargins(0, 0, 0, 0)
+        rail_col.setSpacing(0)
+
+        rail_scroller = QScrollArea(rail)
+        rail_scroller.setWidgetResizable(True)
+        rail_scroller.setFrameShape(QFrame.Shape.NoFrame)
+        rail_scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        rail_scroller.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        rail_body = QWidget()
+        rail_body.setObjectName("transparentPane")
+        rbl = QVBoxLayout(rail_body)
+        rbl.setContentsMargins(8, 12, 8, 12)
+        rbl.setSpacing(8)
+        rail_heading = QLabel("Library", rail_body)
+        rail_heading.setObjectName("railHeading")
+        rbl.addWidget(rail_heading)
+        self._rail_categories_layout = QVBoxLayout()
+        self._rail_categories_layout.setContentsMargins(0, 0, 0, 0)
+        self._rail_categories_layout.setSpacing(2)
+        rbl.addLayout(self._rail_categories_layout)
+
+        def section_divider() -> QFrame:
+            line = QFrame(rail_body)
+            line.setObjectName("sectionDivider")
+            line.setFixedHeight(1)
+            line.setStyleSheet(
+                f"background-color: {theme.active_theme()['border']}; border: none;"
+            )
+            return line
+
+        rbl.addWidget(section_divider())
+        self._stat_clip_box = QPushButton(rail_body)
+        self._stat_clip_box.setObjectName("statCardButton")
+        self._stat_clip_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._stat_clip_box.setToolTip("Play the latest saved clip")
+        self._stat_clip_box.clicked.connect(self._play_latest_clip)
+        clip_stat_layout = QVBoxLayout(self._stat_clip_box)
+        clip_stat_layout.setContentsMargins(8, 6, 8, 6)
+        clip_stat_layout.setSpacing(3)
+        cap = QLabel("Latest capture", self._stat_clip_box)
+        cap.setObjectName("railStatCaption")
+        clip_stat_layout.addWidget(cap)
+        self._stat_clip_val = QLabel("—", self._stat_clip_box)
+        self._stat_clip_val.setObjectName("railStatValue")
+        clip_stat_layout.addWidget(self._stat_clip_val)
+        self._stat_clip_detail = QLabel("", self._stat_clip_box)
+        self._stat_clip_detail.setObjectName("railStatDetail")
+        clip_stat_layout.addWidget(self._stat_clip_detail)
+        for child in (cap, self._stat_clip_val, self._stat_clip_detail):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        rbl.addWidget(self._stat_clip_box)
+
+        library_stat = QWidget(rail_body)
+        lib_stat_layout = QVBoxLayout(library_stat)
+        lib_stat_layout.setContentsMargins(8, 4, 8, 6)
+        lib_stat_layout.setSpacing(3)
+        cap = QLabel("Library totals", library_stat)
+        cap.setObjectName("railStatCaption")
+        lib_stat_layout.addWidget(cap)
+        self._stat_library_val = QLabel("0 clips", library_stat)
+        self._stat_library_val.setObjectName("railStatValue")
+        lib_stat_layout.addWidget(self._stat_library_val)
+        self._stat_library_detail = QLabel("", library_stat)
+        self._stat_library_detail.setObjectName("railStatDetail")
+        lib_stat_layout.addWidget(self._stat_library_detail)
+        rbl.addWidget(library_stat)
+        rbl.addStretch(1)
+        rail_scroller.setWidget(rail_body)
+        rail_col.addWidget(rail_scroller, 1)
+
+        status = QFrame(rail)
+        status.setObjectName("railStatus")
+        sl = QVBoxLayout(status)
+        sl.setContentsMargins(12, 10, 12, 12)
+        sl.setSpacing(7)
+        status_heading = QHBoxLayout()
+        status_heading.setSpacing(7)
+        self._dot = QLabel("●", status)
+        self._dot.setObjectName("statusDot")
+        self._dot.setProperty("state", "disconnected")
+        status_heading.addWidget(self._dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        status_title = QLabel("Recorder", status)
+        status_title.setObjectName("statusTitle")
+        status_heading.addWidget(status_title, 1)
+        sl.addLayout(status_heading)
+        self._status_label = QLabel("", status)
+        self._status_label.setObjectName("statusMessage")
+        self._status_label.setWordWrap(True)
+        self._status_label.setMaximumWidth(160)
+        self._status_message_label = self._status_label
+        sl.addWidget(self._status_label)
+        cap = QLabel("Replay buffer", status)
+        cap.setObjectName("railStatCaption")
+        sl.addWidget(cap)
+        self._stat_buffer_val = QLabel("—", status)
+        self._stat_buffer_val.setObjectName("railStatValue")
+        sl.addWidget(self._stat_buffer_val)
+        self._stat_buffer_detail = QLabel("", status)
+        self._stat_buffer_detail.setObjectName("railStatDetail")
+        sl.addWidget(self._stat_buffer_detail)
+        self._capture_btn = QPushButton("Start capture", status)
+        self._capture_btn.setObjectName("flatButton")
+        self._capture_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._capture_btn.setToolTip("Start or stop the replay buffer capture")
         self._capture_btn.clicked.connect(self._on_toggle_capture)
-        header.addWidget(self._capture_btn)
+        sl.addWidget(self._capture_btn)
+        self._hotkey_hint = QLabel("", status)
+        self._hotkey_hint.setObjectName("hotkeyHint")
+        self._hotkey_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hotkey_badge = self._hotkey_hint
+        sl.addWidget(self._hotkey_hint)
+        self._hotkey_banner = QPushButton("Hotkey settings", status)
+        self._hotkey_banner.setObjectName("flatButton")
+        self._hotkey_banner.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hotkey_banner.clicked.connect(self._open_hotkey_settings)
+        sl.addWidget(self._hotkey_banner)
+        rail_col.addWidget(status)
+        body.addWidget(rail)
 
-        self._save_btn = QPushButton("Save Clip", self)
-        self._save_btn.setObjectName("saveClipButton")
-        self._save_btn.setToolTip("Save the current replay buffer clip")
-        self._save_btn.clicked.connect(self._on_save_clip)
-        header.addWidget(self._save_btn)
-        layout.addLayout(header)
+        # Right workspace.
+        main = QWidget(central)
+        main.setObjectName("transparentPane")
+        main_col = QVBoxLayout(main)
+        main_col.setContentsMargins(0, 0, 0, 0)
+        main_col.setSpacing(0)
+        body.addWidget(main, 1)
 
-        # -------------------------------------------------- status card
-        status_card = QFrame(self)
-        status_card.setObjectName("statusCard")
-        theme.add_shadow(status_card, blur=26, y_offset=7, alpha=95)
-        status_layout = QHBoxLayout(status_card)
-        status_layout.setContentsMargins(16, 11, 16, 11)
-        status_layout.setSpacing(12)
-        self._status_dot = QLabel(self)
-        self._status_dot.setObjectName("statusDot")
-        self._status_dot.setProperty("state", "disconnected")
-        self._status_dot.setFixedSize(14, 14)
-        status_layout.addWidget(self._status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        status_text_col = QVBoxLayout()
-        status_text_col.setSpacing(1)
-        self._status_label = QLabel("○ Capture stopped", self)
-        self._status_label.setObjectName("status")
-        status_text_col.addWidget(self._status_label)
-        self._status_message_label = QLabel(
-            "Start capture to keep a rolling replay buffer.", self
-        )
-        self._status_message_label.setObjectName("statusMessage")
-        self._status_message_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
-        )
-        status_text_col.addWidget(self._status_message_label)
-        status_layout.addLayout(status_text_col, 1)
-
-        hotkey_col = QVBoxLayout()
-        hotkey_col.setSpacing(3)
-        hotkey_eyebrow = QLabel("SAVE HOTKEY", self)
-        hotkey_eyebrow.setObjectName("statusEyebrow")
-        hotkey_eyebrow.setAlignment(Qt.AlignmentFlag.AlignRight)
-        hotkey_col.addWidget(hotkey_eyebrow)
-        self._hotkey_badge = QLabel("", self)
-        self._hotkey_badge.setObjectName("hotkeyBadge")
-        self._hotkey_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hotkey_col.addWidget(self._hotkey_badge)
-        status_layout.addLayout(hotkey_col)
-        layout.addWidget(status_card)
-
-        # ------------------------------------------------ library header
-        library_header = QHBoxLayout()
-        library_header.setContentsMargins(4, 4, 4, 0)
-        library_header.setSpacing(12)
-        library_title_col = QVBoxLayout()
-        library_title_col.setSpacing(1)
-        eyebrow = QLabel("LIBRARY", self)
-        eyebrow.setObjectName("eyebrow")
-        library_title_col.addWidget(eyebrow)
-        self._library_title = QLabel("Clip Library", self)
-        self._library_title.setObjectName("libraryTitle")
-        library_title_col.addWidget(self._library_title)
-        self._library_subtitle = QLabel(
-            "Search, play, trim and share your captured moments.", self
-        )
-        self._library_subtitle.setObjectName("subtitle")
-        library_title_col.addWidget(self._library_subtitle)
-        library_header.addLayout(library_title_col)
-        library_header.addStretch(1)
-
-        self._count_pill = QLabel("0 clips", self)
-        self._count_pill.setObjectName("countPill")
-        library_header.addWidget(self._count_pill, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self._new_cat_btn = QPushButton("＋ New", self)
-        self._new_cat_btn.setObjectName("compactButton")
-        self._new_cat_btn.setToolTip("Create a new category folder")
-        self._new_cat_btn.clicked.connect(self._on_new_category)
-        library_header.addWidget(self._new_cat_btn)
-        self._rename_cat_btn = QPushButton("Rename", self)
-        self._rename_cat_btn.setObjectName("compactButton")
-        self._rename_cat_btn.setToolTip("Rename the selected category")
-        self._rename_cat_btn.clicked.connect(self._on_rename_category)
-        library_header.addWidget(self._rename_cat_btn)
-        self._delete_cat_btn = QPushButton("Delete", self)
-        self._delete_cat_btn.setObjectName("compactButton")
-        self._delete_cat_btn.setToolTip("Delete the selected category")
-        self._delete_cat_btn.clicked.connect(self._on_delete_category)
-        library_header.addWidget(self._delete_cat_btn)
-        self._style_cat_btn = QPushButton("Style…", self)
-        self._style_cat_btn.setObjectName("compactButton")
-        self._style_cat_btn.setToolTip("Choose a color and icon for the selected category")
-        self._style_cat_btn.clicked.connect(self._on_style_category)
-        library_header.addWidget(self._style_cat_btn)
-        layout.addLayout(library_header)
-
-        # --------------------------------------------------- filter bar
-        filter_bar = QFrame(self)
+        filter_bar = QFrame(main)
         filter_bar.setObjectName("filterBar")
-        filter_layout = QVBoxLayout(filter_bar)
-        filter_layout.setContentsMargins(14, 11, 14, 11)
-        filter_layout.setSpacing(9)
-
-        search_row = QHBoxLayout()
-        search_row.setSpacing(9)
-        search_icon = QLabel("⌕", self)
-        search_icon.setStyleSheet(
-            "color: #7f9abd; font-size: 15pt; font-weight: 700; padding-left: 3px;"
-        )
-        search_row.addWidget(search_icon)
-        self._search_edit = QLineEdit(self)
+        fb = QHBoxLayout(filter_bar)
+        fb.setContentsMargins(12, 8, 12, 8)
+        fb.setSpacing(8)
+        self._search_edit = QLineEdit(filter_bar)
         self._search_edit.setObjectName("searchEdit")
-        self._search_edit.setPlaceholderText("Search clips or categories…")
+        self._search_edit.setPlaceholderText("Search clips")
         self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.addAction(
+            theme.icon("search", None, 15), QLineEdit.ActionPosition.LeadingPosition
+        )
         self._search_edit.setText(self._gallery_search)
         self._search_edit.textChanged.connect(self._on_search_changed)
         self._search_debounce_timer = QTimer(self)
         self._search_debounce_timer.setSingleShot(True)
         self._search_debounce_timer.setInterval(320)
         self._search_debounce_timer.timeout.connect(self._apply_search_change)
-        search_row.addWidget(self._search_edit, 1)
-        self._sort_combo = QComboBox(self)
+        fb.addWidget(self._search_edit, 1)
+        self._game_filter_combo = QComboBox(filter_bar)
+        self._game_filter_combo.setObjectName("gameFilterCombo")
+        self._game_filter_combo.setMinimumWidth(130)
+        self._game_filter_combo.setToolTip("Filter by game or category")
+        self._game_filter_combo.currentIndexChanged.connect(
+            self._on_game_filter_changed
+        )
+        fb.addWidget(self._game_filter_combo)
+        self._sort_combo = QComboBox(filter_bar)
         self._sort_combo.setObjectName("sortCombo")
         for label, value in (
             ("Newest first", "newest"),
@@ -502,161 +562,172 @@ class MainWindow(QMainWindow):
             ("Name Z–A", "name_desc"),
             ("Largest first", "largest"),
             ("Smallest first", "smallest"),
+            ("Longest first", "longest"),
+            ("Shortest first", "shortest"),
         ):
             self._sort_combo.addItem(label, value)
         sort_index = self._sort_combo.findData(self._gallery_sort)
         self._sort_combo.setCurrentIndex(sort_index if sort_index >= 0 else 0)
+        self._sort_combo.setToolTip("Sort the visible clips")
         self._sort_combo.currentIndexChanged.connect(self._on_sort_changed)
-        search_row.addWidget(self._sort_combo)
-        filter_layout.addLayout(search_row)
-
-        # Hidden backing combo (kept for tests / legacy state access); the
-        # visible category filter is a row of styled chips.
-        self._category_combo = QComboBox(self)
-        self._category_combo.setMinimumWidth(180)
-        self._category_combo.currentIndexChanged.connect(self._on_category_changed)
-        self._category_combo.setVisible(False)
-
-        self._chip_scroll = QScrollArea(self)
-        self._chip_scroll.setWidgetResizable(True)
-        self._chip_scroll.setFixedHeight(42)
-        self._chip_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        fb.addWidget(self._sort_combo)
+        self._view_mode_combo = QComboBox(filter_bar)
+        self._view_mode_combo.setObjectName("viewModeCombo")
+        self._view_mode_combo.addItem("Grid", "grid")
+        self._view_mode_combo.addItem("Compact", "compact")
+        self._view_mode_combo.setToolTip("Clip grid density")
+        self._view_mode_combo.currentIndexChanged.connect(
+            self._on_view_mode_changed
         )
-        self._chip_scroll.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-        self._chip_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._chip_widget = QWidget(self._chip_scroll)
-        self._chip_widget.setObjectName("filterBarInner")
-        self._chip_layout = QHBoxLayout(self._chip_widget)
-        self._chip_layout.setContentsMargins(0, 2, 0, 2)
-        self._chip_layout.setSpacing(7)
-        self._chip_layout.addStretch(1)
-        self._chip_scroll.setWidget(self._chip_widget)
-        filter_layout.addWidget(self._chip_scroll)
-        layout.addWidget(filter_bar)
-        self._chip_buttons: list[QPushButton] = []
+        fb.addWidget(self._view_mode_combo)
+        main_col.addWidget(filter_bar)
 
-        self._storage_warning_label = QLabel("", self)
+        # Library heading.
+        heading = QWidget(main)
+        hl = QHBoxLayout(heading)
+        hl.setContentsMargins(16, 10, 16, 8)
+        hl.setSpacing(4)
+        title_stack = QVBoxLayout()
+        title_stack.setSpacing(2)
+        self._library_title = QLabel("Your clips", heading)
+        self._library_title.setObjectName("libraryTitle")
+        title_stack.addWidget(self._library_title)
+        self._library_subtitle = QLabel(str(self.clips_dir), heading)
+        self._library_subtitle.setObjectName("librarySubtitle")
+        self._library_subtitle.setToolTip(str(self.clips_dir))
+        self._library_subtitle.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        title_stack.addWidget(self._library_subtitle)
+        hl.addLayout(title_stack, 1)
+
+        def heading_button(text: str, icon_name: str | None, tip: str) -> QPushButton:
+            button = QPushButton(text, heading)
+            button.setObjectName("flatButton")
+            button.setProperty("flat", True)
+            if icon_name:
+                button.setIcon(theme.icon(icon_name, None, 15))
+                button.setIconSize(QSize(15, 15))
+            button.setToolTip(tip)
+            return button
+
+        self._import_clips_btn = heading_button(
+            "Import", "import", "Copy external video clips into the library"
+        )
+        self._import_clips_btn.clicked.connect(self._prompt_import_clips)
+        hl.addWidget(self._import_clips_btn)
+        self._new_cat_btn = heading_button(
+            "New category", "plus", "Create a category for organizing clips"
+        )
+        self._new_cat_btn.clicked.connect(self._on_new_category)
+        hl.addWidget(self._new_cat_btn)
+        self._style_cat_btn = heading_button(
+            "Style", None, "Choose a color and icon for the selected category"
+        )
+        self._style_cat_btn.clicked.connect(self._on_style_category)
+        self._style_cat_btn.setVisible(False)
+        hl.addWidget(self._style_cat_btn)
+        self._rename_cat_btn = heading_button(
+            "Rename", None, "Rename the selected category"
+        )
+        self._rename_cat_btn.clicked.connect(self._on_rename_category)
+        self._rename_cat_btn.setVisible(False)
+        hl.addWidget(self._rename_cat_btn)
+        self._delete_cat_btn = heading_button(
+            "Delete", None, "Delete the category (clips move to Uncategorized)"
+        )
+        self._delete_cat_btn.clicked.connect(self._on_delete_category)
+        self._delete_cat_btn.setVisible(False)
+        hl.addWidget(self._delete_cat_btn)
+        self._count_pill = QLabel("0 clips", heading)
+        self._count_pill.setObjectName("libraryCount")
+        hl.addWidget(self._count_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        main_col.addWidget(heading)
+
+        self._storage_warning_label = QLabel("", main)
         self._storage_warning_label.setObjectName("storageWarning")
         self._storage_warning_label.setWordWrap(True)
         self._storage_warning_label.setVisible(False)
-        layout.addWidget(self._storage_warning_label)
+        warning_wrap = QHBoxLayout()
+        warning_wrap.setContentsMargins(16, 0, 16, 8)
+        warning_wrap.addWidget(self._storage_warning_label)
+        main_col.addLayout(warning_wrap)
 
-        # ------------------------------------------ selection action bar
-        selection_bar = QFrame(self)
-        selection_bar.setObjectName("selectionBar")
-        theme.add_shadow(selection_bar, blur=22, y_offset=6, alpha=90)
-        batch = QHBoxLayout(selection_bar)
-        batch.setContentsMargins(14, 8, 12, 8)
-        batch.setSpacing(8)
-        self._selection_label = QLabel("0 selected", self)
-        self._selection_label.setStyleSheet("color: #c6d9f0; font-weight: 700;")
-        batch.addWidget(self._selection_label)
-        batch.addSpacing(4)
-        self._batch_copy_btn = QPushButton("⧉  Copy selected", self)
-        self._batch_copy_btn.setObjectName("pillButton")
-        self._batch_copy_btn.setToolTip(
-            "Copy all selected clips to the clipboard as files (non-MP4 "
-            "clips are converted asynchronously)"
-        )
-        self._batch_copy_btn.clicked.connect(self._on_copy_selected_clips)
-        batch.addWidget(self._batch_copy_btn)
-        self._batch_merge_btn = QPushButton("⇄  Merge selected", self)
-        self._batch_merge_btn.setObjectName("pillButton")
-        self._batch_merge_btn.setToolTip(
-            "Merge two or more selected clips in gallery order into a new MP4"
-        )
-        self._batch_merge_btn.clicked.connect(self._on_merge_selected_clips)
-        batch.addWidget(self._batch_merge_btn)
-        self._batch_move_btn = QPushButton("→  Move selected…", self)
-        self._batch_move_btn.setObjectName("pillButton")
-        self._batch_move_btn.clicked.connect(self._move_selected_clips)
-        batch.addWidget(self._batch_move_btn)
-        self._batch_delete_btn = QPushButton("✕  Delete selected", self)
-        self._batch_delete_btn.setObjectName("dangerButton")
-        self._batch_delete_btn.clicked.connect(self._delete_selected_clips)
-        batch.addWidget(self._batch_delete_btn)
-        batch.addStretch(1)
-        layout.addWidget(selection_bar)
+        # Batch selection action bar.
+        selection_wrap = QHBoxLayout()
+        selection_wrap.setContentsMargins(16, 0, 16, 8)
+        self._selection_bar = QFrame(main)
+        self._selection_bar.setObjectName("selectionBar")
+        self._selection_bar.setVisible(False)
+        batch = QHBoxLayout(self._selection_bar)
+        batch.setContentsMargins(10, 5, 8, 5)
+        batch.setSpacing(4)
+        self._selection_label = QLabel("0 selected", self._selection_bar)
+        self._selection_label.setObjectName("statusTitle")
+        self._selection_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        batch.addWidget(self._selection_label, 1)
 
-        # --------------------------------------------------- clip grid
-        self._clip_list = theme.ClipListWidget(self)
-        self._clip_list.setViewMode(QListView.ViewMode.IconMode)
-        self._clip_list.setIconSize(QSize(256, 144))
-        self._clip_list.setGridSize(QSize(304, 296))
-        self._clip_list.setResizeMode(QListView.ResizeMode.Adjust)
-        self._clip_list.setMovement(QListView.Movement.Static)
-        self._clip_list.setWordWrap(True)
-        self._clip_list.setSpacing(0)
-        self._clip_list.setUniformItemSizes(True)
-        self._clip_list.setSelectionMode(
-            QAbstractItemView.SelectionMode.ExtendedSelection
-        )
-        self._clip_list.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
-        self._clip_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self._clip_list.customContextMenuRequested.connect(self._on_clip_context_menu)
-        self._clip_list.itemSelectionChanged.connect(self._on_selection_changed)
-        self._clip_list.itemDoubleClicked.connect(lambda _item: self._play_selected())
-        self._clip_delegate = theme.ClipCardDelegate(self._clip_list)
-        self._clip_delegate.actionTriggered.connect(self._on_clip_card_action)
-        self._clip_list.setItemDelegate(self._clip_delegate)
-        layout.addWidget(self._clip_list, 1)
+        def selection_button(text: str, callback, *, danger: bool = False) -> QPushButton:
+            button = QPushButton(text, self._selection_bar)
+            button.setObjectName("selectionAction")
+            if danger:
+                button.setProperty("selectionDanger", True)
+            button.clicked.connect(callback)
+            batch.addWidget(button)
+            return button
 
-        # -------------------------------------------- clip action toolbar
-        actions_bar = QFrame(self)
-        actions_bar.setObjectName("panel")
-        actions_layout = QHBoxLayout(actions_bar)
-        actions_layout.setContentsMargins(10, 8, 10, 8)
-        actions_layout.setSpacing(7)
-        self._play_btn = QPushButton("▶  Play", self)
-        self._play_btn.setObjectName("playPill")
-        self._play_btn.setToolTip("Play the selected clip in the built-in player")
-        self._play_btn.clicked.connect(self._play_selected)
-        actions_layout.addWidget(self._play_btn)
-        self._copy_btn = QPushButton("Copy clip", self)
-        self._copy_btn.setObjectName("compactButton")
-        self._copy_btn.setToolTip(
-            "Copy the selected clip to the clipboard so you can paste it into "
-            "Discord, Slack, Explorer, or another app"
+        self._batch_merge_btn = selection_button(
+            "Merge", lambda: self._on_merge_selected_clips()
         )
-        self._copy_btn.clicked.connect(self._on_copy_clip)
-        actions_layout.addWidget(self._copy_btn)
-        self._trim_btn = QPushButton("Trim…", self)
-        self._trim_btn.setObjectName("compactButton")
-        self._trim_btn.setToolTip(
-            "Trim the selected clip into a new frame-accurate MP4"
+        self._batch_favorite_btn = selection_button(
+            "★ Favorite", lambda: self._toggle_selected_favorites()
         )
-        self._trim_btn.clicked.connect(self._on_trim_clicked)
-        actions_layout.addWidget(self._trim_btn)
-        self._favorite_btn = QPushButton("☆ Favorite", self)
-        self._favorite_btn.setObjectName("compactButton")
-        self._favorite_btn.setToolTip("Add or remove the selected clip from favorites")
-        self._favorite_btn.clicked.connect(self._on_favorite_clicked)
-        actions_layout.addWidget(self._favorite_btn)
-        self._rename_btn = QPushButton("Rename…", self)
-        self._rename_btn.setObjectName("compactButton")
-        self._rename_btn.clicked.connect(self._on_rename_clicked)
-        actions_layout.addWidget(self._rename_btn)
-        self._move_btn = QPushButton("Move…", self)
-        self._move_btn.setObjectName("compactButton")
-        self._move_btn.setToolTip("Move the selected clip to another category")
-        self._move_btn.clicked.connect(self._move_selected_clip)
-        actions_layout.addWidget(self._move_btn)
-        self._delete_btn = QPushButton("Delete", self)
-        self._delete_btn.setObjectName("dangerButton")
-        self._delete_btn.clicked.connect(self._delete_selected_clip)
-        actions_layout.addWidget(self._delete_btn)
-        actions_layout.addStretch(1)
-        open_btn = QPushButton("Open clips folder", self)
-        open_btn.setObjectName("compactButton")
-        open_btn.setToolTip("Open the clips folder in Explorer")
-        open_btn.clicked.connect(self._open_clips_folder)
-        actions_layout.addWidget(open_btn)
-        layout.addWidget(actions_bar)
+        self._batch_copy_paths_btn = selection_button(
+            "Copy paths", lambda: self._copy_selected_paths()
+        )
+        self._batch_copy_btn = selection_button(
+            "Share", lambda: self._on_copy_selected_clips()
+        )
+        self._batch_move_btn = selection_button(
+            "Move", lambda: self._move_selected_clips()
+        )
+        self._batch_delete_btn = selection_button(
+            "Delete", lambda: self._delete_selected_clips(), danger=True
+        )
+        self._batch_clear_btn = selection_button(
+            "Clear", lambda: self._clear_selection()
+        )
+        selection_wrap.addWidget(self._selection_bar)
+        main_col.addLayout(selection_wrap)
 
-        # Floating toast overlay (shown for status bar messages when visible).
+        # Hidden legacy action buttons kept as stable command handles/tests.
+        def hidden_action(name: str, callback) -> QPushButton:
+            button = QPushButton(self)
+            button.setObjectName(name)
+            button.setVisible(False)
+            button.clicked.connect(callback)
+            return button
+
+        self._play_btn = hidden_action("playAction", self._play_selected)
+        self._copy_btn = hidden_action("copyAction", self._on_copy_clip)
+        self._trim_btn = hidden_action("trimAction", self._on_trim_clicked)
+        self._favorite_btn = hidden_action("favoriteAction", self._on_favorite_clicked)
+        self._rename_btn = hidden_action("renameAction", self._on_rename_clicked)
+        self._move_btn = hidden_action("moveAction", self._move_selected_clip)
+        self._delete_btn = hidden_action("deleteAction", self._delete_selected_clip)
+
+        # Hidden backing combo retained for persisted filter state + tests.
+        self._category_combo = QComboBox(self)
+        self._category_combo.setVisible(False)
+        self._category_combo.currentIndexChanged.connect(self._on_category_changed)
+
+        self._clip_list = ClipGrid(self, main)
+        self._clip_list.set_empty_state(
+            "No clips yet", "Save a clip to see it here."
+        )
+        main_col.addWidget(self._clip_list, 1)
+
+        # Floating toast and hidden legacy status bar.
         self._toast = QLabel("", central)
         self._toast.setObjectName("toast")
         self._toast.setVisible(False)
@@ -666,29 +737,28 @@ class MainWindow(QMainWindow):
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._toast.hide)
         self.statusBar().messageChanged.connect(self._on_status_message)
-
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().hide()
         self._trim_progress = QProgressBar(self)
         self._trim_progress.setObjectName("busyProgress")
         self._trim_progress.setRange(0, 0)
         self._trim_progress.setMaximumWidth(130)
         self._trim_progress.setVisible(False)
-        self.statusBar().addPermanentWidget(self._trim_progress)
-        self.statusBar().showMessage(
-            "Choose a capture engine in Settings, then click Start Capture."
-        )
         self._update_hotkey_badge()
         self._update_clip_buttons()
         self._update_category_buttons()
+        self._refresh_stats()
 
-    # -------------------------------------------------------- refined UI
     def _update_hotkey_badge(self) -> None:
-        if not hasattr(self, "_hotkey_badge"):
+        if not hasattr(self, "_hotkey_hint"):
             return
         hotkey = str(self.cfg.get("hotkey") or "Ctrl+Shift+S")
-        self._hotkey_badge.setText(f"⌨  {hotkey}")
-        self._hotkey_badge.setToolTip(
+        self._hotkey_hint.setText(hotkey)
+        self._hotkey_hint.setToolTip(
             f"Press {hotkey} while Clippiz is running to save a clip"
         )
+        if hasattr(self, "_hotkey_badge") and self._hotkey_badge is not self._hotkey_hint:
+            self._hotkey_badge.setText(hotkey)
 
     def _on_status_message(self, message: str) -> None:
         if not message or not hasattr(self, "_toast"):
@@ -701,7 +771,7 @@ class MainWindow(QMainWindow):
             kind = "error"
         elif any(
             word in lowered
-            for word in ("saved", "copied", "trimmed", "merged", "started", "reloaded", "deleted")
+            for word in ("saved", "copied", "trimmed", "merged", "started", "reloaded", "deleted", "renamed", "moved")
         ):
             kind = "success"
         theme.set_dynamic_property(self._toast, "kind", kind)
@@ -711,6 +781,19 @@ class MainWindow(QMainWindow):
         self._toast.show()
         self._toast.raise_()
         self._toast_timer.start(3200)
+
+    def _position_toast(self) -> None:
+        if not hasattr(self, "_toast") or self.centralWidget() is None:
+            return
+        area = self.centralWidget().rect()
+        self._toast.adjustSize()
+        width = min(max(self._toast.width(), 180), max(200, area.width() - 48))
+        self._toast.setFixedWidth(width)
+        self._toast.adjustSize()
+        self._toast.move(
+            max(16, (area.width() - self._toast.width()) // 2),
+            max(18, area.height() - self._toast.height() - 28),
+        )
 
     def _position_toast(self) -> None:
         if not hasattr(self, "_toast") or self.centralWidget() is None:
@@ -729,16 +812,19 @@ class MainWindow(QMainWindow):
         self._position_toast()
 
     def _rebuild_category_chips(self) -> None:
-        if not hasattr(self, "_chip_layout"):
+        if not hasattr(self, "_rail_categories_layout"):
             return
-        while self._chip_layout.count():
-            item = self._chip_layout.takeAt(0)
+        while self._rail_categories_layout.count():
+            item = self._rail_categories_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
         self._chip_buttons = []
         counts = {
             config.GALLERY_FILTER_ALL: len(self._all_clips),
+            config.GALLERY_FILTER_RECENT: len(
+                library.filter_recent_clips(self._all_clips)
+            ),
             config.GALLERY_FILTER_FAVORITES: sum(
                 1 for clip in self._all_clips if self._is_favorite(clip)
             ),
@@ -746,52 +832,60 @@ class MainWindow(QMainWindow):
         }
         category_names = library.list_categories(self.clips_dir)
         for name in category_names:
-            counts[name] = sum(
-                1 for clip in self._all_clips if clip.category == name
-            )
+            counts[name] = sum(1 for clip in self._all_clips if clip.category == name)
+        selected = self._gallery_filter or config.GALLERY_FILTER_ALL
         for index in range(self._category_combo.count()):
             data = self._category_combo.itemData(index)
             key = str(data) if isinstance(data, str) else config.GALLERY_FILTER_ALL
             text = self._category_combo.itemText(index)
-            # Strip glyph prefix from labels like "● Funny"; chips show icons.
             if key not in (
                 config.GALLERY_FILTER_ALL,
+                config.GALLERY_FILTER_RECENT,
                 config.GALLERY_FILTER_FAVORITES,
                 "",
             ):
                 glyph = ""
                 for candidate in library.category_icons():
-                    if text.startswith(library.category_icon_glyph(candidate[0])):
-                        glyph = library.category_icon_glyph(candidate[0])
+                    glyph = library.category_icon_glyph(candidate[0])
+                    if glyph and text.startswith(glyph):
+                        text = text[len(glyph):].strip()
                         break
-                if glyph and text.startswith(glyph):
-                    text = text[len(glyph):].strip()
-            count = counts.get(key, 0)
-            chip = QPushButton(f"{text}  {count}", self._chip_widget)
-            chip.setObjectName("chip")
-            chip.setCheckable(True)
-            chip.setChecked(key == (self._gallery_filter or config.GALLERY_FILTER_ALL))
-            chip.setIcon(self._category_combo.itemIcon(index))
-            chip.setIconSize(QSize(16, 16))
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.clicked.connect(
+            label = (
+                "All clips" if key == config.GALLERY_FILTER_ALL
+                else "Recent 7d" if key == config.GALLERY_FILTER_RECENT
+                else "Favorites" if key == config.GALLERY_FILTER_FAVORITES
+                else "Uncategorized" if key == ""
+                else text
+            )
+            button = RailChipButton(
+                label,
+                self._category_combo.itemIcon(index),
+                counts.get(key, 0),
+                key,
+                self._rail,
+            )
+            button._chip_category = key
+            button.setChecked(key == selected)
+            button.clicked.connect(
                 lambda _checked=False, value=key: self._on_category_chip_clicked(value)
             )
-            self._chip_layout.addWidget(chip)
-            self._chip_buttons.append(chip)
-        self._chip_layout.addStretch(1)
+            self._rail_categories_layout.addWidget(button)
+            self._chip_buttons.append(button)
+        self._rail_categories_layout.addStretch(1)
 
     def _sync_category_chips(self) -> None:
         if not hasattr(self, "_chip_buttons"):
             return
         selected = self._gallery_filter or config.GALLERY_FILTER_ALL
-        index = 0
         for button in self._chip_buttons:
-            # Button order mirrors combo item order.
-            data = self._category_combo.itemData(index) if index < self._category_combo.count() else None
-            key = str(data) if isinstance(data, str) else config.GALLERY_FILTER_ALL
-            button.setChecked(key == selected)
-            index += 1
+            button.blockSignals(True)
+            button.setChecked(getattr(button, "_chip_category", None) == selected)
+            button.blockSignals(False)
+        if hasattr(self, "_game_filter_combo"):
+            self._game_filter_combo.blockSignals(True)
+            idx = self._game_filter_combo.findData(selected)
+            self._game_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            self._game_filter_combo.blockSignals(False)
 
     def _on_category_chip_clicked(self, value: str) -> None:
         combo_index = self._combo_index_for_data(value)
@@ -800,6 +894,7 @@ class MainWindow(QMainWindow):
                 self._sync_category_chips()
             else:
                 self._category_combo.setCurrentIndex(combo_index)
+        self._sync_category_chips()
 
     def _on_clip_card_action(self, path: str, action: str) -> None:
         clip = self._clips_by_path.get(str(path))
@@ -836,7 +931,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_app_title_label"):
             self._app_title_label.setText(app_name)
         if hasattr(self, "_brand_logo_label"):
-            self._brand_logo_label.setPixmap(theme.brand_pixmap(42))
+            self._brand_logo_label.setPixmap(theme.logo_pixmap(26))
         self.setWindowIcon(theme.app_icon())
         if self._tray is not None:
             try:
@@ -891,26 +986,23 @@ class MainWindow(QMainWindow):
         self._category_combo.blockSignals(True)
         self._category_combo.clear()
         self._category_combo.addItem(
-            "All clips", config.GALLERY_FILTER_ALL
+            theme.category_swatch_icon("blue", "video"), "All clips", config.GALLERY_FILTER_ALL
         )
         self._category_combo.addItem(
-            theme.category_swatch_icon("gray", "folder"),
-            "Uncategorized",
-            "",
+            theme.category_swatch_icon("teal", "record"), "Recent 7d", config.GALLERY_FILTER_RECENT
         )
         self._category_combo.addItem(
-            theme.category_swatch_icon("orange", "star"),
-            "★ Favorites",
-            config.GALLERY_FILTER_FAVORITES,
+            theme.category_swatch_icon("gray", "folder"), "Uncategorized", ""
+        )
+        self._category_combo.addItem(
+            theme.category_swatch_icon("orange", "star"), "★ Favorites", config.GALLERY_FILTER_FAVORITES
         )
         for name in library.list_categories(self.clips_dir):
-            color_key, icon_key = library.category_style(
-                self._category_meta, name
-            )
+            color_key, icon_key = library.category_style(self._category_meta, name)
             glyph = library.category_icon_glyph(icon_key)
             self._category_combo.addItem(
                 theme.category_swatch_icon(color_key, icon_key),
-                f"{glyph} {name}",
+                f"● {glyph} {name}".strip(),
                 name,
             )
         index = self._combo_index_for_data(desired)
@@ -920,6 +1012,16 @@ class MainWindow(QMainWindow):
             index = self._combo_index_for_data(desired)
         self._category_combo.setCurrentIndex(index if index >= 0 else 0)
         self._category_combo.blockSignals(False)
+        if hasattr(self, "_game_filter_combo"):
+            self._game_filter_combo.blockSignals(True)
+            self._game_filter_combo.clear()
+            self._game_filter_combo.addItem("Games", config.GALLERY_FILTER_ALL)
+            self._game_filter_combo.addItem("Uncategorized", "")
+            for name in library.list_categories(self.clips_dir):
+                self._game_filter_combo.addItem(name, name)
+            gidx = self._game_filter_combo.findData(self._gallery_filter or config.GALLERY_FILTER_ALL)
+            self._game_filter_combo.setCurrentIndex(gidx if gidx >= 0 else 0)
+            self._game_filter_combo.blockSignals(False)
         self._rebuild_category_chips()
         self._update_category_buttons()
 
@@ -932,12 +1034,18 @@ class MainWindow(QMainWindow):
         selected = self._gallery_filter
         specific = isinstance(selected, str) and selected not in (
             config.GALLERY_FILTER_ALL,
+            config.GALLERY_FILTER_RECENT,
             config.GALLERY_FILTER_FAVORITES,
             "",
         )
-        self._rename_cat_btn.setEnabled(specific)
-        self._delete_cat_btn.setEnabled(specific)
-        self._style_cat_btn.setEnabled(specific)
+        for button in (
+            getattr(self, "_style_cat_btn", None),
+            getattr(self, "_rename_cat_btn", None),
+            getattr(self, "_delete_cat_btn", None),
+        ):
+            if button is not None:
+                button.setVisible(specific)
+                button.setEnabled(specific)
 
     def _on_selection_changed(self) -> None:
         self._update_clip_buttons()
@@ -976,20 +1084,31 @@ class MainWindow(QMainWindow):
         self._rename_btn.setEnabled(has_clip)
         self._move_btn.setEnabled(has_clip)
         self._delete_btn.setEnabled(has_clip)
-        self._batch_copy_btn.setEnabled(
-            selected_count > 0
-            and self._copy_job is None
-            and not self._merging
+        if hasattr(self, "_selection_bar"):
+            self._selection_bar.setVisible(selected_count > 0)
+        if hasattr(self, "_batch_copy_btn"):
+            busy = (
+                self._copy_job is not None
+                or self._merging
+                or self._saving
+                or bool(self._trimming_paths)
+            )
+            self._batch_copy_btn.setEnabled(selected_count > 0 and not busy)
+            self._batch_merge_btn.setEnabled(selected_count >= 2 and not busy)
+            self._batch_move_btn.setEnabled(selected_count > 0 and not self._saving)
+            self._batch_delete_btn.setEnabled(selected_count > 0 and not self._saving)
+            self._batch_favorite_btn.setEnabled(selected_count > 0)
+            if hasattr(self, "_batch_copy_paths_btn"):
+                self._batch_copy_paths_btn.setEnabled(selected_count > 0)
+            if hasattr(self, "_batch_clear_btn"):
+                self._batch_clear_btn.setEnabled(selected_count > 0)
+        all_fav = selected_count > 0 and all(
+            self._is_favorite(clip) for clip in self._selected_clips()
         )
-        self._batch_merge_btn.setEnabled(
-            selected_count >= 2
-            and not self._merging
-            and self._copy_job is None
-            and not self._saving
-            and not self._trimming_paths
-        )
-        self._batch_move_btn.setEnabled(selected_count > 0)
-        self._batch_delete_btn.setEnabled(selected_count > 0)
+        if hasattr(self, "_batch_favorite_btn"):
+            self._batch_favorite_btn.setText(
+                "☆ Unfavorite" if all_fav else "★ Favorite"
+            )
         self._selection_label.setText(
             "1 clip selected"
             if selected_count == 1
@@ -1118,6 +1237,7 @@ class MainWindow(QMainWindow):
             not in (
                 config.GALLERY_FILTER_ALL,
                 config.GALLERY_FILTER_FAVORITES,
+                config.GALLERY_FILTER_RECENT,
                 "",
             )
             and filter_value not in category_names
@@ -1146,22 +1266,13 @@ class MainWindow(QMainWindow):
                 sorted(
                     (
                         name,
-                        tuple(
-                            sorted(
-                                (self._category_meta.get(name) or {}).items()
-                            )
-                        ),
+                        tuple(sorted((self._category_meta.get(name) or {}).items())),
                     )
                     for name in category_names
                 )
             ),
             tuple(
-                (
-                    str(clip.path),
-                    clip.mtime,
-                    clip.size,
-                    clip.category,
-                )
+                (str(clip.path), clip.mtime, clip.size, clip.category)
                 for clip in all_clips
             ),
         )
@@ -1173,46 +1284,52 @@ class MainWindow(QMainWindow):
             str(item.data(Qt.ItemDataRole.UserRole))
             for item in self._clip_list.selectedItems()
         }
-        current_path = None
         current_item = self._clip_list.currentItem()
-        if current_item is not None:
-            current_path = str(current_item.data(Qt.ItemDataRole.UserRole))
+        current_path = (
+            str(current_item.data(Qt.ItemDataRole.UserRole))
+            if current_item is not None
+            else None
+        )
 
         if filter_value == config.GALLERY_FILTER_ALL:
             base_clips = list(all_clips)
         elif filter_value == "":
             base_clips = [clip for clip in all_clips if not clip.category]
         elif filter_value == config.GALLERY_FILTER_FAVORITES:
-            base_clips = [
-                clip for clip in all_clips if self._is_favorite(clip)
-            ]
+            base_clips = [clip for clip in all_clips if self._is_favorite(clip)]
+        elif filter_value == config.GALLERY_FILTER_RECENT:
+            base_clips = library.filter_recent_clips(all_clips)
         else:
-            base_clips = [
-                clip for clip in all_clips if clip.category == filter_value
-            ]
-        clips = library.filter_sort_clips(base_clips, query, sort_mode)
+            base_clips = [clip for clip in all_clips if clip.category == filter_value]
+        durations = {str(c.path): c.duration for c in base_clips}
+        clips = library.filter_sort_clips(
+            base_clips, query, sort_mode, durations=durations
+        )
 
         self._all_clips = all_clips
         self._clips = clips
         self._clips_by_path = {str(clip.path): clip for clip in clips}
-        self._rebuild_category_chips()
         self._items_by_path = {}
-        self._clip_list.blockSignals(True)
-        self._clip_list.clear()
-        restored_current = None
+        items_by_category: dict[str, list[ClipItem]] = {}
         for clip in clips:
-            label = clip.name
+            path_key = str(clip.path)
             favorite = self._is_favorite(clip)
+            item = ClipItem(self._clip_list, clip, favorite=favorite)
+            item.selected = path_key in selected_paths
+            if current_path == path_key:
+                item.current = True
+                self._clip_list._current = item
+            label = clip.name
             if favorite:
                 label = f"★ {label}"
             glyph = ""
-            accent = "#3b82f6"
+            accent = theme.category_accent("blue")
             if clip.category:
                 color_key, icon_key = library.category_style(
                     self._category_meta, clip.category
                 )
                 glyph = library.category_icon_glyph(icon_key)
-                accent = theme.category_accent(color_key)
+                accent = library.category_color_hex(color_key)
                 label = f"[{glyph} {clip.category}] {label}"
             duration_text = library.format_duration(clip.duration)
             meta_text = (
@@ -1220,73 +1337,95 @@ class MainWindow(QMainWindow):
                 f"{library.format_date(clip.mtime)}"
             )
             label += "\n" + meta_text
-            item = QListWidgetItem(label)
-            path_key = str(clip.path)
-            item.setData(Qt.ItemDataRole.UserRole, path_key)
-            item.setData(theme.ROLE_CATEGORY, clip.category or "")
-            item.setData(theme.ROLE_GLYPH, glyph)
-            item.setData(theme.ROLE_ACCENT, accent)
-            item.setData(theme.ROLE_FAVORITE, favorite)
-            item.setData(theme.ROLE_DURATION, duration_text)
-            item.setData(theme.ROLE_FILENAME, clip.name)
-            item.setData(theme.ROLE_META, meta_text)
+            item.setText(label)
             item.setToolTip(path_key)
+            item.setData(Qt.ItemDataRole.UserRole, path_key)
+            item.setData(theme.ROLE_CATEGORY if hasattr(theme, "ROLE_CATEGORY") else Qt.ItemDataRole.UserRole + 1, clip.category or "")
+            item.setData(Qt.ItemDataRole.UserRole + 4, duration_text)
+            item.setData(Qt.ItemDataRole.UserRole + 6, clip.name)
+            item.setData(Qt.ItemDataRole.UserRole + 2, meta_text)
+            item.favorite = favorite
             cached = self._thumb_icons.get(path_key)
             if cached is not None:
                 item.setIcon(cached)
-            else:
-                self._schedule_thumbnail(clip)
-            self._clip_list.addItem(item)
             self._items_by_path[path_key] = item
-            if path_key in selected_paths:
-                item.setSelected(True)
-            if current_path == path_key:
-                restored_current = item
-        if restored_current is not None:
-            self._clip_list.setCurrentItem(restored_current)
+            items_by_category.setdefault(clip.category or "", []).append(item)
+
+        groups = items_by_category
+        if filter_value in (config.GALLERY_FILTER_ALL, config.GALLERY_FILTER_FAVORITES, config.GALLERY_FILTER_RECENT):
+            ordered = [name for name in category_names if name in groups]
+            ordered.extend(key for key in groups if key not in ordered)
+        else:
+            ordered = list(groups)
+        sections = [(category, groups[category]) for category in ordered]
+        self._clip_list.blockSignals(True)
+        self._clip_list.rebuild(
+            sections,
+            tile_size=self._tile_size,
+            category_meta=self._category_meta,
+            category_style_fn=library.category_style,
+            category_icon_fn=library.category_icon_glyph,
+            category_accent_fn=library.category_color_hex,
+        )
         self._clip_list.blockSignals(False)
+        if current_path is not None:
+            item = self._items_by_path.get(current_path)
+            if item is not None:
+                self._clip_list._current = item
+                item.current = True
+        for clip in clips:
+            path_key = str(clip.path)
+            if self._thumb_icons.get(path_key) is None:
+                self._schedule_thumbnail(clip)
+        self._refresh_stats()
         self._update_storage_warning()
         self._update_clip_buttons()
         total = len(all_clips)
+        count = len(clips)
         self._count_pill.setText(
-            f"{total} clip{'s' if total != 1 else ''}"
+            f"{count} clip" if count == 1 else f"{count} clips"
         )
+        self._library_subtitle.setText(str(self.clips_dir))
+        self._library_subtitle.setToolTip(str(self.clips_dir))
         if not clips:
             if query:
                 self._clip_list.set_empty_state(
-                    "No clips match your search",
-                    "Try a different search term, category, or clear the filter.",
+                    "No matching clips",
+                    f"No clips match “{query}”. Try another search or clear it.",
+                )
+            elif not all_clips:
+                self._clip_list.set_empty_state(
+                    "No clips yet",
+                    "Save a replay or import a video to start your library.",
+                )
+            elif filter_value == config.GALLERY_FILTER_FAVORITES:
+                self._clip_list.set_empty_state(
+                    "No favorites",
+                    "Star a clip to keep it here for quick access.",
+                )
+            elif filter_value == config.GALLERY_FILTER_RECENT:
+                self._clip_list.set_empty_state(
+                    "No recent clips",
+                    f"Clips saved in the last {config.RECENT_DAYS} days appear here.",
+                )
+            elif filter_value == "":
+                self._clip_list.set_empty_state(
+                    "No uncategorized clips",
+                    "Use Move on a clip to move it back here.",
                 )
             elif filter_value not in (
                 config.GALLERY_FILTER_ALL,
-                "",
+                config.GALLERY_FILTER_FAVORITES,
+                config.GALLERY_FILTER_RECENT,
             ):
                 self._clip_list.set_empty_state(
-                    "No clips in this view",
-                    "Choose another category or save a new clip to get started.",
+                    f"No clips in {filter_value}",
+                    "Use Move on a clip to put it in this category.",
                 )
             else:
                 self._clip_list.set_empty_state(
                     "No clips yet",
-                    "Press Save Clip or use your hotkey to capture your first replay.",
-                )
-        else:
-            self._clip_list.set_empty_state(
-                "No clips yet",
-                "Press Save Clip or use your hotkey to capture your first replay.",
-            )
-        if hasattr(self, "_library_subtitle"):
-            if query or filter_value not in (
-                config.GALLERY_FILTER_ALL,
-                "",
-            ):
-                self._library_subtitle.setText(
-                    f"Showing {len(clips)} of {total} clip"
-                    f"{'s' if total != 1 else ''} · saved in {self.clips_dir}"
-                )
-            else:
-                self._library_subtitle.setText(
-                    f"{total} clip{'s' if total != 1 else ''} saved in {self.clips_dir}"
+                    "Save a replay or import a video to start your library.",
                 )
         self._sync_category_chips()
         if query:
@@ -1345,62 +1484,49 @@ class MainWindow(QMainWindow):
         state = str(status.get("state") or "disconnected")
         message = str(status.get("message") or "")
         self._capture_state = state
-        colors = {
-            "running": "#55d68a",
-            "connected": "#e0b050",
-            "error": "#e06c75",
-            "disconnected": "#8b98a8",
-        }
+        display_state = {
+            "running": "running",
+            "starting": "starting",
+            "error": "error",
+            "connected": "stopped",
+            "disconnected": "disconnected",
+        }.get(state, state)
         source = self._capture_source_description()
-        running_label = (
-            f"● Capturing — {source}"
-            if str(self._effective_cfg().get("capture_mode") or "").lower()
-            == "window"
-            else "● Capturing — Replay Buffer active"
-        )
-        labels = {
-            "running": running_label,
-            "connected": "● Capture ready — Replay Buffer stopped",
-            "error": "● Capture error",
-            "disconnected": "○ Capture stopped",
-        }
-        color = colors.get(state, colors["disconnected"])
-        self._status_label.setStyleSheet(f"color: {color}; font-weight: 700;")
-        self._status_label.setText(labels.get(state, labels["disconnected"]))
-        tooltip = message
-        if state in ("running", "connected"):
-            tooltip = f"{message}\nCapture source: {source}".strip()
+        if state == "running":
+            label = f"Capturing — {source}"
+            detail = message or "Replay buffer is rolling and ready to save."
+        elif state == "connected":
+            label = "Capture stopped"
+            detail = message or "Click Start capture to record the replay buffer."
+        elif state == "starting":
+            label = message or "Starting capture…"
+            detail = message or "Waiting for capture to start."
+        elif state == "error":
+            label = f"Capture failed: {message or 'Unknown error'}"
+            detail = message or "Capture reported an error."
+        else:
+            label = "Capture service is not running"
+            detail = message or "Start capture to keep a rolling replay buffer."
+        tooltip = f"{message}\nCapture source: {source}".strip() if message else f"Capture source: {source}"
         if isinstance(self._active_profile, dict):
             profile_name = str(self._active_profile.get("name") or "")
             if profile_name:
                 tooltip = f"{tooltip}\nApp profile: {profile_name}".strip()
-        self._status_label.setToolTip(tooltip)
-        if hasattr(self, "_status_dot"):
-            theme.set_dynamic_property(
-                self._status_dot, "state", state if state in colors else "disconnected"
-            )
-        if hasattr(self, "_status_message_label"):
-            if state == "running":
-                detail = message or "Replay buffer is rolling and ready to save."
-            elif state == "connected":
-                detail = message or "Capture is ready; start the replay buffer to record."
-            elif state == "error":
-                detail = message or "Capture reported an error."
-            else:
-                detail = message or "Start capture to keep a rolling replay buffer."
-            self._status_message_label.setText(detail)
-            self._status_message_label.setToolTip(tooltip)
-        if state == "running":
-            self._capture_btn.setText("Stop Capture")
-            self._capture_btn.setToolTip("Stop the replay buffer capture")
-        else:
-            self._capture_btn.setText("Start Capture")
-            self._capture_btn.setToolTip("Start the replay buffer capture")
+        if hasattr(self, "_status_label"):
+            self._status_label.setText(label)
+            self._status_label.setToolTip(tooltip)
+        if hasattr(self, "_dot"):
+            theme.set_dynamic_property(self._dot, "state", display_state)
         if hasattr(self, "_capture_btn"):
-            theme.set_dynamic_property(
-                self._capture_btn, "running", state == "running"
-            )
+            if state == "running" or state == "starting":
+                self._capture_btn.setText("Stop capture")
+                self._capture_btn.setToolTip("Stop recording and clear the replay buffer")
+            else:
+                self._capture_btn.setText("Start capture")
+                self._capture_btn.setToolTip("Start or stop the replay buffer capture")
+            theme.set_dynamic_property(self._capture_btn, "running", state == "running")
         self._update_hotkey_badge()
+        self._refresh_stats()
         if self._tray_capture_action is not None:
             self._tray_capture_action.setText(
                 "Stop Capture" if state == "running" else "Start Capture"
@@ -1452,11 +1578,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_status_label"):
             status = self.controller.status()
             message = str(status.get("message") or "")
-            tooltip = message
+            source = self._capture_source_description()
+            tooltip = f"{message}\nCapture source: {source}".strip()
             if profile is not None:
                 profile_name = str(profile.get("name") or "")
                 if profile_name:
-                    tooltip = f"{message}\nApp profile: {profile_name}".strip()
+                    tooltip = f"{tooltip}\nApp profile: {profile_name}".strip()
             self._status_label.setToolTip(tooltip)
 
     def _refresh_active_profile(
@@ -2200,59 +2327,62 @@ class MainWindow(QMainWindow):
         self._poll_status()
 
     def _on_clip_context_menu(self, pos) -> None:
-        item = self._clip_list.itemAt(pos)
+        item = None
+        if hasattr(self._clip_list, "itemAt"):
+            item = self._clip_list.itemAt(pos)
         if item is None:
+            item = self._clip_list.currentItem()
+        if item is None:
+            return
+        path_key = str(item.data(Qt.ItemDataRole.UserRole))
+        clip = self._clips_by_path.get(path_key)
+        if clip is None:
             return
         if not item.isSelected():
             self._clip_list.clearSelection()
             item.setSelected(True)
         self._clip_list.setCurrentItem(item)
-        clip = self._selected_clip()
-        if clip is None:
-            return
+        self._show_clip_context_menu(clip, self._clip_list.mapToGlobal(pos) if hasattr(self._clip_list, "mapToGlobal") else None)
+
+    def _show_clip_context_menu(self, clip: library.Clip, global_pos=None) -> None:
+        item = self._items_by_path.get(str(clip.path))
+        if item is not None and not item.isSelected():
+            self._clip_list.clearSelection()
+            item.setSelected(True)
+            self._clip_list.setCurrentItem(item)
         menu = QMenu(self)
         play_action = menu.addAction("Play")
         play_action.triggered.connect(lambda: self._play_clip(clip))
+        external_action = menu.addAction("Play in external player")
+        external_action.triggered.connect(lambda: self._play_clip_externally(clip))
         trim_action = menu.addAction("Trim clip…")
         trim_action.setEnabled(str(clip.path) not in self._trimming_paths)
         trim_action.triggered.connect(lambda: self._prompt_trim_clip(clip))
-        copy_action = menu.addAction("Copy clip to clipboard")
-        copy_action.setEnabled(self._copy_job is None)
-        copy_action.triggered.connect(self._on_copy_clip)
-        selected_clips = self._selected_clips()
-        if len(selected_clips) > 1:
-            copy_selected_action = menu.addAction("Copy selected clips")
-            copy_selected_action.setEnabled(self._copy_job is None)
-            copy_selected_action.triggered.connect(
-                self._on_copy_selected_clips
-            )
-        if len(selected_clips) >= 2:
-            merge_selected_action = menu.addAction("Merge selected clips")
-            merge_selected_action.setEnabled(
-                not self._merging and self._copy_job is None
-            )
-            merge_selected_action.triggered.connect(
-                self._on_merge_selected_clips
-            )
+        share_action = menu.addAction("Share (copy MP4 to paste)")
+        share_action.setEnabled(self._copy_job is None)
+        share_action.triggered.connect(lambda: self._start_copy_job([clip.path], label=clip.name))
         menu.addSeparator()
         folder_action = menu.addAction("Open in folder")
         folder_action.triggered.connect(lambda: self._open_clip_location(clip))
         copy_path_action = menu.addAction("Copy path")
         copy_path_action.triggered.connect(lambda: self._copy_clip_path(clip))
+        duplicate_action = menu.addAction("Duplicate clip")
+        duplicate_action.triggered.connect(lambda: self._duplicate_clip(clip))
         rename_action = menu.addAction("Rename…")
         rename_action.triggered.connect(lambda: self._prompt_rename_clip(clip))
         favorite_action = menu.addAction(
-            "Remove from favorites"
-            if self._is_favorite(clip)
-            else "Add to favorites"
+            "Remove from favorites" if self._is_favorite(clip) else "Add to favorites"
         )
         favorite_action.triggered.connect(lambda: self._toggle_favorite(clip))
         menu.addSeparator()
         move_action = menu.addAction("Move to category…")
-        move_action.triggered.connect(self._move_selected_clip)
-        delete_action = menu.addAction("Delete clip")
-        delete_action.triggered.connect(self._delete_selected_clip)
-        menu.exec(self._clip_list.viewport().mapToGlobal(pos))
+        move_action.triggered.connect(lambda: self._move_clip_to_prompt(clip))
+        delete_action = menu.addAction("Delete…")
+        delete_action.triggered.connect(lambda: self._delete_clip_with_confirm(clip))
+        if global_pos is not None:
+            menu.exec(global_pos)
+        else:
+            menu.exec(self.mapToGlobal(self.rect().center()))
 
     def _on_copy_clip(self) -> None:
         clip = self._selected_clip()
@@ -2447,6 +2577,9 @@ class MainWindow(QMainWindow):
             self._remap_favorite(
                 old_key, favorites.clip_key(target, self.clips_dir)
             )
+            player_state.move_position(
+                old_path, target, self.player_positions_path
+            )
             self._thumb_icons.pop(str(old_path), None)
             self._thumb_pending.discard(str(old_path))
             self._last_clip_signature = None
@@ -2638,6 +2771,9 @@ class MainWindow(QMainWindow):
             self._remap_favorite(
                 old_key, favorites.clip_key(new_path, self.clips_dir)
             )
+            player_state.move_position(
+                old_path, new_path, self.player_positions_path
+            )
             self._thumb_icons.pop(str(old_path), None)
             self._thumb_pending.discard(str(old_path))
         return new_path
@@ -2732,8 +2868,11 @@ class MainWindow(QMainWindow):
 
     def _delete_clip_ui(self, clip: library.Clip) -> None:
         key = favorites.clip_key(clip.path, self.clips_dir)
+        entry = trash.move_clip_to_trash(clip.path, clips_dir=self.clips_dir)
+        if entry is None:
+            raise OSError(f"Could not move {clip.name} to Trash")
         library.invalidate_clip_cache(clip.path, self.thumbs_dir)
-        library.delete_clip(clip.path, self.clips_dir)
+        player_state.clear_position(clip.path, self.player_positions_path)
         if key and key in self._favorites:
             self._favorites.discard(key)
             favorites.save_favorites(self._favorites, self.favorites_path)
@@ -2747,7 +2886,7 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Delete clip",
-            f"Delete {clip.name}? This cannot be undone.",
+            f"Move {clip.name} to Trash? You can restore it from Settings → Storage.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2760,7 +2899,7 @@ class MainWindow(QMainWindow):
             return
         self._last_clip_signature = None
         self._refresh_clips(force=True)
-        self.statusBar().showMessage(f"Deleted {clip.name}", 4000)
+        self.statusBar().showMessage(f"Moved {clip.name} to Trash", 4000)
 
     def _delete_selected_clips(self) -> None:
         clips = self._selected_clips()
@@ -2774,8 +2913,8 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "Delete selected clips",
-            f"Delete {count} clip{'s' if count != 1 else ''}? "
-            f"{names} will be permanently deleted. This cannot be undone.",
+            f"Move {count} clip{'s' if count != 1 else ''} to Trash? "
+            f"{names} can be restored from Settings → Storage.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2791,7 +2930,7 @@ class MainWindow(QMainWindow):
                 failed += 1
         self._last_clip_signature = None
         self._refresh_clips(force=True)
-        message = f"Deleted {deleted} clip{'s' if deleted != 1 else ''}"
+        message = f"Moved {deleted} clip{'s' if deleted != 1 else ''} to Trash"
         if failed:
             message += f" ({failed} failed)"
         self.statusBar().showMessage(message, 5000)
@@ -2815,6 +2954,7 @@ class MainWindow(QMainWindow):
             "",
             config.GALLERY_FILTER_ALL,
             config.GALLERY_FILTER_FAVORITES,
+            config.GALLERY_FILTER_RECENT,
         ):
             return
         new_name, ok = QInputDialog.getText(
@@ -2843,6 +2983,11 @@ class MainWindow(QMainWindow):
             library.rename_category_meta(old, new, self.category_meta_path)
         except ValueError:
             pass
+        player_state.remap_prefix_positions(
+            self.clips_dir / old,
+            self.clips_dir / new,
+            self.player_positions_path,
+        )
         self._category_meta = library.load_category_meta(self.category_meta_path)
         if self._gallery_filter == old:
             self._gallery_filter = new
@@ -2857,6 +3002,7 @@ class MainWindow(QMainWindow):
             "",
             config.GALLERY_FILTER_ALL,
             config.GALLERY_FILTER_FAVORITES,
+            config.GALLERY_FILTER_RECENT,
         ):
             return
         answer = QMessageBox.question(
@@ -2887,6 +3033,9 @@ class MainWindow(QMainWindow):
             key for key in self._favorites if not key.startswith(name + "/")
         }
         for entry, new_path in moved_map.items():
+            player_state.move_position(
+                entry, new_path, self.player_positions_path
+            )
             old_key = old_keys_by_entry.get(entry, "")
             if old_key in self._favorites:
                 new_key = favorites.clip_key(new_path, self.clips_dir)
@@ -2960,7 +3109,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, "Open clips folder failed", str(exc))
 
-    def _on_settings(self) -> None:
+    def _on_settings(self, initial_tab: str | None = None) -> None:
         if self._saving:
             self.statusBar().showMessage(
                 "Wait for the clip save to finish before changing settings.",
@@ -2970,7 +3119,11 @@ class MainWindow(QMainWindow):
         latest = config.load_config(self.cfg_path)
         old_engine = str(latest.get("capture_engine") or "builtin")
         self.cfg = latest
-        dialog = SettingsDialog(self.cfg, self)
+        dialog = (
+            SettingsDialog(self.cfg, self, initial_tab=initial_tab)
+            if initial_tab
+            else SettingsDialog(self.cfg, self)
+        )
         if dialog.exec() != SettingsDialog.DialogCode.Accepted:
             self._dispose_dialog(dialog)
             return
@@ -3049,6 +3202,265 @@ class MainWindow(QMainWindow):
             )
 
     # ------------------------------------------------------------ hotkey
+    def _on_view_mode_changed(self, index: int = 0) -> None:
+        value = self._view_mode_combo.itemData(index) if hasattr(self, "_view_mode_combo") else "grid"
+        self._view_mode = str(value or "grid")
+        self._tile_size = (176, 99) if self._view_mode == "compact" else (224, 126)
+        if hasattr(self, "_clip_list"):
+            self._clip_list.set_tile_size(self._tile_size)
+
+    def _on_game_filter_changed(self, _index: int = 0) -> None:
+        value = self._game_filter_combo.currentData()
+        combo_index = self._combo_index_for_data(value)
+        if combo_index >= 0 and combo_index != self._category_combo.currentIndex():
+            self._category_combo.setCurrentIndex(combo_index)
+
+    def _setup_shortcuts(self) -> None:
+        for sequence, callback in (
+            ("Ctrl+S", self._on_save_clip),
+            ("Ctrl+,", self._on_settings),
+            ("Ctrl+F", self._focus_search),
+            ("Ctrl+A", self._select_all_visible),
+            ("Ctrl+Shift+A", self._clear_selection),
+            ("Ctrl+Shift+F", self._toggle_selected_favorites),
+            ("Ctrl+Shift+C", self._copy_selected_paths),
+            ("Ctrl+O", self._open_clips_folder),
+            ("F5", self._on_refresh_clicked),
+            ("Escape", self._handle_escape),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(callback)
+            self._shortcuts.append(shortcut)
+
+    def _focus_search(self) -> None:
+        self._search_edit.setFocus()
+        self._search_edit.selectAll()
+
+    def _select_all_visible(self) -> None:
+        if self._search_edit.hasFocus():
+            self._search_edit.selectAll()
+            return
+        if not self._clips:
+            self.statusBar().showMessage("No clips to select", 2000)
+            return
+        self._clip_list.blockSignals(True)
+        for item in self._clip_list.items:
+            self._clip_list._set_item_selected(item, True)
+        self._clip_list.blockSignals(False)
+        self._update_clip_buttons()
+
+    def _clear_selection(self) -> None:
+        self._clip_list.blockSignals(True)
+        self._clip_list.clearSelection()
+        self._clip_list._current = None
+        for item in self._clip_list.items:
+            item.current = False
+            if item.card is not None:
+                item.card.sync_from_item()
+        self._clip_list.blockSignals(False)
+        self._update_clip_buttons()
+
+    def _toggle_selected_favorites(self) -> None:
+        clips = self._selected_clips()
+        if not clips:
+            return
+        all_fav = all(self._is_favorite(clip) for clip in clips)
+        for clip in clips:
+            key = favorites.clip_key(clip.path, self.clips_dir)
+            if not key:
+                continue
+            if all_fav:
+                self._favorites.discard(key)
+            else:
+                self._favorites.add(key)
+        favorites.save_favorites(self._favorites, self.favorites_path)
+        self._refresh_clips(force=True)
+
+    def _copy_selected_paths(self) -> None:
+        clips = self._selected_clips()
+        if not clips:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText("\n".join(str(clip.path) for clip in clips))
+        self.statusBar().showMessage(
+            f"Copied {len(clips)} path{'s' if len(clips) != 1 else ''}", 3000
+        )
+
+    def _handle_escape(self) -> None:
+        if self._search_edit.text().strip():
+            self._search_edit.setText("")
+            self._on_search_changed("")
+            return
+        if self._selected_clips():
+            self._clear_selection()
+            return
+        if self._gallery_filter != config.GALLERY_FILTER_ALL:
+            idx = self._combo_index_for_data(config.GALLERY_FILTER_ALL)
+            if idx >= 0:
+                self._category_combo.setCurrentIndex(idx)
+
+    def _play_latest_clip(self) -> None:
+        if not self._all_clips:
+            self.statusBar().showMessage("No clips yet", 2000)
+            return
+        latest = max(self._all_clips, key=lambda c: (c.mtime, c.name.casefold()))
+        self._play_clip(latest)
+
+    def _open_hotkey_settings(self) -> None:
+        self._on_settings(initial_tab="hotkey")
+
+    def _setup_theme_watcher(self) -> None:
+        try:
+            theme.ensure_theme_folder()
+            watcher = QFileSystemWatcher(self)
+            folder = str(paths.theme_dir())
+            if Path(folder).is_dir():
+                watcher.addPath(folder)
+            watcher.directoryChanged.connect(
+                lambda _path: self._theme_reload_timer.start()
+            )
+            self._theme_watcher = watcher
+        except Exception:
+            self._theme_watcher = None
+
+    def _reload_theme_from_watcher(self) -> None:
+        try:
+            theme.reload_theme(QApplication.instance())
+        except Exception:
+            pass
+        self.refresh_theme_branding()
+        for player in list(self._players):
+            try:
+                player.refresh_theme_branding()
+            except Exception:
+                pass
+
+    def _prompt_import_clips(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Import video clips",
+            str(Path.home()),
+            "Video clips (*.mp4 *.mkv *.mov *.webm *.avi *.ts *.m4v);;All files (*)",
+        )
+        if not files:
+            return
+        target = None
+        if isinstance(self._gallery_filter, str) and self._gallery_filter not in (
+            config.GALLERY_FILTER_ALL,
+            config.GALLERY_FILTER_RECENT,
+            config.GALLERY_FILTER_FAVORITES,
+            "",
+        ):
+            target = self._gallery_filter
+        imported = 0
+        failed = 0
+        for file_name in files:
+            try:
+                source = Path(file_name)
+                dest_dir = self.clips_dir / target if target else self.clips_dir
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                shared_safe_fs = library._require_safe_fs()
+                shared_safe_fs.copy_no_replace(source, dest_dir)
+                imported += 1
+            except Exception:
+                failed += 1
+        self._last_clip_signature = None
+        self._refresh_clips(force=True)
+        message = f"Imported {imported} clip{'s' if imported != 1 else ''}"
+        if failed:
+            message += f" ({failed} failed)"
+        self.statusBar().showMessage(message, 5000)
+
+    def _duplicate_clip(self, clip: library.Clip) -> None:
+        try:
+            source = Path(clip.path)
+            parent = source.parent
+            from clippiz import safe_fs as shared_safe_fs
+            copied = shared_safe_fs.copy_no_replace(source, parent)
+        except Exception as exc:
+            QMessageBox.warning(self, "Duplicate clip failed", str(exc))
+            return
+        self._last_clip_signature = None
+        self._refresh_clips(force=True)
+        self.statusBar().showMessage(f"Duplicated clip: {copied.name}", 4000)
+
+    def _play_clip_externally(self, clip: library.Clip) -> None:
+        try:
+            import subprocess
+            ffplay = winutil.find_sibling_tool(winutil.find_ffmpeg_executable(), "ffplay")
+            if ffplay is not None:
+                winutil.popen_hidden([str(ffplay), "-autoexit", "-loglevel", "quiet", str(clip.path)])
+            else:
+                winutil.open_path(clip.path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Could not play clip", str(exc))
+
+    def _move_clip_to_prompt(self, clip: library.Clip) -> None:
+        ok, target = self._choose_move_target(
+            clip.category, title="Move clip", prompt=f"Move {clip.name} to:"
+        )
+        if not ok:
+            return
+        try:
+            self._move_clip_to(clip, target)
+        except (ValueError, FileExistsError, FileNotFoundError, OSError) as exc:
+            QMessageBox.warning(self, "Move clip failed", str(exc))
+            return
+        self._last_clip_signature = None
+        self._populate_categories()
+        self._refresh_clips(force=True)
+
+    def _delete_clip_with_confirm(self, clip: library.Clip) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Delete clip",
+            f"Move {clip.name} to Trash? You can restore it from Settings → Storage.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._delete_clip_ui(clip)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            QMessageBox.warning(self, "Delete clip failed", str(exc))
+            return
+        self._last_clip_signature = None
+        self._refresh_clips(force=True)
+        self.statusBar().showMessage(f"Moved to Trash: {clip.name}", 4000)
+
+    def _refresh_stats(self) -> None:
+        if not hasattr(self, "_stat_buffer_val"):
+            return
+        cfg = self._effective_cfg()
+        try:
+            buffer_seconds = int(cfg.get("buffer_seconds") or 60)
+            fps = int(cfg.get("capture_fps") or 60)
+        except (TypeError, ValueError):
+            buffer_seconds, fps = 60, 60
+        engine = str(cfg.get("capture_engine") or "builtin")
+        engine_label = "OBS (legacy)" if engine == "obs" else "FFmpeg capture"
+        self._stat_buffer_val.setText(f"{buffer_seconds}s · {fps} fps")
+        self._stat_buffer_detail.setText(f"Replay buffer · {engine_label}")
+        clips = getattr(self, "_all_clips", [])
+        if clips:
+            latest = max(clips, key=lambda c: (c.mtime, c.name.casefold()))
+            self._stat_clip_val.setText(latest.name)
+            self._stat_clip_detail.setText(
+                f"{library.format_relative_when(latest.mtime)} · {library.format_size(latest.size)}"
+            )
+        else:
+            self._stat_clip_val.setText("Nothing saved yet")
+            self._stat_clip_detail.setText("Save Clip captures a moment")
+        fav_count = sum(1 for clip in clips if self._is_favorite(clip))
+        recent_count = len(library.filter_recent_clips(clips))
+        self._stat_library_val.setText(
+            f"{len(clips)} clip{'s' if len(clips) != 1 else ''}"
+        )
+        self._stat_library_detail.setText(
+            f"{fav_count} favorite{'s' if fav_count != 1 else ''} · {recent_count} recent"
+        )
     def _setup_hotkey(self) -> None:
         self._teardown_hotkey()
         if sys.platform != "win32":

@@ -69,6 +69,22 @@ class TemplateAndConfigTests(unittest.TestCase):
         self.assertEqual(profile["capture_bitrate_kbps"], 8000)
         self.assertEqual(profile["capture_audio_device"], "Speakers")
         self.assertEqual(profile["capture_mic_device"], "Microphone")
+        extended = config.normalize_app_profile(
+            {
+                "match_process": "game.exe",
+                "capture_quality": " Ultra ",
+                "capture_rate_mode": "AUTO",
+                "record_cursor": "off",
+                "audio_output": "yes",
+                "audio_mic": False,
+            }
+        )
+        assert extended is not None
+        self.assertEqual(extended["capture_quality"], "ultra")
+        self.assertEqual(extended["capture_rate_mode"], "auto")
+        self.assertIs(extended["record_cursor"], False)
+        self.assertIs(extended["audio_output"], True)
+        self.assertIs(extended["audio_mic"], False)
 
         self.assertIsNone(config.normalize_app_profile({"name": "No matcher"}))
         self.assertIsNone(config.normalize_app_profile("not a dict"))

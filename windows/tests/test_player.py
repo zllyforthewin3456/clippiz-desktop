@@ -82,6 +82,34 @@ class PlayerStateTests(unittest.TestCase):
             saved,
         )
 
+    def test_move_remap_prefix_clear_and_prune_helpers(self) -> None:
+        old = self.root / "clips" / "Old.mp4"
+        moved = self.root / "clips" / "Funny" / "New.mp4"
+        other = self.root / "clips" / "Other.mp4"
+        player_state.save_position(old, 5.0, self.positions)
+        player_state.save_position(other, 9.0, self.positions)
+        self.assertTrue(player_state.move_position(old, moved, self.positions))
+        self.assertEqual(player_state.get_position(old, self.positions), 0.0)
+        self.assertEqual(player_state.get_position(moved, self.positions), 5.0)
+
+        category_old = self.root / "clips" / "Funny"
+        category_new = self.root / "clips" / "Clutch"
+        remapped = self.root / "clips" / "Clutch" / "New.mp4"
+        self.assertEqual(
+            player_state.remap_prefix_positions(
+                category_old, category_new, self.positions
+            ),
+            1,
+        )
+        self.assertEqual(player_state.get_position(remapped, self.positions), 5.0)
+        stale = player_state.prune_missing_positions(
+            [remapped], self.positions
+        )
+        self.assertEqual(stale, [str(other)])
+        self.assertEqual(player_state.load_positions(self.positions), {str(remapped): 5.0})
+        self.assertEqual(player_state.clear_all_positions(self.positions), 1)
+        self.assertEqual(player_state.load_positions(self.positions), {})
+
 
 class PlayerUtilsTests(unittest.TestCase):
     def test_frame_rate_and_media_info_formatting(self) -> None:

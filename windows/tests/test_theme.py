@@ -67,12 +67,12 @@ class WindowsThemeTests(unittest.TestCase):
             {
                 "name": "Default",
                 "app_name": "Clippiz",
-                "accent": "#3b82f6",
-                "background": "#070c16",
-                "background_alt": "#0e1b30",
-                "surface": "#0c1627",
-                "surface_alt": "#111e33",
-                "text": "#eaf2ff",
+                "accent": "#355c87",
+                "background": "#0d1117",
+                "background_alt": "#0c1524",
+                "surface": "#151b23",
+                "surface_alt": "#1c2430",
+                "text": "#e7edf5",
             },
         )
         self.assertTrue(theme.ensure_theme_folder())
@@ -83,7 +83,7 @@ class WindowsThemeTests(unittest.TestCase):
         data = json.loads(manifest.read_text(encoding="utf-8"))
         for key, value in theme.WINDOWS_THEME_DEFAULTS.items():
             self.assertEqual(data[key], value)
-        self.assertEqual(theme.active_theme()["accent"], "#3b82f6")
+        self.assertEqual(theme.active_theme()["accent"], "#355c87")
         self.assertEqual(theme.active_app_name(), "Clippiz")
 
         manifest.write_text('{"name": "Custom"}', encoding="utf-8")
@@ -157,10 +157,10 @@ class WindowsThemeTests(unittest.TestCase):
         palette = theme.reload_theme()
         self.assertEqual(palette["name"], "Default")
         self.assertEqual(palette["app_name"], "My Clippiz")
-        self.assertEqual(palette["accent"], "#3b82f6")
-        self.assertEqual(palette["background"], "#070c16")
-        self.assertEqual(palette["surface"], "#0c1627")
-        self.assertEqual(palette["text"], "#eaf2ff")
+        self.assertEqual(palette["accent"], "#355c87")
+        self.assertEqual(palette["background"], "#0d1117")
+        self.assertEqual(palette["surface"], "#151b23")
+        self.assertEqual(palette["text"], "#e7edf5")
         self.assertEqual(palette["icon_path"], "")
         self.assertEqual(palette["background_image"], "")
         self.assertEqual(Path(theme.active_icon_path()), theme.paths.assets_dir() / "clippiz.svg")
@@ -169,7 +169,7 @@ class WindowsThemeTests(unittest.TestCase):
         manifest.write_text("{ not json", encoding="utf-8")
         palette = theme.reload_theme()
         self.assertEqual(palette["app_name"], "Clippiz")
-        self.assertEqual(palette["accent"], "#3b82f6")
+        self.assertEqual(palette["accent"], "#355c87")
 
     def test_symlink_theme_assets_are_rejected_when_supported(self) -> None:
         theme.ensure_theme_folder()

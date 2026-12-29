@@ -13,6 +13,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
+import time
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -45,6 +46,8 @@ SORT_MODES = (
     "name_desc",
     "largest",
     "smallest",
+    "longest",
+    "shortest",
 )
 _RESERVED_WINDOWS_NAMES = {
     "CON",
@@ -389,10 +392,50 @@ def validate_clip_path(clip_path: Path, clips_dir: Path) -> Path:
     return resolved
 
 
+def format_duration(seconds: Optional[float]) -> str:
+    if seconds is None:
+        return "--:--"
+    total = max(0, int(round(float(seconds))))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def format_iso_date(timestamp: float) -> str:
+    try:
+        return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def format_relative_when(timestamp: float) -> str:
+    try:
+        dt = datetime.fromtimestamp(timestamp)
+    except (OverflowError, OSError, ValueError):
+        return ""
+    now = datetime.now()
+    if dt.date() == now.date():
+        return f"Today {dt.strftime('%H:%M')}"
+    if dt.year == now.year:
+        return dt.strftime("%b %d, %H:%M")
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def filter_recent_clips(
+    clips: Iterable[Clip], days: int = 7, now: Optional[float] = None
+) -> list[Clip]:
+    current = time.time() if now is None else float(now)
+    cutoff = current - max(0, int(days)) * 86400.0
+    return [clip for clip in clips if clip.mtime >= cutoff]
+
+
 def filter_sort_clips(
     clips: Iterable[Clip],
     search: str = "",
     sort_mode: str = "newest",
+    durations: Optional[dict[Any, Any]] = None,
 ) -> list[Clip]:
     """Filter by clip/category name and sort using a gallery sort mode."""
     items = list(clips)
@@ -403,6 +446,24 @@ def filter_sort_clips(
             for clip in items
             if query in clip.name.casefold() or query in clip.category.casefold()
         ]
+    if sort_mode in ("longest", "shortest"):
+        duration_map = durations or {}
+
+        def key(c: Clip):
+            known = duration_map.get(str(c.path))
+            if known is None:
+                known = c.duration
+            try:
+                seconds = float(known) if known is not None else None
+            except (TypeError, ValueError, OverflowError):
+                seconds = None
+            if seconds is None or not math.isfinite(seconds) or seconds < 0:
+                return (1, 0.0, -c.mtime, c.name.casefold())
+            ordered = -seconds if sort_mode == "longest" else seconds
+            return (0, ordered, -c.mtime, c.name.casefold())
+
+        items.sort(key=key)
+        return items
     if sort_mode == "oldest":
         items.sort(key=lambda clip: (clip.mtime, clip.name.casefold()))
     elif sort_mode == "name_asc":
@@ -752,17 +813,6 @@ def delete_clip(clip_path: Path, clips_dir: Path) -> None:
         forget_clip_metadata(target)
         return
     raise FileNotFoundError(f"Clip not found: {target}")
-
-
-def format_duration(seconds: Optional[float]) -> str:
-    if seconds is None:
-        return "--:--"
-    total = max(0, int(round(float(seconds))))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return f"{hours}:{minutes:02d}:{secs:02d}"
-    return f"{minutes}:{secs:02d}"
 
 
 def format_size(num_bytes: int) -> str:

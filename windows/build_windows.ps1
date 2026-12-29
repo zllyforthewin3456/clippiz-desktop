@@ -84,10 +84,13 @@ python -m PyInstaller `
     --hidden-import "clippiz_win.profiles" `
     --hidden-import "clippiz_win.share" `
     --hidden-import "clippiz_win.sounds" `
+    --hidden-import "clippiz_win.trash" `
     --hidden-import "clippiz_win.winutil" `
     --hidden-import "clippiz_win.ui.category_style_dialog" `
+    --hidden-import "clippiz_win.ui.clip_grid" `
     --hidden-import "clippiz_win.ui.hotkey_filter" `
     --hidden-import "clippiz_win.ui.main_window" `
+    --hidden-import "clippiz_win.ui.message_dialogs" `
     --hidden-import "clippiz_win.ui.player" `
     --hidden-import "clippiz_win.ui.profile_dialog" `
     --hidden-import "clippiz_win.ui.settings_dialog" `
