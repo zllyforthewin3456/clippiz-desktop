@@ -1330,7 +1330,9 @@ def cmd_play(args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    command = desktop.external_player_command(target, target.name)
+    command = desktop.external_player_command(
+        target, target.name, loop=bool(getattr(args, "loop", False))
+    )
     if command is None:
         print("No external player found (install ffplay, mpv or xdg-open)", file=sys.stderr)
         return 1
@@ -2481,6 +2483,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
+    p_play.add_argument("--loop", action="store_true", help="loop playback")
     p_play.add_argument("--json", action="store_true", help="print JSON")
 
     p_rename = sub.add_parser("rename", help="safely rename a clip without overwriting")

@@ -20,6 +20,7 @@ def external_player_command(
     ffplay: object = _UNSET,
     mpv: object = _UNSET,
     xdg_open: object = _UNSET,
+    loop: bool = False,
 ) -> Optional[list[str]]:
     """Build argv for an external player, preferring ffplay then mpv/xdg-open."""
     source = Path(path)
@@ -28,17 +29,24 @@ def external_player_command(
     mpv_bin = mpv if mpv is not _UNSET else shutil.which("mpv")
     open_bin = xdg_open if xdg_open is not _UNSET else shutil.which("xdg-open")
     if ffplay_bin:
-        return [
+        command = [
             str(ffplay_bin),
             "-autoexit",
             "-loglevel",
             "error",
             "-window_title",
             f"Clippiz — {name}",
-            str(source),
         ]
+        if loop:
+            command += ["-loop", "0"]
+        command.append(str(source))
+        return command
     if mpv_bin:
-        return [str(mpv_bin), f"--title=Clippiz — {name}", str(source)]
+        command = [str(mpv_bin), f"--title=Clippiz — {name}"]
+        if loop:
+            command.append("--loop=inf")
+        command.append(str(source))
+        return command
     if open_bin:
         return [str(open_bin), str(source)]
     return None
