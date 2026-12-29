@@ -844,6 +844,12 @@ class PlayerWindow(Adw.Window):
         picture_click.set_button(1)
         picture_click.connect("released", self._on_picture_clicked)
         self._picture.add_controller(picture_click)
+        try:
+            scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+            scroll.connect("scroll", self._on_scroll)
+            self._overlay.add_controller(scroll)
+        except Exception:
+            pass
         self._overlay.set_child(self._picture)
 
         self._loading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1305,6 +1311,12 @@ class PlayerWindow(Adw.Window):
         self._update_volume_ui()
         self._save_volume_preference(value)
         self._schedule_volume_apply()
+
+    def _on_scroll(self, _controller: Any, _dx: float, dy: float) -> bool:
+        if self._media_error is not None or not dy:
+            return False
+        self._change_volume(5 if dy < 0 else -5)
+        return True
 
     def _change_volume(self, delta: int) -> None:
         target = max(0, min(100, int(self._volume) + int(delta)))

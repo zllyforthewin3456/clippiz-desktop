@@ -123,6 +123,20 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertIs(invalid["player_muted"], False)
         self.assertEqual(invalid["player_width"], config.PLAYER_DEFAULT_WIDTH)
 
+    def test_player_scroll_wheel_adjusts_volume(self) -> None:
+        from clippiz import player
+
+        calls = []
+        fake = type(
+            "Fake",
+            (),
+            {"_media_error": None, "_change_volume": lambda self, delta: calls.append(delta)},
+        )()
+        self.assertTrue(player.PlayerWindow._on_scroll(fake, None, 0.0, -1.0))
+        self.assertTrue(player.PlayerWindow._on_scroll(fake, None, 0.0, 1.0))
+        self.assertFalse(player.PlayerWindow._on_scroll(fake, None, 0.0, 0.0))
+        self.assertEqual(calls, [5, -5])
+
     def test_playback_speed_and_volume_helpers(self) -> None:
         from clippiz import player
 
