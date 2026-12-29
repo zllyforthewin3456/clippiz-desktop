@@ -1,6 +1,6 @@
-# Clippiz
+# Clippiz — Arch Desktops
 
-**Clippiz is a local-only game clipping app for Arch Linux + niri: one hotkey saves the last moment of gameplay to an MP4, then a native gallery lets you find, trim, merge, and share it.**
+**Clippiz is a local-only game clipping app for Arch Linux x86_64 on Wayland and X11. Save the last moments of gameplay to an MP4, then find, trim, merge, and share clips from the gallery.**
 
 It keeps a configurable replay buffer in RAM using the vendored
 `gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4 when
@@ -12,29 +12,48 @@ app's writable install folder, and the optional installer only adds per-user
 desktop shortcuts. No cloud, no accounts, no uploads, no telemetry, and no
 system-wide installation.
 
-## Install from GitHub
+## Quick start
 
-On Arch Linux x86_64, install the latest published release with one command:
-
-```bash
-curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
-```
-
-The bootstrap downloads the installer and `SHA256SUMS` into a private temporary
-folder, verifies the checksum, runs the per-user installer, and cleans up. It
-skips the optional direct-monitor permission prompt by default, so Portal
-picker capture works immediately with no admin password. To request that
-permission during setup, or forward installer options, use:
+Clone this private repo with an authenticated GitHub account. It keeps its
+config, clips and logs under the new checkout when run from source.
 
 ```bash
-curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash -s -- --kms-permission
-curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash -s -- -- --no-desktop
+gh repo clone zllyforthewin3456/clippiz-arch-desktops Clippiz-Arch-Desktops
+cd Clippiz-Arch-Desktops
+./clippiz doctor
+./clippiz
 ```
 
-If this repository is private, authenticate the download with `GH_TOKEN` or
-`GITHUB_TOKEN` (for example `GH_TOKEN=$(gh auth token) bash install.sh` after
-downloading `install.sh` with `gh`), or use the manual/download helper options
-below.
+Install `python-gobject`, `gtk4`, `libadwaita` and `ffmpeg` on Arch. Start
+capture from the gallery after choosing the capture source in **Settings →
+Capture**. **Automatic** selects the desktop portal on Wayland and the first
+monitor on X11.
+
+| Desktop | Capture setup | Global save shortcut |
+| --- | --- | --- |
+| niri | `xdg-desktop-portal` and `xdg-desktop-portal-gnome` | Record and apply in **Settings → Hotkey** |
+| GNOME Wayland | `xdg-desktop-portal-gnome` | Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts |
+| KDE Plasma Wayland | `xdg-desktop-portal-kde` | System Settings → Keyboard → Shortcuts → Add New → Command or Script |
+| Hyprland | `xdg-desktop-portal-hyprland` | Add `bind = SUPER SHIFT, S, exec, /path/to/clippiz save` in Hyprland config |
+| Sway | `xdg-desktop-portal-wlr` | Add `bindsym $mod+Shift+s exec /path/to/clippiz save` in Sway config |
+| X11 (e.g. Xfce, Cinnamon, Plasma X11) | Pick the automatic first monitor or a named monitor; the recorder may request authorization depending on the GPU | Add a custom command in your desktop's keyboard settings |
+
+Wayland also needs `xdg-desktop-portal` and a working PipeWire session. Select
+a monitor or, where the desktop's picker supports it, a window. If the
+Wayland picker is unavailable or gives poor results, choose a named monitor
+and use **Direct monitor permission**. `./clippiz doctor` checks whether the
+desktop exposes the ScreenCast interface, without starting a recording.
+
+Outside niri, get the exact save command from **Settings → Hotkey → Copy**
+or `./clippiz hotkey-status`. **Ctrl+S** still works in the gallery. The
+in-app **Specific App / Game** selector and focused-app naming, categories
+and profiles use niri IPC. If a reused config is in Specific App / Game mode,
+choose **Full Screen** before recording on another desktop. The tray needs
+a StatusNotifierItem host; GNOME typically needs an AppIndicator extension.
+
+To build an installable bundle locally, run `./packaging/portable/build.sh`.
+It installs to a separate `clippiz-arch-desktops` location by default. The
+GitHub download helpers use this fork's releases when a release is available.
 
 ## Showcase
 
@@ -244,43 +263,41 @@ library; no personal clips or app data are shown. Details are in
 Already present on your system (the app does not install host packages or
 system-wide files):
 
-- Arch Linux + niri 26.04 Wayland session
+- Arch Linux x86_64, running a Wayland or X11 desktop
 - Python 3 + PyGObject (`gi`) with GTK 4 and libadwaita 1
 - `ffmpeg`, `ffprobe`, `ffplay` (thumbnails, duration metadata, built-in
   player video decode and audio playback)
 - `notify-send` (optional, desktop notifications)
-- `xdg-desktop-portal` + `xdg-desktop-portal-gnome` (screen picker on niri)
+- For the Wayland picker: PipeWire, `xdg-desktop-portal`, and your desktop's
+  ScreenCast backend (see the table above)
+- niri 26.04 or newer for niri's automatic shortcut and Dynamic Cast Target
 - `gpu-screen-recorder` 6.2.4 **vendored in `vendor/`** (already extracted
   here from the Arch package; no system package needed)
 
 On Arch the host packages are typically:
-`gtk4 libadwaita python-gobject ffmpeg libnotify xdg-desktop-portal xdg-desktop-portal-gnome`.
+`gtk4 libadwaita python-gobject ffmpeg`, plus `libnotify` if you want notifications.
 The tray icon additionally needs a StatusNotifierWatcher host (Quickshell,
 KDE Plasma, or Waybar's tray module). Run `./clippiz doctor` to check
 everything.
 
 ## Download and install
 
-### Download helper
-
-Releases publish a `download.sh` helper alongside the Arch Linux x86_64
-builds. It downloads the files with private temporary files, checks each one
-against the release `SHA256SUMS`, and can run the installer for you. `https://`
-and `file://` sources are accepted; plain `http://` is refused unless you set
-`CLIPPIZ_ALLOW_INSECURE_HTTP=1`.
+### GitHub release downloads
 
 From a published GitHub Release
-(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-arch-desktops/releases>):
 
 ```bash
-curl -fsSLO https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
-chmod +x download.sh
-./download.sh                 # downloads into ./clippiz-download and verifies
-./download.sh --install       # verify, then run the installer (optional)
-./download.sh --install -- --no-kms-permission   # pass installer options
+gh release download --repo zllyforthewin3456/clippiz-arch-desktops \
+  --pattern '*.run' --pattern '*.tar.gz' --pattern install.sh --pattern SHA256SUMS
+sha256sum -c SHA256SUMS
+chmod +x clippiz-*-archlinux-x86_64.run
+./clippiz-*-archlinux-x86_64.run --no-kms-permission
 ```
 
-From a source checkout, build first and run the helper against `dist/`:
+The `download.sh` helper verifies files against `SHA256SUMS` and can run the
+installer. Use it with a public mirror or build from source and run it
+against `dist/`:
 
 ```bash
 ./packaging/portable/build.sh
@@ -313,7 +330,7 @@ workflow:
   installer. It installs a per-user app folder, launcher symlink,
   application-menu entry, and icon; no root or system-wide files are used.
   Config, clips, logs, cache, and the portal token stay inside
-  `$XDG_DATA_HOME/clippiz` (usually `~/.local/share/clippiz`).
+  `$XDG_DATA_HOME/clippiz-arch-desktops` (usually `~/.local/share/clippiz-arch-desktops`).
 - **`clippiz-0.1.1-archlinux-x86_64.tar.gz`** — relocatable folder for
   users who prefer to extract and run `./launch.sh`. It also contains the
   bundled GPU Screen Recorder corresponding source and Arch build files under
@@ -337,16 +354,16 @@ permission needed for direct monitor capture, so later **Start capture** with a
 direct monitor source won’t ask for authentication. Cancel it to continue with
 Portal picker (which needs no permission) and grant it later in Settings if
 wanted; use `--no-kms-permission` (or `CLIPPIZ_NO_KMS_PERMISSION=1`) to
-skip the prompt entirely. Launch **Clippiz** from your app menu, run
-`~/.local/bin/clippiz`, or use the full path printed by the installer. The
+skip the prompt entirely. Launch **Clippiz (Arch Desktops)** from your app menu, run
+`~/.local/bin/clippiz-arch-desktops`, or use the full path printed by the installer. The
 installer supports `--install-dir`, `--bin-dir`, `--no-desktop`, `--no-links`,
 `--no-kms-permission`, `--uninstall`, and `--purge`; re-running it updates code
 while preserving config and clips (and repeats the one-time capability grant
 if the updated recorder binary no longer has it).
 See [`packaging/portable/README.md`](packaging/portable/README.md) for all
 options and the portable-extraction alternative. Arch/AUR package files are in
-[`packaging/aur/`](packaging/aur/README.md) (`clippiz-git` wrapper installing
-code under `/usr/lib/clippiz` and user data under `~/.local/share/clippiz`).
+[`packaging/aur/`](packaging/aur/README.md) (`clippiz-arch-desktops-git` installing
+code under `/usr/lib/clippiz-arch-desktops` and user data under `~/.local/share/clippiz-arch-desktops`).
 `doctor` inside the installed app checks the host's GTK and multimedia
 dependencies.
 
@@ -359,7 +376,7 @@ GPL-3.0-only; see [`LICENSE`](LICENSE) and
 a source checkout with `./packaging/portable/build.sh`; publishing instructions
 are in [`packaging/RELEASE.md`](packaging/RELEASE.md).
 
-## Quick start
+## First recording
 
 ```bash
 cd /path/to/clippiz-source-or-extracted-bundle
@@ -373,10 +390,10 @@ cd /path/to/clippiz-source-or-extracted-bundle
 ./clippiz
 ```
 
-Click **Start capture** in the gallery status bar when you want to record. On
-first start, gsr then opens the **xdg-desktop-portal screen picker** (GNOME
-backend). Choose the monitor or window you want to record. When the status bar
-turns green and says **Capturing**, the replay buffer is live.
+Click **Start capture** in the gallery status bar when you want to record. If
+the Wayland screen picker opens, choose the monitor or window to record. On
+X11, Automatic starts with the first monitor. When the status bar turns green
+and says **Capturing**, the replay buffer is live.
 
 - Press **Save Clip** in the header (or `Ctrl+S`) to save the last N seconds.
   The clip is written to `clips/` as `Replay_YYYY-MM-DD_HH-MM-SS.mp4` and shows
@@ -389,7 +406,7 @@ turns green and says **Capturing**, the replay buffer is live.
   picker, so choose a monitor once; the clip is saved as soon as capture is
   live (it waits up to 40 s for the picker).
 
-### Hotkey setup (automatic, no niri config editing needed)
+### Automatic niri hotkey setup
 
 Open **Settings → Hotkey**, click **Record…**, press the shortcut you want and
 click **Apply**. Clippiz writes the binding to
@@ -629,7 +646,7 @@ LICENSE                   GPL-3.0-only project license
 THIRD_PARTY_NOTICES.md    bundled GPU Screen Recorder notice
 dist/                     built .run installer, .tar.gz archive, download.sh, checksums
 packaging/portable/       release builder, installer template, icon, install guide
-packaging/aur/            Arch/AUR package files (clippiz-git wrapper, .desktop)
+packaging/aur/            Arch package recipe, launcher, and desktop entry
 packaging/RELEASE.md      how to publish a hosted release
 .github/workflows/        Linux test, Windows test/build, and tag-triggered release workflows
 src/clippiz/              application package

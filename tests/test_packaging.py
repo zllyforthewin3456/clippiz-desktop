@@ -103,12 +103,17 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(version.returncode, 0, version.stderr)
         self.assertIn(f"Clippiz installer {self.version}", version.stdout)
 
+        original = self.home / ".local" / "share" / "clippiz"
+        original.mkdir(parents=True)
+        original_clip = original / "keep.mp4"
+        original_clip.write_text("original clip", encoding="utf-8")
+
         install = self._run()
         self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
-        install_dir = self.home / ".local" / "share" / "clippiz"
+        install_dir = self.home / ".local" / "share" / "clippiz-arch-desktops"
         self.assertTrue((install_dir / "clippiz").is_file())
-        self.assertTrue((self.home / ".local" / "bin" / "clippiz").is_symlink())
-        desktop = self.home / ".local" / "share" / "applications" / "clippiz.desktop"
+        self.assertTrue((self.home / ".local" / "bin" / "clippiz-arch-desktops").is_symlink())
+        desktop = self.home / ".local" / "share" / "applications" / "app.clippiz.ArchDesktops.desktop"
         icon = (
             self.home
             / ".local"
@@ -117,7 +122,7 @@ class PackagingTests(unittest.TestCase):
             / "hicolor"
             / "scalable"
             / "apps"
-            / "clippiz.svg"
+            / "clippiz-arch-desktops.svg"
         )
         self.assertTrue(desktop.is_file())
         self.assertEqual(
@@ -140,7 +145,7 @@ class PackagingTests(unittest.TestCase):
 
         # The installed launcher resolves its own package root, not the repo.
         installed_version = subprocess.run(
-            [str(self.home / ".local" / "bin" / "clippiz"), "--version"],
+            [str(self.home / ".local" / "bin" / "clippiz-arch-desktops"), "--version"],
             env=self.env,
             capture_output=True,
             text=True,
@@ -170,8 +175,9 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse(install_dir.exists())
         self.assertFalse(desktop.exists())
         self.assertFalse(icon.exists())
-        self.assertFalse((self.home / ".local" / "bin" / "clippiz").exists())
-        backups = list((self.home / ".local" / "share").glob("clippiz.backup-*"))
+        self.assertFalse((self.home / ".local" / "bin" / "clippiz-arch-desktops").exists())
+        self.assertEqual(original_clip.read_text(encoding="utf-8"), "original clip")
+        backups = list((self.home / ".local" / "share").glob("clippiz-arch-desktops.backup-*"))
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "clips" / "keep.mp4").read_text(encoding="utf-8"), "keep-clip")
         self.assertTrue((backups[0] / "config" / "config.json").is_file())
@@ -201,9 +207,9 @@ class PackagingTests(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(f"Clippiz {self.version}", run.stdout)
-        self.assertFalse((custom_home / ".local" / "bin" / "clippiz").exists())
+        self.assertFalse((custom_home / ".local" / "bin" / "clippiz-arch-desktops").exists())
         self.assertFalse(
-            (custom_home / ".local" / "share" / "applications" / "clippiz.desktop").exists()
+            (custom_home / ".local" / "share" / "applications" / "app.clippiz.ArchDesktops.desktop").exists()
         )
 
         # Purge removes app data without creating a backup.
@@ -427,9 +433,9 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
         self.assertTrue((install_dir / "clippiz").is_file())
         self.assertIn("Clippiz", install.stdout)
-        self.assertFalse((install_home / ".local" / "bin" / "clippiz").exists())
+        self.assertFalse((install_home / ".local" / "bin" / "clippiz-arch-desktops").exists())
         self.assertFalse(
-            (install_home / ".local" / "share" / "applications" / "clippiz.desktop").exists()
+            (install_home / ".local" / "share" / "applications" / "app.clippiz.ArchDesktops.desktop").exists()
         )
 
         # One-command GitHub bootstrap verifies and installs with the safe default.

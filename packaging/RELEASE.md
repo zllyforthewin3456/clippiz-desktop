@@ -38,18 +38,12 @@ and written to `dist/`:
 
 ## GitHub Release (automated)
 
-Publishing needs a Git remote you control. From this folder, create a fresh
-repository and push it to a new GitHub repository (set your own Git author
-identity first if needed):
+From the Arch Desktops checkout, push the version tag to its private GitHub
+repository:
 
 ```bash
-git init
-git add .
-git commit -m "Clippiz 0.1.1"
-git remote add origin git@github.com:zllyforthewin3456/clippiz-desktop.git
-git push -u origin HEAD
 git tag -a v0.1.1 -m "Clippiz 0.1.1"
-git push origin v0.1.1
+git push https://github.com/zllyforthewin3456/clippiz-arch-desktops.git v0.1.1
 ```
 
 The tag push triggers `.github/workflows/release.yml`, which checks that the
@@ -57,25 +51,16 @@ tag matches `clippiz.__version__`, rebuilds the downloads on Ubuntu with the
 repository baked into `dist/download.sh` and `dist/install.sh`, and creates a
 GitHub Release with `dist/*.run`, `dist/*.tar.gz`, the GPU Screen Recorder
 corresponding source tarball, their checksums, `SHA256SUMS`,
-`dist/download.sh`, and `dist/install.sh` attached. Public download URL shape:
+`dist/download.sh`, and `dist/install.sh` attached. Use authenticated GitHub
+access to download the files.
 
-```text
-https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh
-https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
-https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.run
-https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/clippiz-0.1.1-archlinux-x86_64.tar.gz
-https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/gpu-screen-recorder-6.2.4-source.tar.gz
-```
-
-The workflow needs the repository's default `GITHUB_TOKEN` with
-`contents: write` permission (already declared in the workflow). It injects
-`CLIPPIZ_REPO=${{ github.repository }}` into the build so the published
-`download.sh` works without extra arguments.
+The workflow uses the repository's default `GITHUB_TOKEN` with
+`contents: write` permission (already declared in the workflow).
 
 For a local build, you can set the default repository yourself:
 
 ```bash
-CLIPPIZ_REPO=zllyforthewin3456/clippiz-desktop ./packaging/portable/build.sh
+CLIPPIZ_REPO=zllyforthewin3456/clippiz-arch-desktops ./packaging/portable/build.sh
 ```
 
 ## Manual upload / GitHub CLI
@@ -100,8 +85,7 @@ gh release create v0.1.1 \
 Or upload the same files to any static file host / release page. Always publish
 `SHA256SUMS` (or the matching `.sha256` files) and
 `gpu-screen-recorder-6.2.4-source.tar.gz` next to the downloads. Pass
-`--repo zllyforthewin3456/clippiz-desktop --version 0.1.1` or `--base-url URL` to
-`download.sh` if it is hosted somewhere other than GitHub Releases.
+`--base-url URL` to `download.sh` if hosting the files outside GitHub Releases.
 `download.sh` reports checksum mismatches and refuses to keep a corrupted
 download.
 

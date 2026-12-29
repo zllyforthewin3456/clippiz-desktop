@@ -77,8 +77,10 @@ def stop(*_a):
 signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 
-print("gsr info: gsr_capture_portal_start: pipewire negotiation finished", flush=True)
-if os.environ.get("FAKE_GSR_WRITE_PORTAL_TOKEN") == "1":
+portal = opt("-w") == "portal"
+if portal:
+    print("gsr info: gsr_capture_portal_start: pipewire negotiation finished", flush=True)
+if portal and os.environ.get("FAKE_GSR_WRITE_PORTAL_TOKEN") == "1":
     token_path = opt("-portal-session-token-filepath")
     if token_path:
         try:

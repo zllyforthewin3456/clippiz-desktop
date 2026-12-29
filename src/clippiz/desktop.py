@@ -2,15 +2,78 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
 
-from . import share
+from . import paths, share
 
 
+APP_ID = "app.clippiz.ArchDesktops"
 _UNSET = object()
+
+
+def session_type() -> str:
+    declared = os.environ.get("XDG_SESSION_TYPE", "").lower()
+    if declared in {"wayland", "x11"}:
+        return declared
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET"):
+        return "wayland"
+    if os.environ.get("DISPLAY"):
+        return "x11"
+    return ""
+
+
+def is_niri_session() -> bool:
+    desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+    return session_type() != "x11" and (
+        "niri" in desktops or bool(os.environ.get("NIRI_SOCKET"))
+    )
+
+
+def screencast_portal_package() -> str:
+    if is_niri_session():
+        return "xdg-desktop-portal-gnome"
+    packages = {
+        "gnome": "xdg-desktop-portal-gnome",
+        "kde": "xdg-desktop-portal-kde",
+        "plasma": "xdg-desktop-portal-kde",
+        "hyprland": "xdg-desktop-portal-hyprland",
+        "sway": "xdg-desktop-portal-wlr",
+        "cosmic": "xdg-desktop-portal-cosmic",
+    }
+    for desktop in os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":"):
+        if desktop in packages:
+            return packages[desktop]
+    return ""
+
+
+def screencast_portal_available() -> bool | None:
+    """Probe the public ScreenCast interface, including D-Bus auto-activation."""
+    gdbus = shutil.which("gdbus")
+    if not gdbus:
+        return None
+    try:
+        result = subprocess.run(
+            [
+                gdbus, "call", "--session", "--timeout", "4",
+                "--dest", "org.freedesktop.portal.Desktop",
+                "--object-path", "/org/freedesktop/portal/desktop",
+                "--method", "org.freedesktop.DBus.Properties.Get",
+                "org.freedesktop.portal.ScreenCast", "version",
+            ],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def save_shortcut_command() -> str:
+    return shlex.join([str(paths.ENTRYPOINT), "save"])
 
 
 def external_player_command(

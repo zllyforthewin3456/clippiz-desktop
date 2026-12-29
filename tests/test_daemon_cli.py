@@ -47,6 +47,8 @@ class DaemonCliTests(unittest.TestCase):
             "CLIPPIZ_NO_TRAY": "1",
             "CLIPPIZ_NO_SOUND": "1",
             "XDG_CONFIG_HOME": str(self.root / "xdg-config"),
+            "XDG_CURRENT_DESKTOP": "niri",
+            "XDG_SESSION_TYPE": "wayland",
             "PATH": str(self.stub_bin),
             "FAKE_GSR_ARGS_LOG": str(self.root / "gsr-args.log"),
             "FAKE_GSR_REQUEST_LOG": str(self.root / "gsr-requests.log"),
@@ -904,7 +906,7 @@ class DaemonCliTests(unittest.TestCase):
         enabled = self.run_cli("autostart", "on", "--json")
         self.assertEqual(enabled.returncode, 0, enabled.stderr)
         self.assertIs(json.loads(enabled.stdout)["enabled"], True)
-        entry = self.root / "xdg-config" / "autostart" / "clippiz.desktop"
+        entry = self.root / "xdg-config" / "autostart" / "clippiz-arch-desktops.desktop"
         self.assertTrue(entry.is_file())
         self.assertTrue(json.loads(self.run_cli("autostart", "status", "--json").stdout)["enabled"])
         disabled = self.run_cli("autostart", "off")
@@ -1175,6 +1177,32 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Clippiz", text.stdout)
         self.assertIn("Summary:", text.stdout)
 
+    def test_doctor_checks_the_portal_interface_only_for_portal_capture(self) -> None:
+        self.env.pop("NIRI_SOCKET", None)
+        self.env["XDG_CURRENT_DESKTOP"] = "KDE"
+        self.env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/stub"
+        self._install_fake_gsr()
+        probe = self.stub_bin / "gdbus"
+        probe.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  *"org.freedesktop.DBus.Properties.Get org.freedesktop.portal.ScreenCast version") exit 0 ;;\n'
+            '  *) exit 1 ;;\n'
+            'esac\n',
+            encoding="utf-8",
+        )
+        probe.chmod(0o755)
+        wayland = json.loads(self.run_cli("doctor", "--json").stdout)
+        checks = {row["label"]: row["level"] for row in wayland["checks"]}
+        self.assertEqual(checks["Portal screencast backend"], "ok")
+        self.assertNotIn("niri", checks)
+
+        self.env["XDG_SESSION_TYPE"] = "x11"
+        x11 = json.loads(self.run_cli("doctor", "--json").stdout)
+        labels = {row["label"] for row in x11["checks"]}
+        self.assertNotIn("Portal screencast backend", labels)
+        self.assertIn("Desktop shortcut command", labels)
+
     def test_save_hotkey_autostarts_daemon(self) -> None:
         self._install_fake_gsr()
         res = self.run_cli("save", "--quiet", timeout=40.0)
@@ -1195,6 +1223,43 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(reqs[-1].get("name"), "save-replay")
         status = self._status_json()
         self.assertEqual(status.get("state"), "running", status)
+
+    def test_other_desktops_can_save_with_the_desktop_shortcut(self) -> None:
+        self._install_fake_gsr()
+        self.env.pop("NIRI_SOCKET", None)
+        niri_config = self.root / "xdg-config" / "niri" / "config.kdl"
+        niri_config.parent.mkdir(parents=True)
+        niri_config.write_text("// Existing niri configuration\n")
+        for session, desktop_name, source in (
+            ("wayland", "KDE", "portal"),
+            ("x11", "XFCE", "screen"),
+        ):
+            with self.subTest(session=session):
+                self.env.update(XDG_CURRENT_DESKTOP=desktop_name, XDG_SESSION_TYPE=session)
+                shortcut = json.loads(self.run_cli("hotkey-status", "--json").stdout)
+                self.assertEqual(shlex.split(shortcut["command"]), [str(ENTRYPOINT), "save"])
+                saved = self.run_cli("save")
+                self.assertEqual(saved.returncode, 0, saved.stderr)
+                self.assertTrue(Path(saved.stdout.strip()).is_file(), saved.stdout)
+                status = self._status_json()
+                self.assertEqual(status["state"], "running")
+                self.assertEqual(status["capture_source"], source)
+                argv = json.loads((self.root / "gsr-args.log").read_text().splitlines()[-1])
+                self.assertEqual(argv[argv.index("-w") + 1], source)
+                self._stop_daemon()
+        self.assertEqual(niri_config.read_text(), "// Existing niri configuration\n")
+        self.assertFalse((self.root / "integrations" / "niri-binds.kdl").exists())
+
+    def test_non_niri_window_config_never_falls_back_to_monitor(self) -> None:
+        self._install_fake_gsr()
+        self.env.pop("NIRI_SOCKET", None)
+        self.env["XDG_CURRENT_DESKTOP"] = "GNOME"
+        result = self.run_cli("config", "set", "capture_mode", "window")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_cli("save")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Specific App/Game requires niri", result.stderr)
+        self.assertFalse((self.root / "gsr-args.log").exists())
 
     def test_daemon_startup_prunes_stale_share_cache(self) -> None:
         self._install_fake_gsr()

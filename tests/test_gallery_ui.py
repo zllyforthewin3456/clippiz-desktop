@@ -711,6 +711,8 @@ sys.exit(1 if failed["v"] else 0)
             "CLIPPIZ_NO_AUTOSTART": "1",
             "CLIPPIZ_NON_UNIQUE": "1",
             "XDG_CONFIG_HOME": str(self.root / "xdg-config"),
+            "XDG_CURRENT_DESKTOP": "niri",
+            "XDG_SESSION_TYPE": "wayland",
             "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "GSETTINGS_BACKEND": "memory",
             "GDK_BACKEND": "x11",
@@ -747,7 +749,7 @@ sys.exit(1 if failed["v"] else 0)
         self.assertEqual(saved["gallery_search"], "renamed")
         self.assertEqual(saved["gallery_sort"], "name_asc")
         self.assertEqual(saved["gallery_filter"], "__all__")
-        autostart_file = self.root / "xdg-config" / "autostart" / "clippiz.desktop"
+        autostart_file = self.root / "xdg-config" / "autostart" / "clippiz-arch-desktops.desktop"
         self.assertTrue(autostart_file.is_file())
         self.assertIn("--minimized", autostart_file.read_text(encoding="utf-8"))
         self.assertTrue((self.root / "config" / "favorites.json").is_file())
@@ -792,6 +794,8 @@ class GalleryOnlineGuiTest(unittest.TestCase):
             "CLIPPIZ_NO_SOUND": "1",
             "CLIPPIZ_NON_UNIQUE": "1",
             "XDG_CONFIG_HOME": str(self.root / "xdg-config"),
+            "XDG_CURRENT_DESKTOP": "niri",
+            "XDG_SESSION_TYPE": "wayland",
             "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
             "GSETTINGS_BACKEND": "memory",
             "GDK_BACKEND": "x11",
@@ -1032,6 +1036,8 @@ sys.exit(1 if failed else 0)
     def test_gallery_open_does_not_start_recording_until_requested(self) -> None:
         env = {**self.env}
         env.pop("CLIPPIZ_NO_AUTOSTART", None)
+        env.pop("NIRI_SOCKET", None)
+        env.update(XDG_CURRENT_DESKTOP="XFCE", XDG_SESSION_TYPE="x11")
         script = r"""
 import os, sys, time, traceback
 from pathlib import Path
@@ -1068,6 +1074,15 @@ def tick():
                 if (root / "gsr-args.log").exists():
                     fail("recorder process was spawned merely by opening the gallery")
                     return False
+                assert not win._hotkey_banner.get_visible()
+                assert win._hotkey_hint.get_label() == "Ctrl+S"
+                win._open_settings()
+                settings = win._settings_win
+                assert settings is not None
+                assert not settings._mode_row.get_visible()
+                assert not settings._hotkey_record_btn.get_mapped()
+                assert settings._source_items[0] == ("auto", "Automatic (First monitor)")
+                settings.close()
                 print("stopped_on_open=", win._status_label.get_label(), flush=True)
                 win._on_retry()
                 phase.update(name="wait_started", start=time.monotonic())
@@ -1078,6 +1093,8 @@ def tick():
                 and "Capturing" in win._status_label.get_label()
                 and (root / "gsr-args.log").exists()
             ):
+                assert status["capture_source"] == "screen", status
+                assert not (root / "integrations" / "niri-binds.kdl").exists()
                 print("started_after_click=", win._status_label.get_label(), flush=True)
                 print("NO_AUTORECORD_OK", flush=True)
                 app.quit()

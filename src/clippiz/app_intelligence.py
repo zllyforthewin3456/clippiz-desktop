@@ -13,13 +13,13 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-from . import categories, config, paths, safe_fs
+from . import categories, config, desktop, paths, safe_fs
 from .window_capture import WindowInfo
 
 # Windows belonging to Clippiz itself should not change the active profile or
 # become the category/name of a clip when the user opens Clippiz to save or
 # adjust settings.
-SELF_APP_IDS = frozenset({"app.clippiz.clippiz", "clippiz"})
+SELF_APP_IDS = frozenset({desktop.APP_ID.casefold(), "app.clippiz.clippiz", "clippiz"})
 
 _UNSAFE_CHARS_RE = re.compile(
     r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+'

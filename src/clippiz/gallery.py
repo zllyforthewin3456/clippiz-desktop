@@ -35,7 +35,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trash, trim  # noqa: E402
+from . import __version__, categories, client, config, desktop, favorites, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trash, trim  # noqa: E402
 from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache, thumbnail_cache_name  # noqa: E402
 from .media import format_fps, format_size, generate_thumbnail, probe_clip_timing, probe_duration  # noqa: E402
 from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
@@ -45,7 +45,7 @@ log = logging.getLogger("clippiz.gallery")
 # Fixed app id gives single-instance behaviour in normal use. Tests can set
 # CLIPPIZ_NON_UNIQUE=1 (or CLIPPIZ_APP_ID) so parallel runs on the
 # same session bus don't forward activation to each other.
-APP_ID = os.environ.get("CLIPPIZ_APP_ID") or "app.clippiz.Clippiz"
+APP_ID = os.environ.get("CLIPPIZ_APP_ID") or desktop.APP_ID
 NON_UNIQUE = bool(os.environ.get("CLIPPIZ_NON_UNIQUE"))
 NO_AUTOSTART = bool(os.environ.get("CLIPPIZ_NO_AUTOSTART"))
 START_MINIMIZED = bool(os.environ.get("CLIPPIZ_START_MINIMIZED"))
@@ -1521,16 +1521,14 @@ class GalleryWindow(Adw.ApplicationWindow):
     def _bootstrap(self) -> bool:
         if self._closed:
             return False
-        try:
-            niri.write_binds(self._cfg["hotkey"])
-            if (
-                not niri.is_connected()
-                and paths.user_niri_config_file().exists()
-            ):
-                ok, msg = niri.ensure_include()
-                _log_gui(f"Hotkey auto-enable: {ok} {msg}")
-        except Exception as exc:
-            _log_gui(f"Could not write niri binds: {exc}")
+        if desktop.is_niri_session():
+            try:
+                niri.write_binds(self._cfg["hotkey"])
+                if not niri.is_connected() and paths.user_niri_config_file().exists():
+                    ok, msg = niri.ensure_include()
+                    _log_gui(f"Hotkey auto-enable: {ok} {msg}")
+            except Exception as exc:
+                _log_gui(f"Could not write niri binds: {exc}")
         if self._ui_active:
             self._refresh_hotkey_banner()
         elif not START_MINIMIZED:
@@ -1704,11 +1702,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             else:
                 target = title or app
             return f"Window: {target}" if target else "Specific App/Game"
-        source = str(
-            status.get("capture_source")
-            or self._cfg.get("capture_source")
-            or "portal"
-        )
+        source = status.get("capture_source") or gsr.capture_source(self._cfg)
         if source == "portal":
             return "Full Screen (Portal picker)"
         if source == "screen":
@@ -1719,7 +1713,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _update_cfg_dependent_ui(self) -> None:
         cfg = self._cfg
-        hotkey = str(cfg.get("hotkey") or "")
+        hotkey = str(cfg.get("hotkey") or "") if desktop.is_niri_session() else "Ctrl+S"
         buffer_seconds = int(cfg.get("buffer_seconds") or 0)
         self._hotkey_hint.set_label(hotkey)
         self._hotkey_hint.set_tooltip_text(f"Save clip hotkey: {hotkey}")
@@ -1733,6 +1727,8 @@ class GalleryWindow(Adw.ApplicationWindow):
         if hasattr(self, "_empty_hint"):
             self._empty_hint.set_label(
                 f"Hotkey {hotkey} · Ctrl+S saves a clip from this window"
+                if desktop.is_niri_session() else
+                "Ctrl+S saves here · Global shortcut setup in Settings → Hotkey"
             )
         self._refresh_stats()
         self._update_storage_warning()
@@ -1740,7 +1736,7 @@ class GalleryWindow(Adw.ApplicationWindow):
     def _refresh_stats(self) -> None:
         try:
             cfg = self._cfg
-            hotkey = str(cfg.get("hotkey") or "")
+            hotkey = str(cfg.get("hotkey") or "") if desktop.is_niri_session() else "Ctrl+S"
             buffer_seconds = int(cfg.get("buffer_seconds") or 0)
             fps = int(cfg.get("fps") or 0)
             encoder = str(cfg.get("encoder") or "gpu").upper()
@@ -1784,6 +1780,9 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._storage_warning_label.set_visible(False)
 
     def _refresh_hotkey_banner(self) -> None:
+        if not desktop.is_niri_session():
+            self._hotkey_banner.set_visible(False)
+            return
         try:
             status = niri.status()
             connected = bool(status.get("connected"))

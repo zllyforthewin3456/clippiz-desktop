@@ -5,7 +5,7 @@ set -euo pipefail
 VERSION="@VERSION@"
 BUNDLE_NAME="@BUNDLE@"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-INSTALL_DIR="$DATA_HOME/clippiz"
+INSTALL_DIR="$DATA_HOME/clippiz-arch-desktops"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 MODE="install"
 PURGE=0
@@ -25,8 +25,8 @@ Usage:
 
 Options:
   --install-dir DIR   Install the app folder at DIR
-                      (default: $XDG_DATA_HOME/clippiz)
-  --bin-dir DIR       Put the clippiz launcher symlink in DIR
+                      (default: $XDG_DATA_HOME/clippiz-arch-desktops)
+  --bin-dir DIR       Put the clippiz-arch-desktops symlink in DIR
                       (default: $XDG_BIN_HOME or ~/.local/bin)
   --no-links          Do not create the launcher symlink
   --no-desktop        Do not install the desktop menu entry or icon
@@ -143,8 +143,8 @@ desktop_quote() {
     printf '"%s"' "$s"
 }
 
-DESKTOP_FILE="$DATA_HOME/applications/clippiz.desktop"
-ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/clippiz.svg"
+DESKTOP_FILE="$DATA_HOME/applications/app.clippiz.ArchDesktops.desktop"
+ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/clippiz-arch-desktops.svg"
 
 grant_kms_permission() {
     if [ "$GRANT_KMS" != 1 ]; then
@@ -189,7 +189,7 @@ remove_shortcuts() {
         rm -- "$ICON_FILE"
         echo "Removed icon: $ICON_FILE"
     fi
-    local link="$BIN_DIR/clippiz"
+    local link="$BIN_DIR/clippiz-arch-desktops"
     if [ -L "$link" ]; then
         local target
         target="$(readlink -- "$link" || true)"
@@ -287,7 +287,7 @@ grant_kms_permission
 
 if [ "$CREATE_LINK" = 1 ]; then
     mkdir -p -- "$BIN_DIR"
-    LINK="$BIN_DIR/clippiz"
+    LINK="$BIN_DIR/clippiz-arch-desktops"
     if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
         echo "Note: $LINK already exists and is not a symlink; left unchanged."
     elif [ -L "$LINK" ]; then
@@ -316,7 +316,7 @@ if [ "$INSTALL_DESKTOP" = 1 ]; then
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Clippiz
+Name=Clippiz (Arch Desktops)
 Comment=Save and share recent gameplay clips
 Exec=$EXEC_LINE
 Icon=${ICON_PATH//\\/\\\\}
@@ -324,7 +324,7 @@ Terminal=false
 Categories=AudioVideo;Video;
 Keywords=clip;recorder;replay;game;capture;
 StartupNotify=true
-StartupWMClass=app.clippiz.Clippiz
+StartupWMClass=app.clippiz.ArchDesktops
 EOF
     chmod 0644 "$DESKTOP_FILE"
     echo "Installed desktop entry: $DESKTOP_FILE"
@@ -349,15 +349,13 @@ if [ "${#missing[@]}" -gt 0 ]; then
     echo
     echo "Warning: missing host dependencies: ${missing[*]}"
     echo "On Arch Linux install: gtk4 libadwaita python-gobject ffmpeg"
-    echo "Recommended for capture: xdg-desktop-portal xdg-desktop-portal-gnome"
 fi
 
 echo
 echo "Run: $INSTALL_DIR/clippiz"
-echo "Or launch \"Clippiz\" from your application menu."
-echo "Opening Clippiz does not start recording; click Start capture, then"
-echo "choose a monitor or window in the screen picker."
-echo "Hotkey: open Settings → Hotkey, click Record…, and Apply — Clippiz enables it in niri automatically."
-echo "Manual include line (only if needed): $INSTALL_DIR/clippiz include-line"
+echo "Or launch \"Clippiz (Arch Desktops)\" from your application menu."
+echo "Click Start capture. On Wayland, choose a monitor or window in your desktop's screen picker."
+echo "Run '$INSTALL_DIR/clippiz' doctor to check the recorder and your desktop's portal."
+echo "See Settings → Hotkey for niri setup or a command to bind in your desktop settings."
 exit 0
 __CLIPPIZ_PAYLOAD_BELOW__
