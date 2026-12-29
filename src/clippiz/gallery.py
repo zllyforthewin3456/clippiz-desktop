@@ -1740,6 +1740,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 "search": focus_search,
                 "select-all": lambda *_: self._select_all_visible(),
                 "clear-selection": lambda *_: self._clear_selection(),
+                "toggle-favorite": lambda *_: self._toggle_selected_favorites(),
                 "escape": lambda *_: self._handle_escape(),
             }
             for name, callback in actions.items():
@@ -1758,6 +1759,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 ("<Control>f", "win.search"),
                 ("<Control>a", "win.select-all"),
                 ("<Control><Shift>a", "win.clear-selection"),
+                ("<Control><Shift>f", "win.toggle-favorite"),
                 ("Escape", "win.escape"),
                 ("F5", "win.refresh"),
             ):

@@ -436,6 +436,8 @@ def after_boot():
         # Select-all shortcut action selects visible clips; clear action resets.
         if win.lookup_action("select-all") is None:
             fail("select-all action missing")
+        if win.lookup_action("toggle-favorite") is None:
+            fail("toggle-favorite action missing")
         win._select_all_visible()
         if len(win._selected_paths) != 1 or not win._selection_bar.get_reveal_child():
             fail("select-all-visible did not select clips")
