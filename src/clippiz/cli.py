@@ -778,6 +778,19 @@ def cmd_play(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_restore_config(args: argparse.Namespace) -> int:
+    try:
+        cfg = config.restore_backup_config()
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"Could not restore config: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"restored": True, "config": cfg}, indent=2))
+    else:
+        print(f"Restored config from {paths.CONFIG_FILE.name}.bak ({len(cfg)} settings)")
+    return 0
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
     removed_temps = maintenance.cleanup_stale_temp_files()
@@ -1250,6 +1263,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_restore_cfg = sub.add_parser("restore-config", help="restore config.json.bak")
+    p_restore_cfg.add_argument("--json", action="store_true", help="print JSON")
+
     p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
     p_play.add_argument("--json", action="store_true", help="print JSON")
@@ -1312,6 +1328,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "restore-config": cmd_restore_config,
         "play": cmd_play,
         "rename": cmd_rename,
         "move": cmd_move,

@@ -754,6 +754,23 @@ def normalize_config(raw: object) -> dict:
 _CONFIG_LOCK = threading.RLock()
 
 
+def restore_backup_config() -> dict:
+    """Restore config.json from config.json.bak after validating it."""
+    path = paths.CONFIG_FILE
+    backup = path.with_name(path.name + ".bak")
+    with _CONFIG_LOCK:
+        if backup.is_symlink() or not backup.is_file():
+            raise FileNotFoundError(f"Config backup not found: {backup}")
+        try:
+            raw = json.loads(backup.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Config backup is not valid JSON: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError("Config backup must contain a JSON object")
+        normalized = normalize_config(raw)
+        return _save_config_unlocked(normalized)
+
+
 def _backup_broken_config(path: Path) -> None:
     """Keep an invalid config for inspection, using a collision-resistant name."""
     stamp = time.strftime("%Y%m%d-%H%M%S")

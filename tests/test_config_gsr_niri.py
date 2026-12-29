@@ -215,6 +215,23 @@ class ConfigTests(IsolatedCase):
                 os.environ["CLIPPIZ_VENDOR_PACKAGE"] = old_vendor
             importlib.reload(paths)
 
+    def test_restore_backup_config_validates_and_restores(self) -> None:
+        cfg = config.load_config()
+        cfg["player_volume"] = 33
+        config.save_config(cfg)
+        cfg["player_volume"] = 44
+        config.save_config(cfg)
+        restored = config.restore_backup_config()
+        self.assertEqual(restored["player_volume"], 33)
+        self.assertEqual(config.load_config()["player_volume"], 33)
+        self.assertEqual(json.loads((paths.CONFIG_DIR / "config.json.bak").read_text())["player_volume"], 44)
+        (paths.CONFIG_DIR / "config.json.bak").write_text("{broken", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            config.restore_backup_config()
+        (paths.CONFIG_DIR / "config.json.bak").unlink()
+        with self.assertRaises(FileNotFoundError):
+            config.restore_backup_config()
+
     def test_config_save_creates_private_previous_backup(self) -> None:
         cfg = config.load_config()
         self.assertFalse((paths.CONFIG_DIR / "config.json.bak").exists())
