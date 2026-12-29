@@ -499,6 +499,8 @@ def after_boot():
             fail("settings tab switcher style class missing")
         if sw._hotkey_record_btn is None or sw._enable_hotkey_btn is None:
             fail("hotkey record/auto-enable controls missing")
+        if "clip" not in (sw._library_usage_row.get_subtitle() or ""):
+            fail("library usage row did not populate")
         sw._open_hotkey_recorder()
         if sw._hotkey_dialog is None:
             fail("hotkey recorder dialog did not open")

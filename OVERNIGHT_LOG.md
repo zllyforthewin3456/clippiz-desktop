@@ -32,3 +32,4 @@
 30. Added `clippiz import FILE... [--category NAME] [--json]` to safely copy external clips into the library from scripts/terminals.
 31. Added `clippiz cleanup [--json]` to run safe housekeeping for stale temp files, share cache, orphan category styles and dead player positions.
 32. Gallery refreshes now reuse existing clip-card widgets (detaching/reinserting them) instead of recreating every card, eliminating thumbnail/card churn on adds, moves and filter refreshes.
+33. Settings → Clips now includes a Library usage row (clip count, total size, free disk space) with a Refresh button, backed by a shared maintenance helper.

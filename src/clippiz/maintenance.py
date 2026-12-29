@@ -173,6 +173,24 @@ def cleanup_stale_temp_files(
     return removed
 
 
+def library_usage(clips_dir: Optional[Path] = None) -> dict[str, int]:
+    """Return clip count, total clip bytes and free bytes for the library."""
+    root = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
+    entries = _iter_clips(root)
+    total_size = 0
+    for _path, _mtime in entries:
+        try:
+            total_size += int(_path.stat().st_size)
+        except OSError:
+            pass
+    usage = disk_space(root)
+    return {
+        "clips": len(entries),
+        "total_size": total_size,
+        "free_bytes": int(usage.free) if usage is not None else -1,
+    }
+
+
 def disk_space(clips_dir: Optional[Path] = None) -> Optional[shutil._ntuple_diskusage]:
     """Return shutil.disk_usage for the clips folder (or nearest parent)."""
     target = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR

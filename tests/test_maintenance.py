@@ -155,6 +155,16 @@ class MaintenanceTests(unittest.TestCase):
         if link.is_symlink():
             self.assertTrue(link.is_symlink())
 
+    def test_library_usage_counts_clips_and_sizes(self) -> None:
+        now = time.time()
+        self._clip("one.mp4", 1, now, b"a" * 12)
+        self._clip("Funny/two.mkv", 1, now, b"b" * 8)
+        self._clip("note.txt", 1, now, b"ignored")
+        usage = maintenance.library_usage(self.clips)
+        self.assertEqual(usage["clips"], 2)
+        self.assertEqual(usage["total_size"], 20)
+        self.assertGreaterEqual(usage["free_bytes"], 0)
+
     def test_disk_space_warning(self) -> None:
         usage = SimpleNamespace(
             total=100 * 1024**3,

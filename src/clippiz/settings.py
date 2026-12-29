@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, app_intelligence, autostart, categories, client, config, gsr, niri, paths, sounds, theme, window_capture  # noqa: E402
+from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, sounds, theme, window_capture  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -32,6 +32,15 @@ def _log_setting_error(message: str) -> None:
             fh.write(f"{message}\n")
     except OSError:
         pass
+
+
+def _format_bytes(num: int) -> str:
+    value = float(max(0, int(num)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{num} B"
 
 
 class SettingsWindow(Adw.Window):
@@ -617,6 +626,19 @@ class SettingsWindow(Adw.Window):
         open_btn.connect("clicked", lambda *_: self._open_clips_folder())
         folder_row.add_suffix(open_btn)
         output_group.add(folder_row)
+
+        self._library_usage_row = Adw.ActionRow()
+        self._library_usage_row.set_title("Library usage")
+        self._library_usage_row.set_subtitle("—")
+        usage_refresh_btn = Gtk.Button(label="Refresh")
+        usage_refresh_btn.set_valign(Gtk.Align.CENTER)
+        usage_refresh_btn.add_css_class("flat")
+        usage_refresh_btn.connect(
+            "clicked", lambda *_: self._refresh_library_usage()
+        )
+        self._library_usage_row.add_suffix(usage_refresh_btn)
+        output_group.add(self._library_usage_row)
+        self._refresh_library_usage()
 
         # -- Storage / retention -----------------------------------------
         storage_group = Adw.PreferencesGroup()
@@ -2139,6 +2161,20 @@ class SettingsWindow(Adw.Window):
         except Exception as exc:
             self._toast(f"Could not copy: {exc}")
 
+    def _refresh_library_usage(self) -> None:
+        try:
+            usage = maintenance.library_usage()
+            count = int(usage.get("clips") or 0)
+            size = _format_bytes(int(usage.get("total_size") or 0))
+            free_raw = int(usage.get("free_bytes") or -1)
+            free = _format_bytes(free_raw) if free_raw >= 0 else "unknown"
+            noun = "clip" if count == 1 else "clips"
+            self._library_usage_row.set_subtitle(
+                f"{count} {noun} · {size} used · {free} free on disk"
+            )
+        except Exception as exc:  # noqa: BLE001 - usage is informational
+            self._library_usage_row.set_subtitle(f"Unavailable: {exc}")
+
     def _open_clips_folder(self) -> None:
         try:
             paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
@@ -2298,6 +2334,7 @@ class SettingsWindow(Adw.Window):
             self._apply_btn.set_sensitive(True)
             self._apply_btn.set_label("Apply")
             self._cancel_btn.set_sensitive(True)
+            self._refresh_library_usage()
 
         if saved is not None and self._on_applied is not None:
             try:
