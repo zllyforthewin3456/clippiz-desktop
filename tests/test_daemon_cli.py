@@ -246,6 +246,27 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Favorites:   1", human.stdout)
         self.assertIn("Largest clip: b.mp4 (20 B)", human.stdout)
 
+    def test_export_catalog_command_writes_json(self) -> None:
+        clips = self.root / "clips"
+        (clips / "Funny").mkdir(parents=True, exist_ok=True)
+        clip = clips / "Funny" / "clip.mp4"
+        clip.write_bytes(b"abc")
+        (self.root / "config").mkdir(parents=True, exist_ok=True)
+        (self.root / "config" / "favorites.json").write_text(json.dumps(["Funny/clip.mp4"]), encoding="utf-8")
+        out = self.root / "catalog.json"
+        res = self.run_cli("export-catalog", str(out))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        catalog = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(catalog["version"], "0.1.1")
+        self.assertEqual(catalog["stats"]["total_clips"], 1)
+        self.assertIn("Funny", catalog["categories"])
+        self.assertEqual(catalog["clips"][0]["name"], "clip.mp4")
+        self.assertIs(catalog["clips"][0]["favorite"], True)
+        self.assertIsNone(catalog["clips"][0]["duration"])
+        stdout = self.run_cli("export-catalog")
+        self.assertEqual(stdout.returncode, 0, stdout.stderr)
+        self.assertEqual(json.loads(stdout.stdout)["clips"][0]["name"], "clip.mp4")
+
     def test_stats_command_reports_library_summary(self) -> None:
         clips_dir = self.root / "clips"
         funny = clips_dir / "Funny"

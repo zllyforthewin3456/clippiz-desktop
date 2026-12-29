@@ -1164,6 +1164,51 @@ def cmd_autostart(args: argparse.Namespace) -> int:
     return 2
 
 
+def build_catalog() -> dict[str, Any]:
+    duration_map = clip_meta.load_duration_cache()
+    favorite_keys = favorites.load_favorites()
+    clips = []
+    for path, st in _list_clip_entries():
+        category = "" if path.parent == paths.CLIPS_DIR else path.parent.name
+        clips.append(
+            {
+                "path": str(path),
+                "name": path.name,
+                "category": category,
+                "size": st.st_size,
+                "mtime": st.st_mtime,
+                "duration": duration_map.get((str(path), st.st_mtime_ns, st.st_size)),
+                "favorite": favorites.clip_key(path) in favorite_keys,
+            }
+        )
+    return {
+        "version": __version__,
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "stats": _library_stats(),
+        "categories": categories.list_categories(),
+        "category_meta": categories.load_category_meta(),
+        "clips": clips,
+    }
+
+
+def cmd_export_catalog(args: argparse.Namespace) -> int:
+    catalog = build_catalog()
+    text = json.dumps(catalog, indent=2) + "\n"
+    target = getattr(args, "file", None)
+    if target:
+        path = Path(target).expanduser()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"Could not write catalog: {exc}", file=sys.stderr)
+            return 1
+        print(str(path))
+    else:
+        print(text, end="")
+    return 0
+
+
 def cmd_share(args: argparse.Namespace) -> int:
     try:
         source = _resolve_play_target(getattr(args, "clip", None))
@@ -1795,6 +1840,9 @@ def build_parser() -> argparse.ArgumentParser:
         a_cmd = auto_sub.add_parser(auto_action, help=f"turn autostart {auto_action}")
         a_cmd.add_argument("--json", action="store_true", help="print JSON")
 
+    p_catalog = sub.add_parser("export-catalog", help="export a JSON clip library catalog")
+    p_catalog.add_argument("file", nargs="?", default=None, help="destination JSON (default stdout)")
+
     p_share = sub.add_parser("share", help="prepare a clip as shareable MP4")
     p_share.add_argument("clip", help="clip path or filename")
     p_share.add_argument("--json", action="store_true", help="print JSON")
@@ -1927,6 +1975,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "cleanup": cmd_cleanup,
         "positions": cmd_positions,
         "autostart": cmd_autostart,
+        "export-catalog": cmd_export_catalog,
         "share": cmd_share,
         "trash": cmd_trash,
         "restore-config": cmd_restore_config,
