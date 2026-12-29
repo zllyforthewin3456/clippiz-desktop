@@ -1985,6 +1985,17 @@ class SettingsWindow(Adw.Window):
 
     def _hotkey_status_text(self) -> str:
         hotkey = self._hotkey_row.get_text().strip() or "—"
+        try:
+            conflicts = (
+                niri.find_hotkey_conflicts(hotkey)
+                if self._hotkey_row.get_text().strip()
+                else []
+            )
+        except Exception:
+            conflicts = []
+        if conflicts:
+            where = ", ".join(str(path) for path in conflicts[:2])
+            return f"Conflict: {hotkey} is already bound in {where} — choose another shortcut."
         if self._niri_connected:
             return (
                 f"Active in niri — press {hotkey} to save a clip. "

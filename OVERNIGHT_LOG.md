@@ -35,3 +35,4 @@
 33. Settings → Clips now includes a Library usage row (clip count, total size, free disk space) with a Refresh button, backed by a shared maintenance helper.
 34. “Open in folder” now asks org.freedesktop.FileManager1 to select the exact clip file first, falling back to opening the containing folder when unavailable.
 35. `clippiz doctor` now checks the configured save hotkey for conflicts across active niri config/include files and reports them as a warning.
+36. Settings → Hotkey now shows a live conflict warning with the existing niri file path while editing a shortcut, before Apply is clicked.

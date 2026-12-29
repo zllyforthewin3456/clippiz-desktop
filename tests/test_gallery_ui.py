@@ -356,6 +356,7 @@ class GalleryGuiSmokeTest(unittest.TestCase):
     def test_gui_opens_renders_clip_and_applies_settings(self) -> None:
         script = r"""
 import os, sys, traceback
+from pathlib import Path
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
 from gi.repository import GLib
 from clippiz import gallery, config, paths
@@ -499,6 +500,16 @@ def after_boot():
             fail("settings tab switcher style class missing")
         if sw._hotkey_record_btn is None or sw._enable_hotkey_btn is None:
             fail("hotkey record/auto-enable controls missing")
+        conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
+        conflict_cfg.parent.mkdir(parents=True, exist_ok=True)
+        conflict_cfg.write_text(
+            "binds {\n    Mod+Shift+S { spawn \"other\"; }\n}\n",
+            encoding="utf-8",
+        )
+        sw._hotkey_row.set_text("Mod+Shift+S")
+        if "already bound" not in (sw._hotkey_status_label.get_label() or ""):
+            fail("live hotkey conflict warning missing")
+        conflict_cfg.unlink()
         if "clip" not in (sw._library_usage_row.get_subtitle() or ""):
             fail("library usage row did not populate")
         sw._open_hotkey_recorder()
