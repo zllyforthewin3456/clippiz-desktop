@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trash, trim
+from . import __version__, autostart, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trash, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -1089,6 +1089,30 @@ def cmd_restore_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_autostart(args: argparse.Namespace) -> int:
+    action = getattr(args, "autostart_action", None) or "status"
+    if action == "status":
+        enabled = autostart.is_enabled()
+        payload = {"enabled": enabled, "file": str(autostart.autostart_file())}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Autostart: {'enabled' if enabled else 'disabled'} ({payload['file']})")
+        return 0
+    if action in ("on", "off"):
+        ok, message = autostart.apply_autostart(action == "on", paths.ENTRYPOINT)
+        if not ok:
+            print(message, file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps({"enabled": action == "on", "message": message}, indent=2))
+        else:
+            print(message)
+        return 0
+    print(f"Unknown autostart action: {action}", file=sys.stderr)
+    return 2
+
+
 def cmd_share(args: argparse.Namespace) -> int:
     try:
         source = _resolve_play_target(getattr(args, "clip", None))
@@ -1702,6 +1726,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_auto = sub.add_parser("autostart", help="show or toggle login autostart")
+    auto_sub = p_auto.add_subparsers(dest="autostart_action")
+    a_status = auto_sub.add_parser("status", help="show autostart status")
+    a_status.add_argument("--json", action="store_true", help="print JSON")
+    for auto_action in ("on", "off"):
+        a_cmd = auto_sub.add_parser(auto_action, help=f"turn autostart {auto_action}")
+        a_cmd.add_argument("--json", action="store_true", help="print JSON")
+
     p_share = sub.add_parser("share", help="prepare a clip as shareable MP4")
     p_share.add_argument("clip", help="clip path or filename")
     p_share.add_argument("--json", action="store_true", help="print JSON")
@@ -1832,6 +1864,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "autostart": cmd_autostart,
         "share": cmd_share,
         "trash": cmd_trash,
         "restore-config": cmd_restore_config,

@@ -650,6 +650,20 @@ class DaemonCliTests(unittest.TestCase):
         # Missing id reports a useful error instead of crashing.
         self.assertEqual(self.run_cli("trash", "restore", "nope").returncode, 1)
 
+    def test_autostart_cli_toggles_entry(self) -> None:
+        status = self.run_cli("autostart", "status", "--json")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIs(json.loads(status.stdout)["enabled"], False)
+        enabled = self.run_cli("autostart", "on", "--json")
+        self.assertEqual(enabled.returncode, 0, enabled.stderr)
+        self.assertIs(json.loads(enabled.stdout)["enabled"], True)
+        entry = self.root / "xdg-config" / "autostart" / "clippiz.desktop"
+        self.assertTrue(entry.is_file())
+        self.assertTrue(json.loads(self.run_cli("autostart", "status", "--json").stdout)["enabled"])
+        disabled = self.run_cli("autostart", "off")
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        self.assertFalse(entry.exists())
+
     def test_cleanup_command_prunes_stale_state(self) -> None:
         import sys as _sys
         from pathlib import Path as _Path
