@@ -226,11 +226,14 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(meta["Funny"], {"color": "green", "icon": "game"})
         clip = clips / "Funny" / "clip.mp4"
         clip.write_bytes(b"x")
+        styled = self.run_cli("categories", "style", "Funny", "--color", "purple", "--json")
+        self.assertEqual(styled.returncode, 0, styled.stderr)
+        self.assertEqual(json.loads(styled.stdout)["color"], "purple")
         listed = self.run_cli("categories", "list", "--json")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(
             json.loads(listed.stdout),
-            [{"name": "Funny", "clips": 1, "size": 1, "color": "green", "icon": "game"}],
+            [{"name": "Funny", "clips": 1, "size": 1, "color": "purple", "icon": "game"}],
         )
         (self.root / "config").mkdir(parents=True, exist_ok=True)
         (self.root / "config" / "favorites.json").write_text(json.dumps(["Funny/clip.mp4"]), encoding="utf-8")

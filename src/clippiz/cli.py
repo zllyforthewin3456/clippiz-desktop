@@ -1026,6 +1026,35 @@ def cmd_categories(args: argparse.Namespace) -> int:
         else:
             print(f"Renamed category: {args.old} -> {renamed}")
         return 0
+    if action == "style":
+        color = getattr(args, "color", None)
+        icon = getattr(args, "icon", None)
+        if not color and not icon:
+            print("Specify --color and/or --icon", file=sys.stderr)
+            return 2
+        try:
+            name = categories.validate_category_name(args.name)
+            if name not in categories.list_categories():
+                raise FileNotFoundError(f"Category '{name}' does not exist")
+            current_color, current_icon = categories.category_style(
+                categories.load_category_meta(), name
+            )
+            ok = categories.set_category_meta(
+                name,
+                color if color is not None else current_color,
+                icon if icon is not None else current_icon,
+            )
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            print(f"Could not update category style: {exc}", file=sys.stderr)
+            return 1
+        if not ok:
+            print("Could not save category style", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps({"name": name, "color": color or current_color, "icon": icon or current_icon}, indent=2))
+        else:
+            print(f"Updated style for {name}")
+        return 0
     if action == "clear-empty":
         removed = categories.prune_empty_categories()
         if removed:
@@ -2464,6 +2493,11 @@ def build_parser() -> argparse.ArgumentParser:
     c_ren.add_argument("old")
     c_ren.add_argument("new")
     c_ren.add_argument("--json", action="store_true", help="print JSON")
+    c_style = cats_sub.add_parser("style", help="set category color/icon")
+    c_style.add_argument("name")
+    c_style.add_argument("--color", default=None, choices=tuple(categories.CATEGORY_COLOR_HEX))
+    c_style.add_argument("--icon", default=None, choices=tuple(categories.CATEGORY_ICON_NAMES))
+    c_style.add_argument("--json", action="store_true", help="print JSON")
     c_clear = cats_sub.add_parser("clear-empty", help="remove empty category folders")
     c_clear.add_argument("--json", action="store_true", help="print JSON")
     c_del = cats_sub.add_parser("delete", help="delete a category, moving clips to Uncategorized")
