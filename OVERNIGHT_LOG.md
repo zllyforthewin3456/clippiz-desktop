@@ -130,3 +130,4 @@
 128. `maintenance.safe_cleanup()` and `clippiz cleanup` now report a combined `total_removed` count across all housekeeping categories.
 129. `clippiz share` now accepts multiple clips, preserving single-clip JSON output while adding batch `items`/`errors` and partial-failure reporting.
 130. Installer updates now replace the app `src/` tree completely so stale `__pycache__` bytecode and removed modules cannot mask newly installed versions.
+131. Refactored the full UI to a dense native desktop aesthetic: flat charcoal/slate surfaces, hairline borders, 2–3px radii, compact layout, monospace data fields, neutral clip overlays, and no gradients, shadows, pill shapes, or UI animations.

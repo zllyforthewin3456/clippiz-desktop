@@ -223,6 +223,7 @@ class SettingsWindow(Adw.Window):
         self._window_status_label.set_margin_start(12)
         self._window_status_label.set_margin_end(12)
         self._window_status_label.add_css_class("dim")
+        self._window_status_label.add_css_class("mono")
         self._window_status_row = Adw.PreferencesRow()
         self._window_status_row.set_activatable(False)
         self._window_status_row.set_selectable(False)
@@ -473,6 +474,7 @@ class SettingsWindow(Adw.Window):
         self._hotkey_status_label.set_margin_start(12)
         self._hotkey_status_label.set_margin_end(12)
         self._hotkey_status_label.add_css_class("dim")
+        self._hotkey_status_label.add_css_class("mono")
         status_row = Adw.PreferencesRow()
         status_row.set_activatable(False)
         status_row.set_selectable(False)
@@ -480,6 +482,7 @@ class SettingsWindow(Adw.Window):
         hotkey_group.add(status_row)
 
         include_row = Adw.ActionRow()
+        include_row.add_css_class("mono-row")
         include_row.set_title("Automatic niri setup")
         include_row.set_subtitle(niri.include_line())
         include_row.set_subtitle_selectable(True)
@@ -505,6 +508,7 @@ class SettingsWindow(Adw.Window):
         hotkey_group.add(include_row)
 
         binds_row = Adw.ActionRow()
+        binds_row.add_css_class("mono-row")
         binds_row.set_title("Generated binds file")
         binds_row.set_subtitle(str(paths.NIRI_BINDS_FILE))
         binds_row.set_subtitle_selectable(True)
@@ -618,6 +622,7 @@ class SettingsWindow(Adw.Window):
         output_group = Adw.PreferencesGroup()
         output_group.set_title("Clips")
         folder_row = Adw.ActionRow()
+        folder_row.add_css_class("mono-row")
         folder_row.set_title("Clips folder")
         folder_row.set_subtitle(str(paths.CLIPS_DIR))
         folder_row.set_subtitle_selectable(True)
@@ -761,6 +766,7 @@ class SettingsWindow(Adw.Window):
         about_group.add(self._theme_row)
 
         self._logs_row = Adw.ActionRow()
+        self._logs_row.add_css_class("mono-row")
         self._logs_row.set_title("Logs folder")
         self._logs_row.set_subtitle(str(paths.LOG_DIR))
         self._logs_row.set_subtitle_selectable(True)
@@ -772,6 +778,7 @@ class SettingsWindow(Adw.Window):
         about_group.add(self._logs_row)
 
         self._config_row = Adw.ActionRow()
+        self._config_row.add_css_class("mono-row")
         self._config_row.set_title("Config folder")
         self._config_row.set_subtitle(str(paths.CONFIG_DIR))
         self._config_row.set_subtitle_selectable(True)
@@ -793,7 +800,7 @@ class SettingsWindow(Adw.Window):
         about_group.add(self._diagnostics_row)
 
         upgrades_row = Adw.ActionRow()
-        upgrades_row.set_title("Upgrades & changelog")
+        upgrades_row.set_title("Upgrades and changelog")
         upgrades_row.set_subtitle("View what changed in recent Clippiz updates")
         upgrades_btn = Gtk.Button(label="View")
         upgrades_btn.set_valign(Gtk.Align.CENTER)
@@ -828,7 +835,7 @@ class SettingsWindow(Adw.Window):
             ("storage", "Storage", "folder-symbolic", (output_group, storage_group)),
             ("about", "About", "emblem-system-symbolic", (about_group,)),
         )
-        # Custom pill tab bar: Adw.ViewSwitcher truncates all labels to "…"
+        # Custom compact tab bar: Adw.ViewSwitcher truncates all labels to "…"
         # when nine tabs compete for width.
         self._view_switcher = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=3
@@ -2236,7 +2243,7 @@ class SettingsWindow(Adw.Window):
         hint.add_css_class("dim")
         body.append(hint)
         preview = Gtk.Label(label="")
-        preview.add_css_class("pill")
+        preview.add_css_class("mono")
         preview.set_margin_top(4)
         body.append(preview)
         toolbar = Adw.ToolbarView()

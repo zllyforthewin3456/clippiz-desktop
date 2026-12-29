@@ -237,7 +237,7 @@ Fields:
 - `accent`: main highlight/button color (`#rrggbb`)
 - `accent_bright` / `accent_dark` / `accent_text`: optional accent overrides
 - `background`: main window background color
-- `background_alt`: lighter gradient background color
+- `background_alt`: secondary background color
 - `surface`: card/panel color
 - `surface_alt`: elevated card/panel color
 - `text`: primary text color

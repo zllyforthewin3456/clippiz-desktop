@@ -75,226 +75,142 @@ _CODEC_LABELS = {
 
 _PLAYER_CSS = b"""
 .player-root {
-    background-color: #070a0f;
-}
-.player-stage {
-    background-color: #000000;
-    border-radius: 14px;
-}
-.player-picture {
-    background-color: #000000;
-}
-.player-center-button {
-    background-color: alpha(#102b4b, 0.88);
-    color: white;
-    border-radius: 999px;
-    padding: 18px;
-    box-shadow: 0 6px 24px alpha(black, 0.45);
-    transition: background-color 140ms ease;
-}
-.player-center-button:hover {
-    background-color: alpha(#173d69, 0.96);
-}
-.player-controls {
-    background-color: #0b1119;
-    border: 1px solid #182536;
-    border-radius: 14px;
-    padding: 6px 12px 8px 12px;
-}
-.player-control-button {
-    background-color: transparent;
-    color: #e7eef8;
-    border-radius: 999px;
-    min-width: 36px;
-    min-height: 36px;
-    padding: 6px;
-    transition: background-color 140ms ease;
-}
-.player-control-button:hover {
-    background-color: alpha(#1f4b80, 0.50);
-}
-.player-play-button {
-    background-color: #1f4b80;
-    color: #ffffff;
-    border-radius: 999px;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 8px;
-}
-.player-play-button:hover {
-    background-color: #285a96;
-}
-.player-skip-label {
-    color: #dbe8f8;
-    font-size: 0.72em;
-    font-weight: 700;
-}
-.player-frame-button {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 4px;
-}
-.player-speed-button {
-    font-weight: 700;
-    min-width: 46px;
-    padding-left: 6px;
-    padding-right: 6px;
-}
-.player-volume-scale {
-    padding: 0 4px;
-}
-.player-volume-scale trough {
-    min-height: 4px;
-}
-.player-info {
-    color: alpha(#dbe8f8, 0.64);
-    font-size: 0.78em;
-    margin-left: 6px;
-}
-.player-time {
-    color: alpha(#dbe8f8, 0.82);
-    font-size: 0.92em;
-}
-.player-loading-label {
-    color: alpha(#dbe8f8, 0.78);
-}
-.player-error {
-    color: #ffb4ab;
-    background-color: alpha(black, 0.72);
-    padding: 10px 14px;
-    border-radius: 10px;
-}
-
-.player-root {
     background-color: transparent;
 }
 .player-title {
-    font-weight: 700;
-    font-size: 1.04em;
-    color: #f0f5fc;
+    font-weight: 600;
+    font-size: 0.94em;
+    color: #edf1f6;
 }
 .player-stage {
-    background-color: #030609;
-    border: 1px solid #1b2c40;
-    border-radius: 18px;
-    box-shadow: 0 12px 38px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    background-color: #05070a;
+    border: 1px solid #262e3a;
+    border-radius: 3px;
+    box-shadow: none;
 }
 .player-picture {
-    border-radius: 16px;
-    background-color: #020407;
+    border-radius: 2px;
+    background-color: #000000;
 }
 .player-center-button {
-    background-color: rgba(12, 28, 48, 0.84);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    background-color: rgba(12, 16, 22, 0.88);
+    border: 1px solid #384454;
     color: #ffffff;
-    border-radius: 999px;
-    padding: 19px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-    transition: background-color 140ms ease, border-color 140ms ease;
+    border-radius: 2px;
+    padding: 10px;
+    box-shadow: none;
+    transition: none;
 }
 .player-center-button:hover {
-    background-color: rgba(38, 86, 144, 0.94);
-    border-color: rgba(255, 255, 255, 0.34);
+    background-color: #2f69ad;
+    border-color: #5a94d2;
 }
 .player-controls {
-    background-image: linear-gradient(180deg, #101a28, #0a1119);
-    border: 1px solid #1e3046;
-    border-radius: 16px;
-    padding: 8px 14px 10px 14px;
-    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    background-color: #12161d;
+    background-image: none;
+    border: 1px solid #252c37;
+    border-radius: 3px;
+    padding: 4px 8px 6px 8px;
+    box-shadow: none;
 }
 .player-control-button {
     background-color: transparent;
     border: 1px solid transparent;
-    color: #dbe7f5;
-    border-radius: 10px;
-    min-width: 36px;
-    min-height: 36px;
-    padding: 6px;
-    transition: background-color 140ms ease, border-color 140ms ease;
+    color: #dce3ec;
+    border-radius: 2px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 4px;
+    transition: none;
 }
 .player-control-button:hover {
-    background-color: rgba(47, 103, 164, 0.36);
-    border-color: rgba(75, 141, 212, 0.30);
+    background-color: #1e2734;
+    border-color: #354357;
     color: #ffffff;
 }
 .player-play-button {
-    background-image: linear-gradient(to bottom, #2c65a5, #1f4b80);
-    border: 1px solid #4b8dd4;
+    background-color: #2f69ad;
+    background-image: none;
+    border: 1px solid #3f7bc0;
     color: #ffffff;
-    border-radius: 999px;
-    min-width: 46px;
-    min-height: 46px;
-    padding: 9px;
-    box-shadow: 0 4px 14px rgba(16, 45, 81, 0.48);
+    border-radius: 2px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 6px;
+    box-shadow: none;
 }
 .player-play-button:hover {
-    background-image: linear-gradient(to bottom, #3a7ac0, #29609d);
-    border-color: #6fb1f5;
+    background-color: #3a79c0;
+    border-color: #5f9ad8;
 }
 .player-skip-label {
-    color: #dbe8f8;
-    font-size: 0.70em;
-    font-weight: 750;
+    color: #cfd8e4;
+    font-size: 0.68em;
+    font-weight: 600;
+    font-family: monospace;
 }
 .player-frame-button {
-    min-width: 29px;
-    min-height: 29px;
-    padding: 4px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
 }
 .player-speed-button {
-    background-color: #0e1a29;
-    border: 1px solid #263e5b;
-    border-radius: 10px;
-    color: #e7f0fb;
-    font-weight: 750;
-    min-width: 48px;
-    padding-left: 7px;
-    padding-right: 7px;
+    background-color: #161c25;
+    border: 1px solid #2a3442;
+    border-radius: 2px;
+    color: #e7eef8;
+    font-weight: 600;
+    font-size: 0.78em;
+    font-family: monospace;
+    min-width: 42px;
+    padding-left: 5px;
+    padding-right: 5px;
 }
 .player-speed-button:hover {
-    background-color: #17304c;
-    border-color: #3d6a9f;
+    background-color: #1c2532;
+    border-color: #3d5878;
 }
 .player-time {
-    color: #d6e3f4;
-    font-size: 0.90em;
-    font-weight: 600;
+    color: #d6deea;
+    font-size: 0.80em;
+    font-weight: 500;
+    font-family: monospace;
 }
 .player-volume-scale {
-    padding: 0 4px;
+    padding: 0 2px;
 }
 .player-volume-scale trough {
-    min-height: 4px;
-    background-color: rgba(255, 255, 255, 0.12);
-    border-radius: 999px;
+    min-height: 3px;
+    background-color: #2a323e;
+    border-radius: 1px;
 }
 .player-volume-scale highlight {
-    background-color: #4b8dd4;
-    border-radius: 999px;
+    background-color: #2f69ad;
+    border-radius: 1px;
 }
 .player-volume-scale slider {
-    background-color: #f4f9ff;
-    border-radius: 999px;
-    min-width: 12px;
-    min-height: 12px;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    background-color: #e8edf4;
+    border-radius: 1px;
+    min-width: 10px;
+    min-height: 10px;
+    box-shadow: none;
 }
 .player-info {
-    color: rgba(219, 232, 248, 0.58);
-    font-size: 0.78em;
-    margin-left: 6px;
-    margin-top: 2px;
+    color: #7f8997;
+    font-size: 0.70em;
+    font-family: monospace;
+    margin-left: 2px;
+    margin-top: 1px;
 }
 .player-loading-label {
-    color: rgba(219, 232, 248, 0.75);
+    color: #aab4c2;
 }
 .player-error {
     color: #ffb4ab;
-    background-color: rgba(3, 7, 12, 0.82);
-    border: 1px solid rgba(255, 180, 171, 0.22);
-    padding: 11px 15px;
-    border-radius: 12px;
+    background-color: rgba(8, 10, 14, 0.88);
+    border: 1px solid rgba(255, 180, 171, 0.24);
+    padding: 8px 10px;
+    border-radius: 2px;
 }
 """
 
@@ -316,7 +232,7 @@ def _install_player_css() -> None:
         else:
             provider.load_from_data(_PLAYER_CSS, -1)
         Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 3
         )
         _css_installed = True
     except (GLib.Error, TypeError) as exc:
@@ -654,27 +570,23 @@ class _ProgressBar(Gtk.DrawingArea):
         x1 = max(x0 + 1.0, width - self.PAD)
         x = x0 + (x1 - x0) * self._fraction
         active = self._hover or self._pressed
-        line_width = 5.5 if active else 4.0
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_line_width(line_width)
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.13)
+        cr.set_line_cap(cairo.LINE_CAP_BUTT)
+        cr.set_line_width(3.0 if active else 2.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
         cr.move_to(x0, cy)
         cr.line_to(x1, cy)
         cr.stroke()
         if self._fraction > 0:
             if active:
-                cr.set_source_rgba(0.435, 0.694, 0.961, 1.0)
+                cr.set_source_rgba(0.373, 0.584, 0.784, 1.0)
             else:
-                cr.set_source_rgba(0.294, 0.553, 0.831, 1.0)
+                cr.set_source_rgba(0.184, 0.412, 0.678, 1.0)
             cr.move_to(x0, cy)
             cr.line_to(x, cy)
             cr.stroke()
-        radius = 7.5 if active else 5.8
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.38)
-        cr.arc(x, cy + 1.0, radius + 2.2, 0.0, 2.0 * math.pi)
-        cr.fill()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0)
-        cr.arc(x, cy, radius, 0.0, 2.0 * math.pi)
+        half = 5.0 if active else 4.0
+        cr.set_source_rgba(0.93, 0.95, 0.98, 1.0)
+        cr.rectangle(x - half, cy - half, half * 2, half * 2)
         cr.fill()
 
 
@@ -814,12 +726,12 @@ class PlayerWindow(Adw.Window):
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         root.add_css_class("player-root")
-        root.set_margin_top(10)
-        root.set_margin_bottom(14)
-        root.set_margin_start(14)
-        root.set_margin_end(14)
+        root.set_margin_top(8)
+        root.set_margin_bottom(8)
+        root.set_margin_start(10)
+        root.set_margin_end(10)
         root.set_hexpand(True)
         root.set_vexpand(True)
 
@@ -943,7 +855,7 @@ class PlayerWindow(Adw.Window):
         self._time_label = Gtk.Label(label="0:00 / 0:00")
         self._time_label.add_css_class("player-time")
         self._time_label.set_xalign(0.0)
-        self._time_label.set_margin_start(6)
+        self._time_label.set_margin_start(4)
         row.append(self._time_label)
 
         spacer = Gtk.Box()

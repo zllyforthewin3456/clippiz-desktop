@@ -35,121 +35,250 @@ LINUX_THEME_DEFAULTS = {
 }
 
 _THEME_CSS = b"""
-@define-color window_bg_color #070a0f;
+@define-color window_bg_color #0b0e13;
 @define-color window_fg_color #e7eef8;
-@define-color view_bg_color #090e16;
+@define-color view_bg_color #0c1016;
 @define-color view_fg_color #e7eef8;
-@define-color headerbar_bg_color #080c12;
+@define-color headerbar_bg_color #0d1117;
 @define-color headerbar_fg_color #e7eef8;
-@define-color headerbar_border_color #152132;
-@define-color headerbar_backdrop_color #080c12;
-@define-color headerbar_shade_color rgba(0, 0, 0, 0.38);
-@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.55);
-@define-color sidebar_bg_color #0a0f17;
+@define-color headerbar_border_color #222a35;
+@define-color headerbar_backdrop_color #0d1117;
+@define-color headerbar_shade_color rgba(0, 0, 0, 0.35);
+@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.5);
+@define-color sidebar_bg_color #0d1117;
 @define-color sidebar_fg_color #e7eef8;
-@define-color sidebar_backdrop_color #0a0f17;
-@define-color sidebar_shade_color rgba(0, 0, 0, 0.38);
-@define-color secondary_sidebar_bg_color #0a0f17;
+@define-color sidebar_backdrop_color #0d1117;
+@define-color sidebar_shade_color rgba(0, 0, 0, 0.35);
+@define-color secondary_sidebar_bg_color #0d1117;
 @define-color secondary_sidebar_fg_color #e7eef8;
-@define-color card_bg_color #0e141d;
+@define-color card_bg_color #12161d;
 @define-color card_fg_color #e7eef8;
-@define-color card_shade_color #060a10;
-@define-color dialog_bg_color #0b111a;
+@define-color card_shade_color #07090d;
+@define-color dialog_bg_color #10141b;
 @define-color dialog_fg_color #e7eef8;
-@define-color popover_bg_color #101822;
+@define-color popover_bg_color #141922;
 @define-color popover_fg_color #e7eef8;
-@define-color popover_shade_color #060a10;
-@define-color accent_bg_color #1f4b80;
+@define-color popover_shade_color #07090d;
+@define-color accent_bg_color #2f69ad;
 @define-color accent_fg_color #ffffff;
-@define-color accent_color #4a7fb8;
-@define-color destructive_bg_color #7a2d36;
+@define-color accent_color #6d9fd3;
+@define-color destructive_bg_color #8f343d;
 @define-color destructive_fg_color #ffffff;
-@define-color destructive_color #e07a84;
-@define-color success_color #2ec27e;
-@define-color warning_color #e5a50a;
-@define-color error_color #e01b24;
+@define-color destructive_color #dd7b85;
+@define-color success_color #43c98a;
+@define-color warning_color #d8a840;
+@define-color error_color #e36a73;
 
 window.app-window,
 window.app-window.background {
-    background-color: #070a0f;
+    background-color: #0b0e13;
+    background-image: none;
     color: #e7eef8;
+    font-family: sans-serif;
 }
 window.app-window headerbar.app-header {
+    min-height: 38px;
+    padding: 2px 6px;
+    background-color: #0d1117;
     background-image: none;
-    background-color: #080c12;
     color: #e7eef8;
-    border-bottom: 1px solid #152132;
+    border-bottom: 1px solid #222a35;
     box-shadow: none;
 }
 window.app-window headerbar.app-header windowcontrols button {
     background-color: transparent;
-    color: #dce6f3;
+    background-image: none;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    min-width: 22px;
+    min-height: 22px;
+    margin: 1px;
+    padding: 2px;
+    color: #c9d2de;
+    box-shadow: none;
 }
 window.app-window headerbar.app-header windowcontrols button:hover {
-    background-color: #152235;
+    background-color: #1b2330;
+    border-color: #303b4a;
 }
 window.app-window headerbar.app-header windowcontrols button.close:hover {
-    background-color: #7a2d36;
+    background-color: #8f343d;
+    border-color: #b64b55;
     color: #ffffff;
 }
 .app-header-title {
-    font-weight: 750;
+    font-weight: 600;
+    font-size: 0.94em;
     color: #e7eef8;
 }
 .app-logo-frame {
-    border-radius: 9px;
-    background-color: #0d131d;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+    border-radius: 2px;
+    background-color: transparent;
+    border: 1px solid #29323f;
+    box-shadow: none;
+}
+.mono,
+.mono-row subtitle {
+    font-family: monospace;
+}
+window.app-window button {
+    min-height: 26px;
+    padding: 3px 8px;
+    border-radius: 2px;
+    border: 1px solid #2a3442;
+    background-color: #151b24;
+    background-image: none;
+    color: #e7eef8;
+    font-weight: 500;
+    box-shadow: none;
+    transition: none;
+}
+window.app-window button:hover {
+    background-color: #1c2532;
+    border-color: #3a4a5f;
+}
+window.app-window button:active {
+    background-color: #243044;
+    border-color: #465a75;
+}
+window.app-window button:disabled {
+    opacity: 0.45;
+}
+window.app-window button.flat {
+    background-color: transparent;
+    border: 1px solid transparent;
+}
+window.app-window button.flat:hover {
+    background-color: #1a222d;
+    border-color: #303c4c;
+}
+window.app-window button.flat:checked,
+window.app-window button.flat:active {
+    background-color: #1f2b3c;
+    border-color: #3e5878;
 }
 window.app-window button.suggested-action {
-    background-color: #1f4b80;
+    background-color: #2f69ad;
+    background-image: none;
+    border: 1px solid #3f7bc0;
     color: #ffffff;
+    font-weight: 600;
+    box-shadow: none;
 }
 window.app-window button.suggested-action:hover {
-    background-color: #285a96;
+    background-color: #3a79c0;
+    border-color: #5e97d5;
 }
 window.app-window button.suggested-action:active {
-    background-color: #183e6c;
+    background-color: #275990;
+    border-color: #3f7bc0;
 }
 window.app-window button.suggested-action:disabled {
-    background-color: #173353;
+    background-color: #1a2b3d;
+    border-color: #25384e;
     color: rgba(255, 255, 255, 0.55);
+}
+window.app-window entry,
+window.app-window spinbutton {
+    font-family: monospace;
+}
+window.app-window entry,
+window.app-window spinbutton,
+window.app-window dropdown > button,
+window.app-window combobox > box > button {
+    min-height: 26px;
+    padding: 3px 6px;
+    background-color: #0c1016;
+    background-image: none;
+    border: 1px solid #28313e;
+    border-radius: 2px;
+    color: #e7eef8;
+    box-shadow: none;
+}
+window.app-window entry:focus-within,
+window.app-window spinbutton:focus-within {
+    border-color: #4b84bf;
+    box-shadow: none;
+}
+window.app-window checkbutton check,
+window.app-window switch {
+    border-radius: 2px;
+    box-shadow: none;
+}
+window.app-window checkbutton check:checked,
+window.app-window switch:checked {
+    background-color: #2f69ad;
+    background-image: none;
+    border-color: #3f7bc0;
+    color: #ffffff;
 }
 window.app-window preferencespage,
 window.app-window preferencespage > scrolledwindow,
 window.app-window preferencespage viewport {
     background-color: transparent;
 }
+window.app-window preferencesgroup > box > label {
+    color: #cbd3de;
+    font-weight: 600;
+}
 window.app-window preferencesgroup list,
 window.app-window preferencesgroup list.boxed-list {
-    background-color: #0d131d;
-    border-color: #192639;
+    background-color: #11161d;
+    border: 1px solid #252d38;
+    border-radius: 3px;
+    box-shadow: none;
 }
 window.app-window preferencesgroup row {
     background-color: transparent;
+    padding-top: 6px;
+    padding-bottom: 6px;
 }
 window.app-window preferencesgroup row:hover {
-    background-color: #121c2a;
+    background-color: #151c26;
 }
 window.app-window preferencesgroup row:selected {
-    background-color: #163253;
+    background-color: #1b2b3e;
 }
-window.app-window entry:focus-within {
-    border-color: #2b5f9b;
-    box-shadow: 0 0 0 2px rgba(43, 95, 155, 0.28);
+window.app-window .clippiz-settings-tabs {
+    background-color: transparent;
+    border: 1px solid #232b36;
+    border-radius: 2px;
+    padding: 0;
+    box-shadow: none;
 }
-window.app-window checkbutton check:checked,
-window.app-window switch:checked {
-    background-color: #1f4b80;
-    border-color: #2b5f9b;
+window.app-window .clippiz-settings-tabs .settings-tab {
+    border-radius: 2px 2px 0 0;
+    padding: 4px 9px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: #98a3b1;
+    font-weight: 500;
+    box-shadow: none;
+    transition: none;
+}
+window.app-window .clippiz-settings-tabs .settings-tab:hover {
+    background-color: #171e29;
+    border-color: #2b3543;
+    color: #e7eef8;
+}
+window.app-window .clippiz-settings-tabs .settings-tab:checked {
+    background-color: #1c2a3c;
+    border-color: #3f6f9f;
+    color: #eef2f7;
+}
+window.app-window .clippiz-settings-tabs .settings-tab image,
+window.app-window .clippiz-settings-tabs image {
+    color: #7f96b2;
+}
+window.app-window .clippiz-settings-tabs .settings-tab:checked image {
+    color: #dce8f5;
 }
 popover.background,
 popover.menu {
-    background-color: #0d131d;
+    background-color: #141922;
     background-image: none;
-    border: none;
-    border-radius: 12px;
+    border: 1px solid #2a3340;
+    border-radius: 3px;
     box-shadow: none;
 }
 popover.background > contents,
@@ -157,9 +286,9 @@ popover.menu > contents {
     background-color: transparent;
     background-image: none;
     border: none;
-    border-radius: 12px;
+    border-radius: 3px;
     box-shadow: none;
-    padding: 4px;
+    padding: 3px;
 }
 popover.background > arrow,
 popover.menu > arrow {
@@ -170,137 +299,40 @@ popover.menu > arrow {
     min-height: 0;
     opacity: 0;
 }
-window.app-window .clippiz-settings-tabs image {
-    color: #4b8dd4;
-}
-
-/* ---- refined shared surfaces and controls ---- */
-window.app-window,
-window.app-window.background {
-    background-color: #070a0f;
-    background-image: linear-gradient(155deg, #0c1524 0%, #080d16 44%, #060910 100%);
-}
-window.app-window headerbar.app-header {
-    min-height: 54px;
-    padding: 4px 8px;
-    background-image: linear-gradient(to bottom, #0c131f, #080d15);
-    border-bottom: 1px solid #172539;
-    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02);
-}
-window.app-window headerbar.app-header windowcontrols button {
-    border-radius: 8px;
-    min-width: 26px;
-    min-height: 26px;
-    margin: 3px;
-}
-window.app-window button {
-    border-radius: 10px;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-window.app-window button.flat {
+popover button,
+popover modelbutton {
+    border-radius: 2px;
     background-color: transparent;
     border: 1px solid transparent;
-}
-window.app-window button.flat:hover {
-    background-color: rgba(47, 103, 164, 0.22);
-    border-color: rgba(75, 141, 212, 0.26);
-}
-window.app-window button.pill {
-    border-radius: 999px;
-    padding: 7px 15px;
-    font-weight: 650;
-}
-window.app-window button.suggested-action {
-    background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
-    border: 1px solid #3d78bd;
-    box-shadow: 0 3px 12px rgba(12, 35, 66, 0.45);
-    font-weight: 650;
-}
-window.app-window button.suggested-action:hover {
-    background-image: linear-gradient(to bottom, #3875ba, #275a96);
-    border-color: #5a9be6;
-}
-window.app-window button.suggested-action:active {
-    background-image: linear-gradient(to bottom, #24558f, #183e6c);
-}
-window.app-window entry,
-window.app-window spinbutton,
-window.app-window dropdown > button,
-window.app-window combobox > box > button {
-    background-color: #0a111a;
-    border: 1px solid #22354d;
-    border-radius: 10px;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
-}
-window.app-window entry:focus-within,
-window.app-window spinbutton:focus-within {
-    border-color: #4b8dd4;
-    box-shadow: 0 0 0 2px rgba(75, 141, 212, 0.22);
-}
-window.app-window preferencesgroup list,
-window.app-window preferencesgroup list.boxed-list {
-    border-radius: 14px;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
-}
-window.app-window preferencesgroup row {
-    padding-top: 10px;
-    padding-bottom: 10px;
-}
-window.app-window .clippiz-settings-tabs {
-    background-color: rgba(11, 18, 28, 0.78);
-    border: 1px solid #1c2d43;
-    border-radius: 14px;
-    padding: 4px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
-}
-window.app-window .clippiz-settings-tabs .settings-tab {
-    border-radius: 10px;
-    padding: 5px 10px;
-    background-color: transparent;
-    border: 1px solid transparent;
-    color: #aebfd4;
-    font-weight: 550;
     box-shadow: none;
 }
-window.app-window .clippiz-settings-tabs .settings-tab:hover {
-    background-color: rgba(47, 103, 164, 0.18);
-    border-color: rgba(75, 141, 212, 0.22);
-    color: #e4eefb;
+popover button:hover,
+popover modelbutton:hover {
+    background-color: #1d2633;
+    border-color: #303b4a;
 }
-window.app-window .clippiz-settings-tabs .settings-tab:checked {
-    background-image: linear-gradient(to bottom, #23558f, #1a4273);
-    border-color: #4b8dd4;
-    color: #ffffff;
-    box-shadow: 0 3px 10px rgba(10, 30, 55, 0.48);
-}
-window.app-window .clippiz-settings-tabs .settings-tab image {
-    color: #6ea8e0;
-}
-window.app-window .clippiz-settings-tabs .settings-tab:checked image {
-    color: #ffffff;
-}
-window.app-window switch:checked {
-    background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
-    border-color: #3d78bd;
-}
-window.app-window checkbutton check:checked {
-    background-image: linear-gradient(to bottom, #2c63a2, #1f4b80);
-    border-color: #3d78bd;
+toast,
+window.app-window toast {
+    background-color: #1a222d;
+    color: #e7eef8;
+    border: 1px solid #344154;
+    border-radius: 3px;
+    box-shadow: none;
 }
 window.app-window scrollbar slider {
-    background-color: rgba(111, 145, 186, 0.45);
-    border-radius: 999px;
+    background-color: #394657;
+    border-radius: 2px;
 }
 window.app-window scrollbar slider:hover {
-    background-color: rgba(90, 155, 230, 0.78);
+    background-color: #4d617a;
 }
 tooltip {
-    background-color: #101923;
+    background-color: #151b24;
     color: #e7eef8;
-    border: 1px solid #2a415d;
-    border-radius: 8px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    padding: 6px 8px;
+    border: 1px solid #303b4a;
+    border-radius: 2px;
+    box-shadow: none;
+    padding: 4px 6px;
 }
 """
 
@@ -363,13 +395,10 @@ def _dynamic_theme_css(p: dict[str, Any]) -> str:
     bg_image = str(p.get("background_image") or "")
     if bg_image:
         uri = Path(bg_image).resolve().as_uri()
-        window_bg = (
-            f'linear-gradient(155deg, {bg_alt} 0%, {bg} 48%, {bg_dark} 100%), '
-            f'url("{uri}")'
-        )
+        window_bg = f'url("{uri}")'
         window_bg_extra = "\n    background-size: cover;\n    background-position: center;"
     else:
-        window_bg = f"linear-gradient(155deg, {bg_alt} 0%, {bg} 48%, {bg_dark} 100%)"
+        window_bg = "none"
         window_bg_extra = ""
     return f"""
 @define-color window_bg_color {bg};
@@ -399,7 +428,8 @@ window.app-window.background {{
     color: {text};
 }}
 window.app-window headerbar.app-header {{
-    background-image: linear-gradient(to bottom, {header}, {bg});
+    background-color: {header};
+    background-image: none;
     border-bottom-color: {border};
     color: {text};
 }}
@@ -408,61 +438,87 @@ window.app-window headerbar.app-header windowcontrols button {{
 }}
 window.app-window headerbar.app-header windowcontrols button:hover {{
     background-color: {surface_hover};
+    border-color: {border};
 }}
 .app-header-title, .player-title, .library-title, .clip-name,
-.selection-count, .player-time, .category-section-title {{
+.selection-count, .player-time {{ color: {text}; }}
+.category-section-title {{
+    background-color: transparent;
     color: {text};
 }}
-.category-section-title {{
-    background-color: #eef4fc;
-    color: #0a1018;
-}}
 .library-subtitle, .clip-meta, .dim, .player-info, .player-loading-label,
-.category-section-count, .status-dot.stopped, .status-dot.offline {{
+.category-section-count, .status-dot.stopped, .status-dot.offline,
+.stat-detail, .hotkey-banner-detail, .filter-label, .stat-caption {{
     color: {muted};
 }}
-.library-eyebrow, .filter-label {{
-    color: {accent_bright};
+.filter-label {{
+    color: {muted};
 }}
 window.app-window button {{
+    background-color: {surface_alt};
+    border-color: {border};
+    color: {text};
+    box-shadow: none;
+}}
+window.app-window button:hover {{
+    background-color: {surface_hover};
+    border-color: {border};
+}}
+window.app-window button.flat {{
+    background-color: transparent;
+    border-color: transparent;
     color: {text};
 }}
 window.app-window button.flat:hover {{
-    background-color: {tc.rgba(accent, 0.22)};
-    border-color: {tc.rgba(accent_bright, 0.28)};
+    background-color: {surface_hover};
+    border-color: {tc.rgba(accent_bright, 0.35)};
+}}
+window.app-window button.flat:checked {{
+    background-color: {accent_soft};
+    border-color: {tc.rgba(accent_bright, 0.55)};
 }}
 window.app-window button.suggested-action,
 .clip-actions button.clip-play-btn,
 .player-play-button {{
-    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    background-color: {accent};
+    background-image: none;
     border-color: {accent_bright};
     color: {accent_text};
-    box-shadow: 0 3px 12px {tc.rgba(accent_dark, 0.42)};
+    box-shadow: none;
 }}
 window.app-window button.suggested-action:hover,
 .clip-actions button.clip-play-btn:hover,
 .player-play-button:hover {{
-    background-image: linear-gradient(to bottom, {tc.lighten(accent_bright, 0.10)}, {accent});
-    border-color: {tc.lighten(accent_bright, 0.18)};
+    background-color: {tc.lighten(accent, 0.10)};
+    border-color: {tc.lighten(accent_bright, 0.12)};
 }}
 window.app-window button.suggested-action:active {{
-    background-image: linear-gradient(to bottom, {accent}, {accent_dark});
+    background-color: {accent_dark};
 }}
 window.app-window button.suggested-action:disabled {{
-    background-image: none;
     background-color: {tc.blend(surface_alt, bg, 0.35)};
     color: {muted};
 }}
 .status-bar {{
-    background-image: linear-gradient(to right, {surface_alt}, {surface} 55%, {surface_alt});
+    background-color: {surface};
+    background-image: none;
     border-color: {border};
+    box-shadow: none;
 }}
 .status-bar.running {{
-    background-image: linear-gradient(to right, {tc.blend(surface, '#2ec27e', 0.12)}, {surface} 55%, {tc.blend(surface, '#2ec27e', 0.08)});
-    border-color: {tc.rgba('#2ec27e', 0.42)};
+    background-color: {tc.blend(surface, '#2ec27e', 0.12)};
+    border-color: {tc.rgba('#2ec27e', 0.45)};
+}}
+.status-bar.starting {{
+    background-color: {tc.blend(surface, '#e5a50a', 0.12)};
+    border-color: {tc.rgba('#e5a50a', 0.42)};
+}}
+.status-bar.error {{
+    background-color: {tc.blend(surface, '#e01b24', 0.12)};
+    border-color: {tc.rgba('#e01b24', 0.44)};
 }}
 .status-bar.stopped, .status-bar.offline {{
-    background-image: linear-gradient(to right, {surface}, {bg} 55%, {surface});
+    background-color: {surface};
     border-color: {border};
 }}
 .status-message {{
@@ -473,8 +529,15 @@ window.app-window button.suggested-action:disabled {{
     color: {text};
     border-color: {border};
 }}
+.hotkey-banner {{
+    background-color: {tc.rgba('#e5a50a', 0.10)};
+    border-color: {tc.rgba('#e5a50a', 0.32)};
+}}
+.hotkey-banner-title {{
+    color: {text};
+}}
 .library-count {{
-    background-image: linear-gradient(to bottom, {surface_alt}, {surface});
+    background-color: {surface_alt};
     border-color: {border};
     color: {text};
 }}
@@ -493,51 +556,51 @@ window.app-window button.suggested-action:disabled {{
     color: {text};
 }}
 .clip-card {{
-    background-image: linear-gradient(180deg, {surface_alt} 0%, {surface} 100%);
+    background-color: {surface_alt};
+    background-image: none;
     border-color: {border};
-    box-shadow: 0 5px 18px {tc.rgba(bg_dark, 0.72)};
+    box-shadow: none;
 }}
 .stat-card {{
-    background-image: linear-gradient(180deg, {surface_alt} 0%, {surface} 100%);
+    background-color: {surface};
+    background-image: none;
     border-color: {border};
-}}
-.stat-caption {{
-    color: {accent_bright};
+    box-shadow: none;
 }}
 .stat-value {{
     color: {text};
 }}
-.stat-detail {{
-    color: {muted};
-}}
 .clip-card-recent {{
-    border-color: {tc.rgba('#2ec27e', 0.62)};
-    box-shadow: 0 0 0 1px {tc.rgba('#2ec27e', 0.16)}, 0 10px 28px {tc.rgba('#081e17', 0.48)};
+    border-color: {tc.rgba('#2ec27e', 0.48)};
 }}
 .clip-card:hover {{
-    border-color: {tc.rgba(accent_bright, 0.76)};
-    box-shadow: 0 14px 32px {tc.rgba(bg_dark, 0.78)}, 0 0 0 1px {tc.rgba(accent_bright, 0.16)};
+    border-color: {accent_bright};
 }}
 .clip-card-selected {{
     border-color: {accent_bright};
-    box-shadow: 0 0 0 1px {tc.rgba(accent_bright, 0.88)}, 0 14px 32px {tc.rgba(bg_dark, 0.72)};
+    background-color: {tc.blend(surface_alt, accent, 0.12)};
 }}
 .clip-thumb-button, .thumb-placeholder {{
     background-color: {bg_dark};
 }}
+.thumb-scrim {{
+    background-color: transparent;
+    background-image: none;
+}}
 .clip-actions {{
-    background-color: {tc.blend(surface, bg, 0.55)};
-    border-color: {tc.rgba(text, 0.06)};
+    background-color: transparent;
+    border-color: {border};
 }}
 .clip-actions button {{
     color: {muted};
 }}
 .clip-actions button:hover {{
-    background-color: {tc.rgba(accent, 0.34)};
+    background-color: {surface_hover};
+    border-color: {border};
     color: {text};
 }}
 .clip-actions button.favorite-star {{
-    color: #ffd166;
+    color: #d8b45a;
 }}
 .clip-actions button.favorite-star-off {{
     color: {muted};
@@ -549,45 +612,54 @@ window.app-window button.suggested-action:disabled {{
 }}
 .category-chip:hover {{
     background-color: {surface_hover};
-    border-color: {tc.rgba(accent_bright, 0.52)};
+    border-color: {accent_bright};
 }}
 .category-chip-active {{
-    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    background-color: {accent};
     border-color: {accent_bright};
     color: {accent_text};
-    box-shadow: 0 3px 12px {tc.rgba(accent_dark, 0.42)};
+    box-shadow: none;
 }}
 .category-chip-active image {{
     color: {accent_text};
 }}
+.category-section-drop .category-section-title {{
+    color: {accent_bright};
+}}
 .selection-bar {{
-    background-image: linear-gradient(to right, {accent_soft}, {surface} 55%, {accent_soft});
-    border-color: {tc.rgba(accent_bright, 0.52)};
+    background-color: {accent_soft};
+    background-image: none;
+    border-color: {tc.rgba(accent_bright, 0.55)};
+    box-shadow: none;
 }}
 .selection-bar button.selection-action {{
+    background-color: {surface};
+    border-color: {border};
     color: {text};
 }}
 .selection-bar button.selection-action:hover {{
-    background-color: {tc.rgba(accent_bright, 0.28)};
-    border-color: {tc.rgba(accent_bright, 0.42)};
+    background-color: {surface_hover};
+    border-color: {accent_bright};
 }}
 .storage-warning {{
     background-color: {tc.rgba('#e5a50a', 0.10)};
-    border-color: {tc.rgba('#e5a50a', 0.24)};
+    border-color: {tc.rgba('#e5a50a', 0.32)};
 }}
 window.app-window entry, window.app-window spinbutton,
 window.app-window dropdown > button, window.app-window combobox > box > button {{
     background-color: {tc.blend(bg, surface, 0.35)};
     border-color: {border};
     color: {text};
+    box-shadow: none;
 }}
 window.app-window entry:focus-within, window.app-window spinbutton:focus-within {{
     border-color: {accent_bright};
-    box-shadow: 0 0 0 2px {tc.rgba(accent_bright, 0.22)};
+    box-shadow: none;
 }}
 window.app-window preferencesgroup list, window.app-window preferencesgroup list.boxed-list {{
     background-color: {surface};
     border-color: {border};
+    box-shadow: none;
 }}
 window.app-window preferencesgroup row:hover {{
     background-color: {surface_hover};
@@ -596,41 +668,58 @@ window.app-window preferencesgroup row:selected {{
     background-color: {accent_soft};
 }}
 window.app-window .clippiz-settings-tabs {{
-    background-color: {tc.blend(surface, bg, 0.25)};
+    background-color: transparent;
     border-color: {border};
+    box-shadow: none;
 }}
 window.app-window .clippiz-settings-tabs .settings-tab {{
+    background-color: transparent;
+    border-color: transparent;
     color: {muted};
 }}
 window.app-window .clippiz-settings-tabs .settings-tab:hover {{
-    background-color: {tc.rgba(accent, 0.18)};
+    background-color: {surface_hover};
+    border-color: {border};
     color: {text};
 }}
 window.app-window .clippiz-settings-tabs .settings-tab:checked {{
-    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    background-color: {accent_soft};
     border-color: {accent_bright};
-    color: {accent_text};
+    color: {text};
 }}
-window.app-window .clippiz-settings-tabs .settings-tab image {{
-    color: {accent_bright};
+window.app-window .clippiz-settings-tabs .settings-tab image,
+window.app-window .clippiz-settings-tabs image {{
+    color: {muted};
 }}
 window.app-window .clippiz-settings-tabs .settings-tab:checked image {{
-    color: {accent_text};
+    color: {text};
 }}
 window.app-window switch:checked, window.app-window checkbutton check:checked {{
-    background-image: linear-gradient(to bottom, {accent_bright}, {accent_dark});
+    background-color: {accent};
+    background-image: none;
     border-color: {accent_bright};
+    color: {accent_text};
 }}
-@define-color popover_bg_color {surface_alt};
-@define-color popover_fg_color {text};
 popover.background, popover.menu {{
     background-color: {surface_alt};
+    border-color: {border};
 }}
 popover.background > contents, popover.menu > contents {{
     background-color: transparent;
 }}
-window.app-window tooltip {{
+popover button:hover, popover modelbutton:hover {{
+    background-color: {surface_hover};
+    border-color: {border};
+}}
+toast, window.app-window toast {{
     background-color: {surface_alt};
+    color: {text};
+    border-color: {border};
+}}
+window.app-window tooltip, tooltip {{
+    background-color: {surface_alt};
+    color: {text};
+    border-color: {border};
 }}
 .player-root {{
     background-color: transparent;
@@ -640,15 +729,19 @@ window.app-window tooltip {{
     border-color: {border};
 }}
 .player-controls {{
-    background-image: linear-gradient(180deg, {surface_alt}, {surface});
+    background-color: {surface};
+    background-image: none;
     border-color: {border};
+    box-shadow: none;
 }}
 .player-control-button {{
+    background-color: transparent;
+    border-color: transparent;
     color: {text};
 }}
 .player-control-button:hover {{
-    background-color: {tc.rgba(accent, 0.36)};
-    border-color: {tc.rgba(accent_bright, 0.30)};
+    background-color: {surface_hover};
+    border-color: {border};
     color: {text};
 }}
 .player-speed-button {{
@@ -661,16 +754,17 @@ window.app-window tooltip {{
     border-color: {accent_bright};
 }}
 .player-center-button {{
-    background-color: {tc.rgba(surface_alt, 0.86)};
+    background-color: {tc.rgba(surface_alt, 0.88)};
+    border-color: {border};
 }}
 .player-center-button:hover {{
-    background-color: {tc.rgba(accent, 0.94)};
+    background-color: {accent};
+    border-color: {accent_bright};
 }}
 .player-error {{
     color: #ffb4ab;
 }}
 """
-
 
 def reload_theme() -> dict[str, Any]:
     """Reload theme.json and re-apply the dynamic palette CSS."""
