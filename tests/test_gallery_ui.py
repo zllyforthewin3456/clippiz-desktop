@@ -230,6 +230,22 @@ class GalleryNonGuiTests(unittest.TestCase):
             ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
         )
 
+    def test_recent_clip_filter(self) -> None:
+        clips_dir = paths.CLIPS_DIR
+        now = 1_800_000_000.0
+        for name, age_days in (("fresh.mp4", 1), ("week.mp4", 6.9), ("old.mp4", 8)):
+            p = clips_dir / name
+            p.write_bytes(b"x")
+            stamp = now - age_days * 86400
+            os.utime(p, (stamp, stamp))
+        clips = gallery.scan_clips()
+        recent = gallery.filter_recent_clips(clips, days=7, now=now)
+        self.assertEqual(
+            [clip.name for clip in recent],
+            ["fresh.mp4", "week.mp4"],
+        )
+        self.assertEqual(gallery.filter_recent_clips(clips, days=0, now=now), [])
+
     def test_duration_cache_roundtrip_and_safety(self) -> None:
         key = (str(paths.CLIPS_DIR / "clip.mp4"), 1_700_000_000_000_000_000, 1234)
         cache = {key: 12.345, (str(paths.CLIPS_DIR / "bad.mp4"), 0, 1): 1.0}

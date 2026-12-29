@@ -716,14 +716,15 @@ def normalize_config(raw: object) -> dict:
         sort_mode = "newest"
     cfg["gallery_sort"] = sort_mode
     filt = cfg.get("gallery_filter")
+    special_filters = ("__all__", "__favorites__", "__recent__")
     if (
         not isinstance(filt, str)
         or "\x00" in filt
         or len(filt) > 64
-        or filt.startswith("__") and filt not in ("__all__", "__favorites__")
+        or filt.startswith("__") and filt not in special_filters
     ):
         filt = "__all__"
-    cfg["gallery_filter"] = filt.strip() if filt not in ("__all__", "__favorites__", "") else filt
+    cfg["gallery_filter"] = filt.strip() if filt not in (*special_filters, "") else filt
     cfg["autostart_tray"] = _bool(cfg.get("autostart_tray"), False)
 
     cfg["auto_categorize"] = _bool(cfg.get("auto_categorize"), True)

@@ -46,6 +46,8 @@ NO_AUTOSTART = bool(os.environ.get("CLIPPIZ_NO_AUTOSTART"))
 START_MINIMIZED = bool(os.environ.get("CLIPPIZ_START_MINIMIZED"))
 ALL_CATEGORY = "__all__"
 FAVORITES_CATEGORY = "__favorites__"
+RECENT_CATEGORY = "__recent__"
+RECENT_DAYS = 7
 SORT_OPTIONS = [
     ("newest", "Newest first"),
     ("oldest", "Oldest first"),
@@ -381,6 +383,19 @@ def delete_clip_file(
     if not stat.S_ISREG(st.st_mode):
         raise FileNotFoundError(f"Clip not found: {target}")
     target.unlink()
+
+
+def filter_recent_clips(
+    clips: list[Clip], days: float = RECENT_DAYS, now: Optional[float] = None
+) -> list[Clip]:
+    """Return clips modified within the last *days* days."""
+    current = time.time() if now is None else float(now)
+    try:
+        window = max(0.0, float(days)) * 86400.0
+    except (TypeError, ValueError, OverflowError):
+        window = RECENT_DAYS * 86400.0
+    cutoff = current - window
+    return [clip for clip in clips if clip.mtime >= cutoff]
 
 
 def thumbnail_cache_path(clip: Clip) -> Path:
@@ -2111,7 +2126,8 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._favorites = pruned_favs
             favorites.save_favorites(self._favorites)
         if (
-            self._active_category not in (ALL_CATEGORY, "", FAVORITES_CATEGORY)
+            self._active_category
+            not in (ALL_CATEGORY, "", FAVORITES_CATEGORY, RECENT_CATEGORY)
             and self._active_category not in category_names
         ):
             self._active_category = ALL_CATEGORY
@@ -2121,6 +2137,8 @@ class GalleryWindow(Adw.ApplicationWindow):
             category_clips = [c for c in all_clips if not c.category]
         elif self._active_category == FAVORITES_CATEGORY:
             category_clips = [c for c in all_clips if self._is_favorite(c)]
+        elif self._active_category == RECENT_CATEGORY:
+            category_clips = filter_recent_clips(all_clips)
         else:
             category_clips = [c for c in all_clips if c.category == self._active_category]
         query = self._search_text.strip()
@@ -2183,6 +2201,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         total = len(self._all_clips)
         uncategorized = sum(1 for c in self._all_clips if not c.category)
         favorite_count = sum(1 for c in self._all_clips if self._is_favorite(c))
+        recent_count = len(filter_recent_clips(self._all_clips))
         category_counts: dict[str, int] = {name: 0 for name in self._categories}
         for clip in self._all_clips:
             if clip.category in category_counts:
@@ -2190,6 +2209,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
         chips: list[tuple[str, str, int, str, Optional[str]]] = [
             (ALL_CATEGORY, "All clips", total, "view-grid-symbolic", None),
+            (RECENT_CATEGORY, f"Recent {RECENT_DAYS}d", recent_count, "document-open-recent-symbolic", "teal"),
             ("", "Uncategorized", uncategorized, "folder-symbolic", "gray"),
             (FAVORITES_CATEGORY, "★ Favorites", favorite_count, "starred-symbolic", "orange"),
         ]
@@ -2224,11 +2244,15 @@ class GalleryWindow(Adw.ApplicationWindow):
             button._chip_category = value
             button._chip_label = chip_label
             button._chip_text = label
-            if value not in (ALL_CATEGORY, FAVORITES_CATEGORY):
+            if value not in (ALL_CATEGORY, FAVORITES_CATEGORY, RECENT_CATEGORY):
                 self._attach_category_drop_target(button, value)
                 button.set_tooltip_text(
                     f"Show {label or 'Uncategorized'} ({count}) — "
                     "drop clips here to move them"
+                )
+            elif value == RECENT_CATEGORY:
+                button.set_tooltip_text(
+                    f"Show clips saved in the last {RECENT_DAYS} days ({count})"
                 )
             else:
                 button.set_tooltip_text(
@@ -2388,6 +2412,11 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._empty_page.set_title("No uncategorized clips")
                 self._empty_page.set_description(
                     "Use Move on a clip to move it back here."
+                )
+            elif self._active_category == RECENT_CATEGORY:
+                self._empty_page.set_title("No recent clips")
+                self._empty_page.set_description(
+                    f"Clips saved in the last {RECENT_DAYS} days appear here."
                 )
             else:
                 self._empty_page.set_title(f"No clips in {self._active_category}")
