@@ -220,6 +220,21 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Clips:       3", human.stdout)
         self.assertIn("Funny: 1", human.stdout)
 
+    def test_clips_listing_recent_filter(self) -> None:
+        clips_dir = self.root / "clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        fresh = clips_dir / "fresh.mp4"
+        old = clips_dir / "old.mp4"
+        for path, age_days in ((fresh, 1), (old, 10)):
+            path.write_bytes(b"x")
+            stamp = time.time() - age_days * 86400
+            os.utime(path, (stamp, stamp))
+        res = self.run_cli("clips", "--recent", "3", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([item["name"] for item in json.loads(res.stdout)], ["fresh.mp4"])
+        none_res = self.run_cli("clips", "--recent", "0.000001", "--json")
+        self.assertEqual(json.loads(none_res.stdout), [])
+
     def test_clips_listing_favorites_filter(self) -> None:
         clips_dir = self.root / "clips"
         (clips_dir / "Funny").mkdir(parents=True, exist_ok=True)

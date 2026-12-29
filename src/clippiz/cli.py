@@ -500,6 +500,7 @@ def _filter_sort_clip_entries(
     sort_mode: str = "newest",
     limit: Optional[int] = None,
     favorites_only: bool = False,
+    recent_days: Optional[float] = None,
 ) -> list[tuple[Path, os.stat_result]]:
     def clip_category(path: Path) -> str:
         return "" if path.parent == paths.CLIPS_DIR else path.parent.name
@@ -508,6 +509,13 @@ def _filter_sort_clip_entries(
     if favorites_only:
         fav_keys = favorites.load_favorites()
         result = [(path, st) for path, st in result if favorites.clip_key(path) in fav_keys]
+    if recent_days is not None:
+        try:
+            days = max(0.0, float(recent_days))
+        except (TypeError, ValueError):
+            days = 0.0
+        cutoff = time.time() - days * 86400.0
+        result = [(path, st) for path, st in result if st.st_mtime >= cutoff]
     if category is not None:
         needle_cat = category.strip().casefold()
         result = [
@@ -563,6 +571,7 @@ def cmd_clips(args: argparse.Namespace) -> int:
         sort_mode=str(getattr(args, "sort", "newest") or "newest"),
         limit=getattr(args, "limit", None),
         favorites_only=bool(getattr(args, "favorites", False)),
+        recent_days=getattr(args, "recent", None),
     )
     if getattr(args, "json", False):
         out = []
@@ -1257,6 +1266,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
     p_clips.add_argument("--favorites", action="store_true", help="only favorite clips")
+    p_clips.add_argument("--recent", type=float, default=None, metavar="DAYS", help="only clips saved in the last N days")
 
     p_stats = sub.add_parser("stats", help="show library size/category summary")
     p_stats.add_argument("--json", action="store_true", help="print JSON")

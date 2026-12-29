@@ -49,3 +49,4 @@
 47. Added `clippiz duplicate CLIP [--name NAME] [--json]` for collision-safe clip copies beside the original.
 48. Added validated `clippiz restore-config [--json]` to restore `config.json.bak` safely (keeping the previous live config as the new backup).
 49. Added `clippiz clips --favorites` to filter the listing to starred clips using the same favorites store as the gallery.
+50. Added `clippiz clips --recent DAYS` to filter clips by modification age, complementing the gallery Recent filter.
