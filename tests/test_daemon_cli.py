@@ -249,6 +249,32 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(listed("--limit", "2"), ["Beta.mkv", "Clutch.webm"])
         self.assertEqual(listed("--category", "Missing"), [])
 
+    def test_import_command_copies_clips_and_reports_errors(self) -> None:
+        clips_dir = self.root / "clips"
+        (clips_dir / "Funny").mkdir(parents=True, exist_ok=True)
+        source = self.root / "external.mp4"
+        source.write_bytes(b"video-bytes")
+        good = self.run_cli("import", str(source), "--category", "Funny", "--json")
+        self.assertEqual(good.returncode, 0, good.stderr)
+        payload = json.loads(good.stdout)
+        dest = clips_dir / "Funny" / "external.mp4"
+        self.assertEqual(payload["imported"], [str(dest)])
+        self.assertEqual(payload["errors"], [])
+        self.assertEqual(dest.read_bytes(), b"video-bytes")
+        self.assertTrue(source.exists())
+        again = self.run_cli("import", str(source), "--category", "Funny")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("external (2).mp4", again.stdout)
+        bad = self.root / "bad.txt"
+        bad.write_text("no", encoding="utf-8")
+        failed = self.run_cli("import", str(bad), "--json")
+        self.assertEqual(failed.returncode, 1)
+        failed_payload = json.loads(failed.stdout)
+        self.assertEqual(failed_payload["imported"], [])
+        self.assertEqual(len(failed_payload["errors"]), 1)
+        missing_cat = self.run_cli("import", str(source), "--category", "Missing")
+        self.assertEqual(missing_cat.returncode, 1)
+
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")
         payload = json.loads(res.stdout)

@@ -29,3 +29,4 @@
 27. Every config save now preserves the previous valid `config.json.bak` (mode 0600) for manual recovery if a later edit/settings bug causes trouble.
 28. Theme edits now reload CSS and branding automatically via a debounced `Gio.FileMonitor`, updating open gallery/settings windows without clicking Reload.
 29. Added `clippiz doctor --json` structured diagnostics output with per-check levels/details, session metadata and failure/warning summary.
+30. Added `clippiz import FILE... [--category NAME] [--json]` to safely copy external clips into the library from scripts/terminals.

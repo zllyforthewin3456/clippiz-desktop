@@ -522,6 +522,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz hotkey-status [--json]` | Show whether niri includes the binds file |
 | `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N]` | List/filter/sort saved clips |
 | `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
+| `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz encoders` | Show gsr codecs and available encoder choices |
 | `./clippiz doctor` | Environment/config check with warnings and failures |
 | `./clippiz --version` | Print version |

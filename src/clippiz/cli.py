@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, client, config, gsr, niri, paths
+from . import __version__, categories, client, config, gsr, niri, paths
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 APP_NAME = "Clippiz"
@@ -596,6 +596,47 @@ def cmd_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import(args: argparse.Namespace) -> int:
+    category = getattr(args, "category", None)
+    if category is not None:
+        try:
+            category = categories.validate_category_name(category)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        folder = paths.CLIPS_DIR / category
+        if folder.is_symlink() or not folder.is_dir():
+            print(f"Category '{category}' does not exist", file=sys.stderr)
+            return 1
+    sources = [Path(raw) for raw in (getattr(args, "files", None) or [])]
+    if not sources:
+        print("No files to import", file=sys.stderr)
+        return 2
+    imported: list[Path] = []
+    errors: list[dict[str, str]] = []
+    for source in sources:
+        try:
+            imported.append(categories.import_clip(source, category))
+        except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+            errors.append({"source": str(source), "error": str(exc)})
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "imported": [str(path) for path in imported],
+                    "errors": errors,
+                },
+                indent=2,
+            )
+        )
+    else:
+        for path in imported:
+            print(f"Imported: {path}")
+        for item in errors:
+            print(f"Could not import {item['source']}: {item['error']}", file=sys.stderr)
+    return 1 if errors else 0
+
+
 def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
     entries = _list_clip_entries()
     current = time.time() if now is None else float(now)
@@ -984,6 +1025,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", help="show library size/category summary")
     p_stats.add_argument("--json", action="store_true", help="print JSON")
 
+    p_import = sub.add_parser("import", help="copy external video clips into the library")
+    p_import.add_argument("files", nargs="+", help="video files to import")
+    p_import.add_argument("--category", default=None, help="destination category folder")
+    p_import.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1009,6 +1055,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "hotkey-status": cmd_hotkey_status,
         "clips": cmd_clips,
         "stats": cmd_stats,
+        "import": cmd_import,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }
