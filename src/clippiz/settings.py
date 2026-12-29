@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, player_state, sounds, theme, window_capture  # noqa: E402
+from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, player_state, sounds, theme, trash, window_capture  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
 
@@ -705,6 +705,23 @@ class SettingsWindow(Adw.Window):
         clear_pos_btn.connect("clicked", lambda *_: self._clear_player_positions())
         self._clear_positions_row.add_suffix(clear_pos_btn)
         storage_group.add(self._clear_positions_row)
+
+        self._trash_row = Adw.ActionRow()
+        self._trash_row.set_title("Trash")
+        self._trash_row.set_subtitle("Trash is empty")
+        trash_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        trash_buttons.set_valign(Gtk.Align.CENTER)
+        open_trash_btn = Gtk.Button(label="Open")
+        open_trash_btn.add_css_class("flat")
+        open_trash_btn.connect("clicked", lambda *_: self._open_trash_folder())
+        trash_buttons.append(open_trash_btn)
+        restore_trash_btn = Gtk.Button(label="Restore all")
+        restore_trash_btn.add_css_class("flat")
+        restore_trash_btn.connect("clicked", lambda *_: self._restore_trash_all())
+        trash_buttons.append(restore_trash_btn)
+        self._trash_row.add_suffix(trash_buttons)
+        storage_group.add(self._trash_row)
+        self._refresh_trash_row()
 
         # -- About / reset -----------------------------------------------
         about_group = Adw.PreferencesGroup()
@@ -2265,6 +2282,51 @@ class SettingsWindow(Adw.Window):
         except Exception as exc:
             self._toast(f"Could not copy: {exc}")
 
+    def _refresh_trash_row(self) -> None:
+        try:
+            entries = trash.list_trash()
+            if not entries:
+                self._trash_row.set_subtitle("Trash is empty")
+                return
+            total = sum(int(item.get("size") or 0) for item in entries)
+            noun = "clip" if len(entries) == 1 else "clips"
+            self._trash_row.set_subtitle(
+                f"{len(entries)} {noun} · {_format_bytes(total)} · restorable"
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._trash_row.set_subtitle(f"Unavailable: {exc}")
+
+    def _open_trash_folder(self) -> None:
+        try:
+            folder = trash.trash_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(folder)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open Trash folder: {exc}", 4500)
+
+    def _restore_trash_all(self) -> None:
+        entries = trash.list_trash()
+        if not entries:
+            self._toast("Trash is empty", 2500)
+            return
+        restored = 0
+        for entry in reversed(entries):
+            if trash.restore_trash_entry(str(entry.get("id") or "")) is not None:
+                restored += 1
+        self._refresh_trash_row()
+        self._refresh_library_usage()
+        self._toast(
+            f"Restored {restored} clip{'s' if restored != 1 else ''} from Trash",
+            3500,
+        )
+
     def _clear_player_positions(self) -> None:
         cleared = player_state.clear_all_positions()
         self._toast(
@@ -2315,6 +2377,7 @@ class SettingsWindow(Adw.Window):
             "Remove stale temp files, expired trash, old share conversions and orphan caches"
         )
         self._refresh_library_usage()
+        self._refresh_trash_row()
         self._toast(f"Storage cleanup finished — removed {total} stale item(s)", 4000)
 
     def _refresh_library_usage(self) -> None:

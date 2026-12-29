@@ -99,3 +99,4 @@
 97. Added `clippiz enable-hotkey [--json]` to write binds and auto-add the validated Clippiz include line to niri config.
 98. Added `clippiz theme-status [--json]` to inspect active theme folder fields, derived colors and asset paths.
 99. Added `clippiz config diff FILE [--json]` to show normalized setting differences between an exported config and the current config.
+100. Settings → Storage now has a Trash section showing clip count/size with Open folder and Restore all actions; restored the external-drop URI parser after the shared filename refactor.

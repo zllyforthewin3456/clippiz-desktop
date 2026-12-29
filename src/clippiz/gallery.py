@@ -186,6 +186,30 @@ def format_uptime(seconds: Any) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def paths_from_uri_list(payload: str) -> list[Path]:
+    """Parse local file:// URIs from a drag-and-drop text/uri-list payload."""
+    if not isinstance(payload, str) or "\x00" in payload or len(payload) > 200000:
+        return []
+    paths: list[Path] = []
+    seen: set[str] = set()
+    for raw in payload.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parsed = urllib.parse.urlparse(line)
+        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+            continue
+        decoded = urllib.parse.unquote(parsed.path)
+        if not decoded:
+            continue
+        path = Path(decoded)
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+    return paths
+
+
 def format_clip_paths(paths: list[Path | str]) -> str:
     """Return newline-separated absolute paths for clipboard copying."""
     cleaned: list[str] = []
