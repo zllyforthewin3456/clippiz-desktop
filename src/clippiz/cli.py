@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, gsr, maintenance, niri, paths, player_state, share
+from . import __version__, categories, client, config, desktop, gsr, maintenance, niri, paths, player_state, share
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 APP_NAME = "Clippiz"
@@ -596,6 +596,58 @@ def cmd_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_play_target(raw: str | None) -> Path:
+    if raw:
+        candidate = Path(str(raw)).expanduser()
+        options = [candidate]
+        if not candidate.is_absolute():
+            options.append(paths.CLIPS_DIR / candidate)
+            if candidate.parent == Path("."):
+                # Allow a bare filename from a category folder.
+                for match in paths.CLIPS_DIR.glob(f"*/{candidate.name}"):
+                    options.append(match)
+        for option in options:
+            try:
+                if option.is_file() and option.suffix.lower() in CLIP_EXTENSIONS:
+                    return option
+            except OSError:
+                continue
+        raise FileNotFoundError(f"Clip not found: {raw}")
+    clips = _list_clips()
+    if not clips:
+        raise FileNotFoundError(f"No clips in {paths.CLIPS_DIR}")
+    return clips[0]
+
+
+def cmd_play(args: argparse.Namespace) -> int:
+    try:
+        target = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    command = desktop.external_player_command(target, target.name)
+    if command is None:
+        print("No external player found (install ffplay, mpv or xdg-open)", file=sys.stderr)
+        return 1
+    try:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError as exc:
+        print(f"Could not start player: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"path": str(target), "command": command}, indent=2))
+    else:
+        print(f"Playing: {target}")
+    return 0
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
     removed_temps = maintenance.cleanup_stale_temp_files()
@@ -1068,6 +1120,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
+    p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
+    p_play.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
@@ -1095,6 +1151,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "play": cmd_play,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }

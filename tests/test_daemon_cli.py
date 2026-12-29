@@ -275,6 +275,39 @@ class DaemonCliTests(unittest.TestCase):
         missing_cat = self.run_cli("import", str(source), "--category", "Missing")
         self.assertEqual(missing_cat.returncode, 1)
 
+    def test_play_command_launches_external_player_for_latest_clip(self) -> None:
+        clips = self.root / "clips" / "Funny"
+        clips.mkdir(parents=True, exist_ok=True)
+        newer = clips / "newer.mp4"
+        older = self.root / "clips" / "older.mp4"
+        newer.write_bytes(b"new")
+        older.write_bytes(b"old")
+        os.utime(older, (time.time() - 100, time.time() - 100))
+        marker = self.root / "ffplay-args.txt"
+        ffplay = self.stub_bin / "ffplay"
+        ffplay.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$@\" > {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        ffplay.chmod(0o755)
+        res = self.run_cli("play", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["path"], str(newer))
+        self.assertIn("ffplay", payload["command"][0])
+        deadline = time.monotonic() + 3.0
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(marker.exists(), "external player was not launched")
+        self.assertIn(str(newer), marker.read_text(encoding="utf-8"))
+        by_name = self.run_cli("play", "older.mp4", "--json")
+        self.assertEqual(by_name.returncode, 0, by_name.stderr)
+        self.assertEqual(json.loads(by_name.stdout)["path"], str(older))
+        missing = self.run_cli("play", "missing.mp4")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("Clip not found", missing.stderr)
+
     def test_cleanup_command_prunes_stale_state(self) -> None:
         import sys as _sys
         from pathlib import Path as _Path
