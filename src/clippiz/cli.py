@@ -1893,7 +1893,12 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
 
     thumb_files, thumb_size = cache_summary(paths.THUMB_DIR, ".jpg")
     share_files, share_size = cache_summary(paths.CACHE_DIR / "share", ".mp4")
+    disk_usage = maintenance.disk_space()
+    free_bytes = int(disk_usage.free) if disk_usage is not None else -1
+    total_bytes = int(disk_usage.total) if disk_usage is not None else -1
     return {
+        "disk_free_bytes": free_bytes,
+        "disk_total_bytes": total_bytes,
         "root": str(paths.CLIPS_DIR),
         "total_clips": len(entries),
         "trash_clips": len(trash_entries),
@@ -1925,6 +1930,8 @@ def cmd_stats(args: argparse.Namespace) -> int:
     print(f"Library:     {stats['root']}")
     print(f"Clips:       {stats['total_clips']}")
     print(f"Total size:  {_fmt_size(int(stats['total_size']))}")
+    if stats.get("disk_free_bytes", -1) >= 0:
+        print(f"Disk free:   {_fmt_size(int(stats['disk_free_bytes']))}")
     print(f"Last 7 days: {stats['recent_7d']}")
     print(f"Favorites:   {stats['favorites']}")
     print(f"Uncategorized: {stats['uncategorized']}")

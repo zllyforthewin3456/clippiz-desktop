@@ -377,6 +377,8 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(stats["uncategorized"], 2)
         self.assertEqual(stats["categories"], {"Funny": 1})
         self.assertEqual(stats["category_sizes"], {"Funny": 30})
+        self.assertGreaterEqual(stats["disk_free_bytes"], 0)
+        self.assertGreaterEqual(stats["disk_total_bytes"], stats["disk_free_bytes"])
         self.assertIsNotNone(stats["newest_mtime"])
         thumb_dir = self.root / "cache" / "thumbs"
         thumb_dir.mkdir(parents=True, exist_ok=True)
