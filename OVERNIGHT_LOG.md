@@ -40,3 +40,4 @@
 38. The player header now has “Show clip in file manager” (FileManager1 with folder fallback) and “Copy clip path” buttons.
 39. Added `clippiz play [CLIP] [--json]` to launch a specific or newest clip through ffplay/mpv/xdg-open with filename lookup in categories.
 40. Settings → About now has an “Upgrades & changelog” viewer that displays the bundled upgrades/README.md in a scrollable, selectable dialog.
+41. Extracted clip filename validation into shared `clip_names.py` so gallery and CLI commands use identical extension/control-character rules.

@@ -34,6 +34,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trim  # noqa: E402
+from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -42,7 +43,6 @@ log = logging.getLogger("clippiz.gallery")
 # same session bus don't forward activation to each other.
 APP_ID = os.environ.get("CLIPPIZ_APP_ID") or "app.clippiz.Clippiz"
 NON_UNIQUE = bool(os.environ.get("CLIPPIZ_NON_UNIQUE"))
-CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 NO_AUTOSTART = bool(os.environ.get("CLIPPIZ_NO_AUTOSTART"))
 START_MINIMIZED = bool(os.environ.get("CLIPPIZ_START_MINIMIZED"))
 ALL_CATEGORY = "__all__"
@@ -259,63 +259,6 @@ def format_uptime(seconds: Any) -> str:
     if hours:
         return f"{hours}:{minutes:02d}:{secs:02d}"
     return f"{minutes}:{secs:02d}"
-
-
-def normalize_clip_filename(new_name: object, current_name: str) -> str:
-    """Validate a new clip filename, preserving the original extension."""
-    if not isinstance(new_name, str):
-        raise ValueError("Clip name must be text")
-    cleaned = new_name.strip()
-    if not cleaned:
-        raise ValueError("Clip name cannot be empty")
-    if len(cleaned) > 240:
-        raise ValueError("Clip name is too long")
-    if cleaned in (".", "..") or cleaned.startswith("."):
-        raise ValueError("Clip name cannot start with a dot or be . or ..")
-    if "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
-        raise ValueError("Clip name cannot contain / or \\")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
-        raise ValueError("Clip name cannot contain control characters")
-    old_suffix = Path(current_name).suffix
-    if not Path(cleaned).suffix and old_suffix:
-        cleaned += old_suffix
-    if Path(cleaned).suffix.lower() not in CLIP_EXTENSIONS:
-        raise ValueError("Clip name must end with " + ", ".join(CLIP_EXTENSIONS))
-    return cleaned
-
-
-def paths_from_uri_list(payload: str) -> list[Path]:
-    """Parse local file:// URIs from a drag-and-drop text/uri-list payload."""
-    if not isinstance(payload, str) or "\x00" in payload or len(payload) > 200000:
-        return []
-    paths: list[Path] = []
-    seen: set[str] = set()
-    for raw in payload.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        parsed = urllib.parse.urlparse(line)
-        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
-            continue
-        decoded = urllib.parse.unquote(parsed.path)
-        if not decoded:
-            continue
-        path = Path(decoded)
-        key = str(path)
-        if key not in seen:
-            seen.add(key)
-            paths.append(path)
-    return paths
-
-
-def format_clip_paths(paths: list[Path | str]) -> str:
-    """Return newline-separated absolute paths for clipboard copying."""
-    cleaned: list[str] = []
-    for raw in paths:
-        text = str(raw).strip()
-        if text and text not in cleaned:
-            cleaned.append(text)
-    return "\n".join(cleaned)
 
 
 class Clip:
