@@ -682,6 +682,18 @@ class SettingsWindow(Adw.Window):
         )
         storage_group.add(self._free_space_row)
 
+        self._storage_cleanup_row = Adw.ActionRow()
+        self._storage_cleanup_row.set_title("Clean up storage now")
+        self._storage_cleanup_row.set_subtitle(
+            "Remove stale temp files, expired trash, old share conversions and orphan caches"
+        )
+        cleanup_btn = Gtk.Button(label="Clean up")
+        cleanup_btn.set_valign(Gtk.Align.CENTER)
+        cleanup_btn.add_css_class("flat")
+        cleanup_btn.connect("clicked", lambda *_: self._run_storage_cleanup())
+        self._storage_cleanup_row.add_suffix(cleanup_btn)
+        storage_group.add(self._storage_cleanup_row)
+
         # -- About / reset -----------------------------------------------
         about_group = Adw.PreferencesGroup()
         about_group.set_title("About")
@@ -2240,6 +2252,51 @@ class SettingsWindow(Adw.Window):
             self._toast("Include line copied")
         except Exception as exc:
             self._toast(f"Could not copy: {exc}")
+
+    def _run_storage_cleanup(self) -> None:
+        self._storage_cleanup_row.set_subtitle("Cleaning up…")
+
+        def worker() -> None:
+            payload: Optional[dict] = None
+            error: Optional[str] = None
+            try:
+                payload = maintenance.safe_cleanup()
+            except Exception as exc:  # noqa: BLE001
+                error = str(exc)
+            self._post(self._storage_cleanup_done, payload, error)
+
+        threading.Thread(
+            target=worker, daemon=True, name="bm-storage-cleanup"
+        ).start()
+
+    def _storage_cleanup_done(
+        self, payload: Optional[dict], error: Optional[str]
+    ) -> None:
+        if error or payload is None:
+            self._storage_cleanup_row.set_subtitle(f"Cleanup failed: {error or 'unknown error'}")
+            self._toast(f"Storage cleanup failed: {error or 'unknown error'}", 5000)
+            return
+        total = sum(
+            len(payload.get(key) or [])
+            if isinstance(payload.get(key), list)
+            else int(payload.get(key) or 0)
+            for key in (
+                "temp_files",
+                "share_cache",
+                "category_styles",
+                "empty_categories",
+                "player_positions",
+                "favorites",
+            )
+        )
+        total += int(payload.get("trash_expired") or 0)
+        total += int(payload.get("thumbnails") or 0)
+        total += int(payload.get("duration_entries") or 0)
+        self._storage_cleanup_row.set_subtitle(
+            "Remove stale temp files, expired trash, old share conversions and orphan caches"
+        )
+        self._refresh_library_usage()
+        self._toast(f"Storage cleanup finished — removed {total} stale item(s)", 4000)
 
     def _refresh_library_usage(self) -> None:
         try:

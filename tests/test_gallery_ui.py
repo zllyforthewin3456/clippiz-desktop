@@ -512,6 +512,8 @@ def after_boot():
             fail("settings tab switcher style class missing")
         if sw._hotkey_record_btn is None or sw._enable_hotkey_btn is None:
             fail("hotkey record/auto-enable controls missing")
+        if sw._storage_cleanup_row is None:
+            fail("storage cleanup row missing")
         conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
         conflict_cfg.parent.mkdir(parents=True, exist_ok=True)
         conflict_cfg.write_text(
