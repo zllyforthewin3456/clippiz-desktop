@@ -26,3 +26,4 @@
 24. The Latest Capture stat card is now clickable and opens the newest clip in the built-in player.
 25. External video files can now be dragged from a file manager onto a category chip/section and are safely imported into that category.
 26. Added `clippiz stats [--json]` for total clip count/size, recent-7-day count, newest/oldest timestamps and category breakdown.
+27. Every config save now preserves the previous valid `config.json.bak` (mode 0600) for manual recovery if a later edit/settings bug causes trouble.

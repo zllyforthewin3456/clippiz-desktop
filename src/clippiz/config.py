@@ -821,6 +821,15 @@ def _save_config_unlocked(cfg: dict) -> dict:
     paths.ensure_dirs(tighten_runtime=False)
     cfg = normalize_config(cfg)
     path = paths.CONFIG_FILE
+    if path.is_file() and not path.is_symlink():
+        try:
+            backup = path.with_name(path.name + ".bak")
+            if backup.is_symlink():
+                backup.unlink(missing_ok=True)
+            shutil.copy2(path, backup)
+            os.chmod(backup, 0o600)
+        except OSError:
+            pass
     fd, tmp_name = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=str(paths.CONFIG_DIR))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

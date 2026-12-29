@@ -215,6 +215,24 @@ class ConfigTests(IsolatedCase):
                 os.environ["CLIPPIZ_VENDOR_PACKAGE"] = old_vendor
             importlib.reload(paths)
 
+    def test_config_save_creates_private_previous_backup(self) -> None:
+        cfg = config.load_config()
+        self.assertFalse((paths.CONFIG_DIR / "config.json.bak").exists())
+        cfg["player_volume"] = 33
+        config.save_config(cfg)
+        backup = paths.CONFIG_DIR / "config.json.bak"
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        old = json.loads(backup.read_text(encoding="utf-8"))
+        self.assertEqual(old["player_volume"], 100)
+        ctx = config.load_config()
+        ctx["player_volume"] = 44
+        config.save_config(ctx)
+        previous = json.loads(backup.read_text(encoding="utf-8"))
+        self.assertEqual(previous["player_volume"], 33)
+        paths.ensure_dirs()
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
     def test_update_config_merges_atomically(self) -> None:
         cfg = config.load_config()
         updated = config.update_config(player_volume=55, player_muted=True)
