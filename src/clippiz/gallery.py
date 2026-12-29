@@ -1239,6 +1239,8 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._texture_cache: dict[str, Gdk.Texture] = {}
         self._last_thumb_gc = 0.0
         self._last_position_prune = 0.0
+        self._clips_monitor = None
+        self._clips_monitor_source = 0
         self._clips_loaded = False
         self._last_clips_dir_sig: Any = None
         self._last_clip_marker: tuple[str, float] | None = None
@@ -1794,6 +1796,14 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._refresh_hotkey_banner()
         self._refresh_clips(force=True)
         theme.start_theme_monitor(self._on_theme_file_changed)
+        try:
+            monitor = Gio.File.new_for_path(str(paths.CLIPS_DIR)).monitor_directory(
+                Gio.FileMonitorFlags.WATCH_MOVES, None
+            )
+            monitor.connect("changed", self._on_clips_dir_changed)
+            self._clips_monitor = monitor
+        except Exception as exc:  # noqa: BLE001 - polling fallback remains
+            _log_gui(f"Clips folder monitor unavailable: {exc!r}")
         self._status_error = None
         threading.Thread(target=self._poll_loop, daemon=True, name="bm-status").start()
         return False
@@ -1820,6 +1830,18 @@ class GalleryWindow(Adw.ApplicationWindow):
                 pass
             self._duration_sort_refresh_id = 0
         self._closed = True
+        if self._clips_monitor is not None:
+            try:
+                self._clips_monitor.cancel()
+            except Exception:
+                pass
+            self._clips_monitor = None
+        if self._clips_monitor_source:
+            try:
+                GLib.source_remove(self._clips_monitor_source)
+            except Exception:
+                pass
+            self._clips_monitor_source = 0
         self._poll_wake.set()
         if self._settings_win is not None:
             try:
@@ -1833,6 +1855,19 @@ class GalleryWindow(Adw.ApplicationWindow):
                 pass
             self._player_win = None
         return False
+
+    def _on_clips_dir_changed(self, *_args: Any) -> None:
+        if self._closed:
+            return
+        if self._clips_monitor_source:
+            return
+        self._clips_monitor_source = GLib.timeout_add(120, self._refresh_from_monitor)
+
+    def _refresh_from_monitor(self) -> bool:
+        self._clips_monitor_source = 0
+        if not self._closed:
+            self._refresh_clips(force=False)
+        return GLib.SOURCE_REMOVE
 
     def _tick(self) -> bool:
         if self._closed:

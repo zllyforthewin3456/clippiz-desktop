@@ -120,3 +120,4 @@
 118. Added Ctrl+Shift+F gallery shortcut/action to favorite or unfavorite all selected clips.
 119. Added Ctrl+Shift+C to copy selected clip paths and Ctrl+O to open the clips folder from the gallery.
 120. Added `clippiz clips --paths` for clean newline-separated full paths suitable for shells and scripting.
+121. Gallery now watches the clips directory with a debounced Gio.FileMonitor for near-instant refresh of external file changes, falling back to polling if monitoring fails.
