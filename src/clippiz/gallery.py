@@ -415,6 +415,40 @@ def thumbnail_cache_path(clip: Clip) -> Path:
     return paths.THUMB_DIR / f"{digest}.jpg"
 
 
+def prune_thumbnail_cache(
+    clips: list[Clip], thumb_dir: Optional[Path] = None
+) -> list[Path]:
+    """Delete cached JPEG thumbnails that no longer match any current clip.
+
+    Symlinks, hidden in-progress temp files and non-JPEG entries are left
+    untouched. Returns the removed thumbnail paths.
+    """
+    folder = Path(thumb_dir) if thumb_dir is not None else paths.THUMB_DIR
+    try:
+        if folder.is_symlink() or not folder.is_dir():
+            return []
+        entries = list(folder.iterdir())
+    except OSError:
+        return []
+    valid = {thumbnail_cache_path(clip).name for clip in clips}
+    removed: list[Path] = []
+    for entry in entries:
+        try:
+            if entry.name.startswith("."):
+                continue
+            if entry.suffix.lower() != ".jpg":
+                continue
+            if entry.name in valid:
+                continue
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            entry.unlink()
+            removed.append(entry)
+        except OSError:
+            continue
+    return removed
+
+
 def probe_duration(path: Path) -> Optional[float]:
     """Return media duration in seconds via ffprobe, or None."""
     ffprobe = shutil.which("ffprobe")
@@ -1371,6 +1405,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._duration_save_id = 0
         self._duration_sort_refresh_id = 0
         self._texture_cache: dict[str, Gdk.Texture] = {}
+        self._last_thumb_gc = 0.0
         self._clips_loaded = False
         self._last_clips_dir_sig: Any = None
         self._last_clip_marker: tuple[str, float] | None = None
@@ -2150,6 +2185,11 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._category_meta = categories.load_category_meta()
             self._last_clips_dir_sig = self._clips_directory_signature()
             self._clips_loaded = True
+            now_mono = time.monotonic()
+            if now_mono - self._last_thumb_gc >= 60.0:
+                self._last_thumb_gc = now_mono
+                for stale_thumb in prune_thumbnail_cache(all_clips):
+                    self._texture_cache.pop(str(stale_thumb), None)
         existing_fav_keys = {favorites.clip_key(c.path) for c in all_clips}
         pruned_favs = self._favorites & existing_fav_keys
         if pruned_favs != self._favorites:

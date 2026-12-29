@@ -264,6 +264,35 @@ class GalleryNonGuiTests(unittest.TestCase):
         path.write_text("{broken", encoding="utf-8")
         self.assertEqual(gallery.load_duration_cache(), {})
 
+    def test_prune_thumbnail_cache_removes_only_orphans(self) -> None:
+        clip = paths.CLIPS_DIR / "one.mp4"
+        clip.write_bytes(b"x" * 10)
+        clips = gallery.scan_clips()
+        self.assertEqual(len(clips), 1)
+        thumb_dir = self.root / "thumbs-gc"
+        thumb_dir.mkdir()
+        valid = gallery.thumbnail_cache_path(clips[0])
+        valid_path = thumb_dir / valid.name
+        valid_path.write_bytes(b"valid")
+        orphan = thumb_dir / "orphan.jpg"
+        orphan.write_bytes(b"orphan")
+        hidden_tmp = thumb_dir / ".partial.jpg"
+        hidden_tmp.write_bytes(b"partial")
+        other = thumb_dir / "note.txt"
+        other.write_text("keep", encoding="utf-8")
+        outside = self.root / "outside.jpg"
+        outside.write_bytes(b"outside")
+        link = thumb_dir / "link.jpg"
+        link.symlink_to(outside)
+        removed = gallery.prune_thumbnail_cache(clips, thumb_dir)
+        self.assertEqual(removed, [orphan])
+        self.assertFalse(orphan.exists())
+        self.assertTrue(valid_path.exists())
+        self.assertTrue(hidden_tmp.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(outside.exists())
+
     def test_probe_duration_and_thumbnail(self) -> None:
         if not make_test_clip(paths.CLIPS_DIR / "sample.mp4"):
             self.skipTest("ffmpeg/libx264 not available")
