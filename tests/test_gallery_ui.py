@@ -415,11 +415,13 @@ def after_boot():
             fail("batch favorite did not favorite the selected clip")
         if "Unfavorite" not in win._fav_sel_btn.get_label():
             fail("batch favorite button did not switch to Unfavorite")
-        first_card = next(iter(win._cards_by_key.values()))
         win._toggle_selected_favorites()
         if win._is_favorite(win._clips[0]):
             fail("batch unfavorite did not remove the star")
-        first_card = next(iter(win._cards_by_key.values()))
+        if next(iter(win._cards_by_key.values())) is not first_card:
+            fail("favorite toggle should not rebuild the whole card grid")
+        if first_card.star_btn.get_label() != "☆":
+            fail("in-place favorite update did not reset star label")
         win._copy_selected_paths()
         win._clear_selection()
         if win._selected_paths or first_card.select_check.get_active():

@@ -2395,7 +2395,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._toast(
             "Added to favorites" if favorite else "Removed from favorites", 2000
         )
-        self._refresh_clips(force=True)
+        if self._active_category == FAVORITES_CATEGORY:
+            self._refresh_clips(force=True)
+        else:
+            self._rebuild_category_bar()
+            self._sync_favorite_cards()
+            self._update_selection_ui()
 
     def _copy_selected_paths(self) -> None:
         clips = self._selected_clips()
@@ -2445,7 +2450,27 @@ class GalleryWindow(Adw.ApplicationWindow):
                 f"Selected {noun} already {'favorites' if desired else 'not favorites'}",
                 2200,
             )
-        self._refresh_clips(force=True)
+        if self._active_category == FAVORITES_CATEGORY:
+            self._refresh_clips(force=True)
+        else:
+            self._rebuild_category_bar()
+            self._sync_favorite_cards()
+            self._update_selection_ui()
+
+    def _sync_favorite_cards(self) -> None:
+        """Update star buttons in place without rebuilding the whole grid."""
+        for card in self._cards_by_key.values():
+            favorite = self._is_favorite(card.clip)
+            card.star_btn.set_label("★" if favorite else "☆")
+            card.star_btn.set_tooltip_text(
+                "Remove from favorites" if favorite else "Add to favorites"
+            )
+            if favorite:
+                card.star_btn.add_css_class("favorite-star")
+                card.star_btn.remove_css_class("favorite-star-off")
+            else:
+                card.star_btn.remove_css_class("favorite-star")
+                card.star_btn.add_css_class("favorite-star-off")
 
     def _remap_favorite_key(self, old_key: str, new_key: str) -> None:
         if old_key == new_key or old_key not in self._favorites:
