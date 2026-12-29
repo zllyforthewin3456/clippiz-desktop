@@ -41,6 +41,101 @@ def render_binds(hotkey: str) -> str:
     )
 
 
+_BIND_NODE_RE = re.compile(r"^([A-Za-z0-9_+\-]+)\s*\{")
+
+
+def _binding_keys(text: str) -> list[str]:
+    """Return binding key combinations found inside ``binds { ... }`` blocks."""
+    cleaned = _strip_kdl_comments(text)
+    stack: list[str] = []
+    keys: list[str] = []
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if stack and stack[-1] == "binds":
+            match = _BIND_NODE_RE.match(line)
+            if match:
+                keys.append(match.group(1).casefold())
+        in_str = False
+        escaped = False
+        for index, ch in enumerate(line):
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+                continue
+            if ch == "{":
+                header = line[:index].strip()
+                name = header.split()[-1] if header else ""
+                stack.append(name)
+            elif ch == "}":
+                if stack:
+                    stack.pop()
+    return keys
+
+
+def _iter_niri_config_files(niri_cfg: Path | None = None) -> list[Path]:
+    start = niri_cfg if niri_cfg is not None else paths.user_niri_config_file()
+    if not start.exists():
+        return []
+    visited: set[Path] = set()
+    files: list[Path] = []
+    stack: list[Path] = [start]
+    while stack:
+        path = stack.pop()
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in visited:
+            continue
+        visited.add(resolved)
+        if len(visited) > 200:
+            break
+        if not resolved.is_file():
+            continue
+        try:
+            text = resolved.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files.append(resolved)
+        for raw in _include_paths(text):
+            candidate = Path(raw).expanduser()
+            if not candidate.is_absolute():
+                candidate = resolved.parent / candidate
+            stack.append(candidate)
+    return files
+
+
+def find_hotkey_conflicts(
+    hotkey: str, niri_cfg: Path | None = None
+) -> list[Path]:
+    """Return active niri config files that already bind *hotkey*."""
+    canonical = config.validate_hotkey(hotkey).casefold()
+    try:
+        own_binds = paths.NIRI_BINDS_FILE.resolve()
+    except OSError:
+        own_binds = paths.NIRI_BINDS_FILE
+    conflicts: list[Path] = []
+    for path in _iter_niri_config_files(niri_cfg):
+        if path == own_binds:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if canonical in set(_binding_keys(text)):
+            conflicts.append(path)
+    return conflicts
+
+
 def validate_hotkey_with_niri(hotkey: str, timeout: float = 5.0) -> str | None:
     """Validate a hotkey with niri's parser, returning an error or ``None``.
 
@@ -56,6 +151,12 @@ def validate_hotkey_with_niri(hotkey: str, timeout: float = 5.0) -> str | None:
         content = render_binds(hotkey)
     except ValueError as exc:
         return str(exc)
+    conflicts = find_hotkey_conflicts(hotkey)
+    if conflicts:
+        where = ", ".join(str(path) for path in conflicts[:3])
+        if len(conflicts) > 3:
+            where += f" (+{len(conflicts) - 3} more)"
+        return f"Hotkey {hotkey} is already bound in niri config: {where}"
     niri_bin = shutil.which("niri")
     if not niri_bin:
         return None

@@ -16,3 +16,4 @@
 14. Daemon housekeeping now prunes old/extra converted MP4 files from the share clipboard cache to keep cache storage bounded.
 15. App profile rows now have a Duplicate action that inserts a uniquely named editable copy next to the original.
 16. Single and batch favorite toggles now update star buttons and counts in place instead of rebuilding every clip card, avoiding grid flicker and large-library lag.
+17. Hotkey validation now detects active bindings already used elsewhere in the user's niri config (including included files) and rejects conflicts with the offending file path.

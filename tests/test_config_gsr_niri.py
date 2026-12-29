@@ -598,6 +598,36 @@ class NiriTests(IsolatedCase):
         self.assertEqual(len(seen), 1)
         self.assertFalse(seen[0].exists())
 
+    def test_hotkey_conflicts_detected_across_niri_includes(self) -> None:
+        niri.write_binds("Ctrl+Alt+F9")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        included = niri_dir / "dms-binds.kdl"
+        included.write_text(
+            "binds {\n"
+            "    Mod+Shift+S { spawn \"foo\"; }\n"
+            "    // Mod+Alt+X { spawn \"commented\"; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cfg = niri_dir / "config.kdl"
+        cfg.write_text(
+            "input { }\n"
+            + niri.include_line() + "\n"
+            + 'include optional=true "dms-binds.kdl"\n'
+            + "binds {\n    Mod+Alt+X { spawn \"ignored-comment\"; }\n}\n",
+            encoding="utf-8",
+        )
+        conflicts = niri.find_hotkey_conflicts("Mod+Shift+S")
+        self.assertEqual(conflicts, [included.resolve()])
+        self.assertEqual(niri.find_hotkey_conflicts("Mod+Alt+X"), [cfg.resolve()])
+        self.assertEqual(niri.find_hotkey_conflicts("Ctrl+Alt+F9"), [])
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            error = niri.validate_hotkey_with_niri("Mod+Shift+S")
+        self.assertIsNotNone(error)
+        self.assertIn("already bound", error)
+        self.assertIn(str(included.resolve()), error)
+
     def test_validate_hotkey_with_niri_falls_back_when_missing(self) -> None:
         with (
             patch("clippiz.niri.shutil.which", return_value=None),
