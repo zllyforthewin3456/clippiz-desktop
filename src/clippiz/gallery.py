@@ -1406,6 +1406,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._duration_sort_refresh_id = 0
         self._texture_cache: dict[str, Gdk.Texture] = {}
         self._last_thumb_gc = 0.0
+        self._last_position_prune = 0.0
         self._clips_loaded = False
         self._last_clips_dir_sig: Any = None
         self._last_clip_marker: tuple[str, float] | None = None
@@ -2190,6 +2191,14 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._last_thumb_gc = now_mono
                 for stale_thumb in prune_thumbnail_cache(all_clips):
                     self._texture_cache.pop(str(stale_thumb), None)
+            if now_mono - self._last_position_prune >= 300.0:
+                self._last_position_prune = now_mono
+                try:
+                    player_state.prune_missing_positions(
+                        [clip.path for clip in all_clips]
+                    )
+                except Exception as exc:  # noqa: BLE001 - cleanup is best effort
+                    _log_gui(f"Could not prune player positions: {exc!r}")
         existing_fav_keys = {favorites.clip_key(c.path) for c in all_clips}
         pruned_favs = self._favorites & existing_fav_keys
         if pruned_favs != self._favorites:

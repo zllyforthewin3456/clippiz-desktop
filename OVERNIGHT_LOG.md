@@ -11,3 +11,4 @@
 9. Added a “Copy paths” batch action that copies newline-separated absolute clip paths for all selected clips.
 10. Added Ctrl+A select-all-visible and Ctrl+Shift+A clear-selection shortcuts, while preserving normal Ctrl+A text selection in the search box.
 11. Gallery now garbage-collects orphaned thumbnail cache files for deleted/renamed/modified clips while skipping symlinks and in-progress temp files.
+12. Stale player resume positions for deleted/moved-away clips are pruned periodically during gallery scans, preventing unbounded state growth.

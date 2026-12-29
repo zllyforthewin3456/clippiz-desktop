@@ -234,6 +234,28 @@ def get_position(clip_path: Any) -> float:
     return load_positions().get(clip_key(clip_path), 0.0)
 
 
+def prune_missing_positions(valid_paths: Any) -> list[str]:
+    """Remove stored positions whose clip files no longer exist.
+
+    *valid_paths* is an iterable of current clip paths (normally from the
+    gallery scan). Returns the removed keys.
+    """
+    valid = {clip_key(path) for path in valid_paths}
+    with _lock:
+        positions = _read_positions_unlocked()
+        stale = [key for key in positions if key not in valid]
+        if not stale:
+            return []
+        for key in stale:
+            positions.pop(key, None)
+        try:
+            _write_positions_unlocked(positions)
+        except OSError as exc:
+            log.warning("Could not prune player positions: %s", exc)
+            return []
+    return stale
+
+
 def resume_position_for(clip_path: Any, duration: Any) -> float:
     """Return the saved position if resuming makes sense for this clip."""
     return resume_position(get_position(clip_path), duration)

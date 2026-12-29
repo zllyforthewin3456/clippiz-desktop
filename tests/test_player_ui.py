@@ -217,6 +217,20 @@ class PlayerProbeTests(unittest.TestCase):
             self.assertTrue(player_state.clear_position(moved))
             self.assertEqual(player_state.get_position(moved), 0.0)
 
+    def test_prune_missing_resume_positions(self) -> None:
+        from clippiz import player_state
+
+        config_dir = self.root / "prune-config"
+        keep = config_dir / "clips" / "keep.mp4"
+        gone = config_dir / "clips" / "gone.mp4"
+        with mock.patch.object(player_state.paths, "CONFIG_DIR", config_dir):
+            self.assertTrue(player_state.save_position(keep, 5.0))
+            self.assertTrue(player_state.save_position(gone, 7.0))
+            removed = player_state.prune_missing_positions([keep])
+            self.assertEqual(removed, [str(gone)])
+            self.assertEqual(player_state.load_positions(), {str(keep): 5.0})
+            self.assertEqual(player_state.prune_missing_positions([keep]), [])
+
     def test_resume_position_thresholds(self) -> None:
         from clippiz import player_state
 
