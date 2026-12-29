@@ -496,6 +496,19 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertTrue(renamed.exists())
 
+    def test_share_command_returns_mp4_path(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        clip.write_bytes(b"mp4")
+        res = self.run_cli("share", str(clip), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["path"], str(clip))
+        self.assertIs(payload["converted"], False)
+        missing = self.run_cli("share", "missing.mp4")
+        self.assertEqual(missing.returncode, 1)
+
     def test_duplicate_command_copies_without_overwrite(self) -> None:
         clips = self.root / "clips"
         clips.mkdir(parents=True, exist_ok=True)

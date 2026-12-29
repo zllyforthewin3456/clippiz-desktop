@@ -67,3 +67,4 @@
 65. Added a safe hidden `.trash` store module with atomic manifest, collision-safe move, listing, restore-to-original-path and empty operations.
 66. Added `clippiz trash` subcommands (`list`, `restore ID`, `empty --yes`) with JSON output for the reversible trash store.
 67. Gallery single/batch delete now moves clips into the hidden reversible Trash store instead of permanently unlinking files.
+68. Added `clippiz share CLIP [--json]` to prepare MP4 clips for clipboard/chat sharing and convert non-MP4 clips via the share cache.

@@ -1089,6 +1089,33 @@ def cmd_restore_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_share(args: argparse.Namespace) -> int:
+    try:
+        source = _resolve_play_target(getattr(args, "clip", None))
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
+        prepared = share.prepare_mp4_for_paste(source)
+    except share.ShareError as exc:
+        print(f"Could not prepare clip for sharing: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "source": str(source),
+                    "path": str(prepared),
+                    "converted": prepared != source,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(str(prepared))
+    return 0
+
+
 def cmd_trash(args: argparse.Namespace) -> int:
     action = getattr(args, "trash_action", None) or "list"
     as_json = bool(getattr(args, "json", False))
@@ -1675,6 +1702,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_share = sub.add_parser("share", help="prepare a clip as shareable MP4")
+    p_share.add_argument("clip", help="clip path or filename")
+    p_share.add_argument("--json", action="store_true", help="print JSON")
+
     p_trash = sub.add_parser("trash", help="list/restore/empty the clip trash")
     trash_sub = p_trash.add_subparsers(dest="trash_action")
     t_list = trash_sub.add_parser("list", help="list trashed clips")
@@ -1801,6 +1832,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "share": cmd_share,
         "trash": cmd_trash,
         "restore-config": cmd_restore_config,
         "config": cmd_config,
