@@ -1391,7 +1391,7 @@ def cmd_retention(args: argparse.Namespace) -> int:
 
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
-    payload = maintenance.safe_cleanup()
+    payload = maintenance.safe_cleanup(trash_days=float(getattr(args, "trash_days", 30.0)))
     if getattr(args, "json", False):
         print(json.dumps(payload, indent=2))
         return 0
@@ -1944,6 +1944,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
+    p_cleanup.add_argument(
+        "--trash-days",
+        type=float,
+        default=30.0,
+        metavar="DAYS",
+        help="expire trash entries older than N days (default 30)",
+    )
 
     p_retention = sub.add_parser("retention", help="preview or apply clip retention rules")
     p_retention.add_argument("--apply", action="store_true", help="actually delete matching clips")
