@@ -497,15 +497,26 @@ class DaemonCliTests(unittest.TestCase):
             self.skipTest("ffmpeg/libx264 not available")
         old_path = self.env.get("PATH", "")
         self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        out_dir = self.root / "stills"
+        out_dir.mkdir()
         try:
-            res = self.run_cli("frame", str(clip), "0.2", "--json")
+            res = self.run_cli("frame", str(clip), "0.2", "--output-dir", str(out_dir), "--json")
         finally:
             self.env["PATH"] = old_path
         self.assertEqual(res.returncode, 0, res.stderr)
         frame_path = Path(json.loads(res.stdout)["frame"])
+        self.assertEqual(frame_path.parent, out_dir)
         self.assertTrue(frame_path.is_file())
         self.assertEqual(frame_path.suffix, ".jpg")
         self.assertTrue(frame_path.read_bytes().startswith(b"\xff\xd8"))
+        link_dir = self.root / "linked-stills"
+        link_dir.symlink_to(out_dir, target_is_directory=True)
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            bad_dir = self.run_cli("frame", str(clip), "0.2", "--output-dir", str(link_dir))
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(bad_dir.returncode, 1)
         bad = self.run_cli("frame", str(clip), "-1")
         self.assertEqual(bad.returncode, 1)
         self.assertIn("non-negative", bad.stderr)

@@ -1044,7 +1044,11 @@ def cmd_frame(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     try:
-        result = frame.extract_frame(source, float(args.position))
+        result = frame.extract_frame(
+            source,
+            float(args.position),
+            output_dir=getattr(args, "output_dir", None),
+        )
     except (ValueError, frame.FrameError) as exc:
         print(f"Could not save frame: {exc}", file=sys.stderr)
         return 1
@@ -2087,6 +2091,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_frame = sub.add_parser("frame", help="extract a JPEG frame from a clip")
     p_frame.add_argument("clip", help="clip path or filename")
     p_frame.add_argument("position", type=float, nargs="?", default=0.0, help="seconds")
+    p_frame.add_argument("--output-dir", default=None, help="destination folder (default: beside clip)")
     p_frame.add_argument("--json", action="store_true", help="print JSON")
 
     p_trim = sub.add_parser("trim", help="trim a clip to a new MP4")

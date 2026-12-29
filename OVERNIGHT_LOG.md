@@ -89,3 +89,4 @@
 87. `clippiz stats` now reports trash count/size plus thumbnail and share-cache file counts and storage usage.
 88. Added `clippiz cleanup --trash-days DAYS` to control how aggressively expired trash entries are pruned.
 89. CLI category rename/delete now remaps favorite markers and saved player resume positions along with moved clips.
+90. `clippiz frame` now accepts `--output-dir DIR` (with symlink validation) for extracting stills outside the clip folder.
