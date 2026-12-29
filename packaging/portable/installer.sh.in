@@ -351,7 +351,7 @@ echo "Run: $INSTALL_DIR/clippiz"
 echo "Or launch \"Clippiz\" from your application menu."
 echo "Opening Clippiz does not start recording; click Start capture, then"
 echo "choose a monitor or window in the screen picker."
-echo "To enable the niri hotkey, copy the line from:"
-echo "  $INSTALL_DIR/clippiz include-line"
+echo "Hotkey: open Settings → Hotkey, click Record…, and Apply — Clippiz enables it in niri automatically."
+echo "Manual include line (only if needed): $INSTALL_DIR/clippiz include-line"
 exit 0
 __CLIPPIZ_PAYLOAD_BELOW__

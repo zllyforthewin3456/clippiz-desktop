@@ -49,6 +49,8 @@ class SettingsWindow(Adw.Window):
         self._custom_sound_file = ""
         self._kms_granting = False
         self._kms_last_error = ""
+        self._hotkey_enabling = False
+        self._hotkey_dialog: Optional[Adw.Window] = None
         self._profiles: list[dict] = []
         self._profile_widgets: list[Gtk.Widget] = []
         self._profile_dialog: Optional[Adw.Window] = None
@@ -433,13 +435,24 @@ class SettingsWindow(Adw.Window):
         hotkey_group = Adw.PreferencesGroup()
         hotkey_group.set_title("Hotkey")
         hotkey_group.set_description(
-            "Changing the hotkey rewrites the app's niri binds file; niri reloads "
-            "it automatically once the include line is present in your niri config."
+            "Click Record and press your shortcut — no niri config editing "
+            "needed. Clippiz writes the binding and enables its include line "
+            "automatically when you click Apply."
         )
         self._hotkey_row = Adw.EntryRow()
-        self._hotkey_row.set_title("Save clip hotkey (niri syntax)")
+        self._hotkey_row.set_title("Save clip shortcut")
         self._hotkey_row.set_show_apply_button(False)
         self._hotkey_row.connect("notify::text", self._on_hotkey_changed)
+        self._hotkey_record_btn = Gtk.Button(label="Record…")
+        self._hotkey_record_btn.set_valign(Gtk.Align.CENTER)
+        self._hotkey_record_btn.add_css_class("flat")
+        self._hotkey_record_btn.set_tooltip_text(
+            "Press the keys you want to use for saving a clip"
+        )
+        self._hotkey_record_btn.connect(
+            "clicked", lambda *_: self._open_hotkey_recorder()
+        )
+        self._hotkey_row.add_suffix(self._hotkey_record_btn)
         hotkey_group.add(self._hotkey_row)
 
         self._hotkey_status_label = Gtk.Label(label="")
@@ -457,16 +470,28 @@ class SettingsWindow(Adw.Window):
         hotkey_group.add(status_row)
 
         include_row = Adw.ActionRow()
-        include_row.set_title("niri include line")
+        include_row.set_title("Automatic niri setup")
         include_row.set_subtitle(niri.include_line())
         include_row.set_subtitle_selectable(True)
         include_row.set_tooltip_text(niri.include_line())
+        include_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        include_buttons.set_valign(Gtk.Align.CENTER)
+        self._enable_hotkey_btn = Gtk.Button(label="Enable automatically")
+        self._enable_hotkey_btn.add_css_class("flat")
+        self._enable_hotkey_btn.set_tooltip_text(
+            "Safely add Clippiz's include line to ~/.config/niri/config.kdl"
+        )
+        self._enable_hotkey_btn.connect(
+            "clicked", lambda *_: self._on_enable_niri_hotkey()
+        )
+        include_buttons.append(self._enable_hotkey_btn)
         copy_btn = Gtk.Button(label="Copy")
         copy_btn.set_valign(Gtk.Align.CENTER)
         copy_btn.add_css_class("flat")
         copy_btn.set_tooltip_text("Copy the include line to the clipboard")
         copy_btn.connect("clicked", lambda *_: self._on_copy_include())
-        include_row.add_suffix(copy_btn)
+        include_buttons.append(copy_btn)
+        include_row.add_suffix(include_buttons)
         hotkey_group.add(include_row)
 
         binds_row = Adw.ActionRow()
@@ -1897,14 +1922,15 @@ class SettingsWindow(Adw.Window):
         return True
 
     def _hotkey_status_text(self) -> str:
+        hotkey = self._hotkey_row.get_text().strip() or "—"
         if self._niri_connected:
             return (
-                "Hotkey setup complete: niri includes the generated binds file. "
-                "Changing the hotkey updates it live."
+                f"Active in niri — press {hotkey} to save a clip. "
+                "Changing the shortcut updates it live."
             )
         return (
-            "Not active in niri yet: add the include line below to "
-            "~/.config/niri/config.kdl once (niri reloads automatically)."
+            "Not active in niri yet — click Enable automatically (or Apply) "
+            "and Clippiz will add its include line safely. No manual config edit."
         )
 
     def _update_niri_status(self) -> None:
@@ -1916,6 +1942,151 @@ class SettingsWindow(Adw.Window):
         if self._hotkey_row.has_css_class("error"):
             return
         self._hotkey_status_label.set_label(self._hotkey_status_text())
+        if hasattr(self, "_enable_hotkey_btn"):
+            self._enable_hotkey_btn.set_visible(not self._niri_connected)
+            self._enable_hotkey_btn.set_sensitive(
+                not self._hotkey_enabling and not self._applying
+            )
+
+    def _on_enable_niri_hotkey(self) -> None:
+        if self._hotkey_enabling:
+            return
+        text = self._hotkey_row.get_text().strip()
+        try:
+            hotkey = config.validate_hotkey(text)
+        except ValueError as exc:
+            self._toast(str(exc), 4500)
+            return
+        self._hotkey_enabling = True
+        self._update_niri_status()
+        self._toast("Enabling hotkey in niri…", 2500)
+
+        def worker() -> None:
+            try:
+                niri.write_binds(hotkey)
+                ok, message = niri.ensure_include()
+            except Exception as exc:  # noqa: BLE001
+                ok, message = False, str(exc)
+            self._post(self._enable_hotkey_done, ok, message)
+
+        threading.Thread(
+            target=worker, daemon=True, name="bm-enable-hotkey"
+        ).start()
+
+    def _enable_hotkey_done(self, ok: bool, message: str) -> None:
+        self._hotkey_enabling = False
+        self._update_niri_status()
+        self._toast(message, 4500 if ok else 7000)
+
+    def _open_hotkey_recorder(self) -> None:
+        if self._hotkey_dialog is not None:
+            try:
+                self._hotkey_dialog.present()
+                return
+            except Exception:
+                self._hotkey_dialog = None
+        dialog = Adw.Window()
+        dialog.set_title("Record save shortcut")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(440, 250)
+        dialog.set_resizable(False)
+        header = Adw.HeaderBar()
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel_btn)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.set_halign(Gtk.Align.CENTER)
+        body.set_valign(Gtk.Align.CENTER)
+        body.set_hexpand(True)
+        body.set_vexpand(True)
+        body.set_margin_top(24)
+        body.set_margin_bottom(24)
+        body.set_margin_start(24)
+        body.set_margin_end(24)
+        key_icon = Gtk.Image.new_from_icon_name("input-keyboard-symbolic")
+        key_icon.set_pixel_size(42)
+        body.append(key_icon)
+        title = Gtk.Label(label="Press your shortcut now")
+        title.add_css_class("title-2")
+        body.append(title)
+        hint = Gtk.Label(
+            label=(
+                "Include at least one modifier (Mod, Ctrl, Alt or Shift) plus a key. "
+                "F1–F12 and Print also work alone. Press Esc to cancel."
+            )
+        )
+        hint.set_wrap(True)
+        hint.set_justify(Gtk.Justification.CENTER)
+        hint.add_css_class("dim")
+        body.append(hint)
+        preview = Gtk.Label(label="")
+        preview.add_css_class("pill")
+        preview.set_margin_top(4)
+        body.append(preview)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(body)
+        dialog.set_content(toolbar)
+
+        modifier_keys = {
+            "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
+            "Meta_L", "Meta_R", "Super_L", "Super_R", "Hyper_L", "Hyper_R",
+            "Caps_Lock", "Num_Lock", "ISO_Level3_Shift", "ISO_Level5_Shift",
+        }
+        gdk = Gdk
+        mod_type = gdk.ModifierType
+
+        def on_key(_controller: Any, keyval: int, _keycode: int, state: Any) -> bool:
+            key_name = gdk.keyval_name(keyval) or ""
+            if key_name == "Escape":
+                dialog.close()
+                return True
+            if not key_name or key_name in modifier_keys:
+                return True
+            ctrl = bool(state & mod_type.CONTROL_MASK)
+            alt = bool(state & mod_type.ALT_MASK)
+            shift = bool(state & mod_type.SHIFT_MASK)
+            super_key = bool(
+                state & (mod_type.SUPER_MASK | mod_type.META_MASK)
+            )
+            try:
+                candidate = config.hotkey_from_key_event(
+                    key_name,
+                    ctrl=ctrl,
+                    alt=alt,
+                    shift=shift,
+                    super_key=super_key,
+                )
+            except ValueError as exc:
+                preview.set_label(str(exc))
+                return True
+            preview.set_label(candidate)
+            self._hotkey_row.set_text(candidate)
+            self._validate_hotkey_field()
+            dialog.close()
+            self._toast(
+                f"Shortcut set to {candidate} — click Apply to save it", 4500
+            )
+            return True
+
+        controller = Gtk.EventControllerKey()
+        controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        controller.connect("key-pressed", on_key)
+        dialog.add_controller(controller)
+        self._hotkey_dialog = dialog
+
+        def on_close(*_args: Any) -> bool:
+            if self._hotkey_dialog is dialog:
+                self._hotkey_dialog = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        dialog.present()
+        try:
+            dialog.grab_focus()
+        except Exception:
+            pass
 
     def _on_copy_include(self) -> None:
         line = niri.include_line()
@@ -1995,6 +2166,7 @@ class SettingsWindow(Adw.Window):
         def worker() -> None:
             saved: Optional[dict] = None
             info_msg: Optional[str] = None
+            warn_msg: Optional[str] = None
             err_msg: Optional[str] = None
             try:
                 hotkey_error = niri.validate_hotkey_with_niri(new_cfg["hotkey"])
@@ -2027,6 +2199,16 @@ class SettingsWindow(Adw.Window):
                 return
             try:
                 niri.write_binds(saved["hotkey"])
+                if (
+                    not niri.is_connected()
+                    and paths.user_niri_config_file().exists()
+                ):
+                    inc_ok, inc_msg = niri.ensure_include()
+                    if not inc_ok:
+                        warn_msg = (
+                            "niri hotkey include could not be added automatically: "
+                            f"{inc_msg}"
+                        )
             except Exception as exc:  # noqa: BLE001
                 err_msg = f"Settings saved, but the niri binds file could not be written: {exc}"
 
@@ -2059,6 +2241,8 @@ class SettingsWindow(Adw.Window):
                     "Settings saved. Capture service is not running; "
                     "start capture to apply."
                 )
+            if warn_msg:
+                info_msg = f"{info_msg} {warn_msg}" if info_msg else warn_msg
             self._post(self._apply_done, saved, info_msg, err_msg)
 
         threading.Thread(target=worker, daemon=True, name="bm-settings-apply").start()

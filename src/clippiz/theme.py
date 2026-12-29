@@ -494,6 +494,23 @@ window.app-window button.suggested-action:disabled {{
     border-color: {border};
     box-shadow: 0 5px 18px {tc.rgba(bg_dark, 0.72)};
 }}
+.stat-card {{
+    background-image: linear-gradient(180deg, {surface_alt} 0%, {surface} 100%);
+    border-color: {border};
+}}
+.stat-caption {{
+    color: {accent_bright};
+}}
+.stat-value {{
+    color: {text};
+}}
+.stat-detail {{
+    color: {muted};
+}}
+.clip-card-recent {{
+    border-color: {tc.rgba('#2ec27e', 0.62)};
+    box-shadow: 0 0 0 1px {tc.rgba('#2ec27e', 0.16)}, 0 10px 28px {tc.rgba('#081e17', 0.48)};
+}}
 .clip-card:hover {{
     border-color: {tc.rgba(accent_bright, 0.76)};
     box-shadow: 0 14px 32px {tc.rgba(bg_dark, 0.78)}, 0 0 0 1px {tc.rgba(accent_bright, 0.16)};

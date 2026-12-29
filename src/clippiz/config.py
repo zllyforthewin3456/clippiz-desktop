@@ -291,6 +291,61 @@ def validate_hotkey(value: object) -> str:
     return hotkey
 
 
+def hotkey_from_key_event(
+    key_name: str,
+    *,
+    ctrl: bool = False,
+    alt: bool = False,
+    shift: bool = False,
+    super_key: bool = False,
+) -> str:
+    """Build a niri-style shortcut string from a captured key event.
+
+    Accepts the key name reported by Gdk.keyval_name() and modifier flags.
+    Super is mapped to niri's portable ``Mod`` prefix. At least one modifier
+    is required except for function keys and Print.
+    """
+    raw = str(key_name or "").strip()
+    if not raw:
+        raise ValueError("Unsupported key")
+    aliases = {
+        "space": "Space",
+        "Return": "Return",
+        "BackSpace": "BackSpace",
+        "Delete": "Delete",
+        "Insert": "Insert",
+        "Home": "Home",
+        "End": "End",
+        "Page_Up": "Page_Up",
+        "Page_Down": "Page_Down",
+        "Print": "Print",
+        "Tab": "Tab",
+        "Escape": "Escape",
+    }
+    if raw in aliases:
+        key = aliases[raw]
+    elif len(raw) == 1:
+        key = raw.upper() if raw.isalpha() else raw
+    else:
+        key = raw
+    mods: list[str] = []
+    if super_key:
+        mods.append("Mod")
+    if ctrl:
+        mods.append("Ctrl")
+    if alt:
+        mods.append("Alt")
+    if shift:
+        mods.append("Shift")
+    standalone = key in ("Print",) or bool(re.fullmatch(r"F([1-9]|1[0-2])", key))
+    if not mods and not standalone:
+        raise ValueError("Add a modifier such as Mod, Ctrl, Alt or Shift")
+    try:
+        return validate_hotkey("+".join([*mods, key]))
+    except ValueError as exc:
+        raise ValueError(f"Unsupported shortcut key: {key}") from exc
+
+
 def _int_in(value: object, low: int, high: int, default: int) -> int:
     try:
         if isinstance(value, bool):

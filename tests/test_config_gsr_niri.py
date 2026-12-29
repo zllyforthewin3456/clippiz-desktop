@@ -325,6 +325,28 @@ class ConfigTests(IsolatedCase):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 config.validate_hotkey(bad)
 
+    def test_hotkey_from_key_event_formats_shortcuts(self) -> None:
+        self.assertEqual(
+            config.hotkey_from_key_event("s", super_key=True, shift=True),
+            "Mod+Shift+S",
+        )
+        self.assertEqual(
+            config.hotkey_from_key_event("F10", ctrl=True, alt=True),
+            "Ctrl+Alt+F10",
+        )
+        self.assertEqual(config.hotkey_from_key_event("Print"), "Print")
+        self.assertEqual(
+            config.hotkey_from_key_event("space", alt=True),
+            "Alt+Space",
+        )
+        self.assertEqual(
+            config.hotkey_from_key_event("Print", shift=True), "Shift+Print"
+        )
+        with self.assertRaises(ValueError):
+            config.hotkey_from_key_event("s")
+        with self.assertRaises(ValueError):
+            config.hotkey_from_key_event("F13")
+
     def test_audio_device_config_validation(self) -> None:
         cfg = config.normalize_config(
             {
@@ -503,6 +525,53 @@ class NiriTests(IsolatedCase):
         self.assertTrue(status["connected"])
         self.assertEqual(status["binds_file"], str(paths.NIRI_BINDS_FILE))
         self.assertEqual(status["include_line"], f'include optional=true "{paths.NIRI_BINDS_FILE}"')
+
+    def test_ensure_include_adds_line_backs_up_and_is_idempotent(self) -> None:
+        niri.write_binds("Mod+Shift+S")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        config_file = niri_dir / "config.kdl"
+        original = "input {\n    mod-key Super\n}\n"
+        config_file.write_text(original, encoding="utf-8")
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok, message = niri.ensure_include()
+        self.assertTrue(ok, message)
+        self.assertTrue(niri.is_connected())
+        updated = config_file.read_text(encoding="utf-8")
+        self.assertTrue(updated.startswith(original))
+        self.assertIn(niri.include_line(), updated)
+        backup = niri_dir / "config.kdl.clippiz-backup"
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.read_text(encoding="utf-8"), original)
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok2, message2 = niri.ensure_include()
+        self.assertTrue(ok2)
+        self.assertIn("already", message2.lower())
+        self.assertEqual(config_file.read_text(encoding="utf-8"), updated)
+
+    def test_ensure_include_missing_config_and_validation_failure_are_safe(self) -> None:
+        with patch("clippiz.niri.shutil.which", return_value=None):
+            ok, message = niri.ensure_include()
+        self.assertFalse(ok)
+        self.assertIn("not found", message)
+
+        niri.write_binds("Mod+Shift+S")
+        niri_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "niri"
+        niri_dir.mkdir(parents=True, exist_ok=True)
+        config_file = niri_dir / "config.kdl"
+        original = "input { }\n"
+        config_file.write_text(original, encoding="utf-8")
+        with (
+            patch("clippiz.niri.shutil.which", return_value="/usr/bin/niri"),
+            patch(
+                "clippiz.niri.subprocess.run",
+                return_value=SimpleNamespace(returncode=1, stdout="", stderr="bad kdl"),
+            ),
+        ):
+            ok, message = niri.ensure_include()
+        self.assertFalse(ok)
+        self.assertIn("rejected", message)
+        self.assertEqual(config_file.read_text(encoding="utf-8"), original)
 
     def test_validate_hotkey_with_niri_reports_parser_error_and_cleans_temp(self) -> None:
         seen: list[Path] = []

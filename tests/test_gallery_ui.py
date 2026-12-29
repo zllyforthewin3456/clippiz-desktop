@@ -289,6 +289,12 @@ def after_boot():
             fail("expected 1 card, got %d" % len(win._cards_by_key))
         assert win._library_title.get_label() == "Your clips"
         assert win._clip_count_label.get_label() == "1 clip"
+        if win._stat_buffer_val.get_label() == "—":
+            fail("replay buffer stat card did not update")
+        if win._stat_hotkey_val.get_label() != config.DEFAULTS["hotkey"]:
+            fail("hotkey stat card did not update")
+        if not win._folder_btn.get_visible():
+            fail("header clips folder button missing")
         first_card = next(iter(win._cards_by_key.values()))
         print("card_width=", first_card.card.get_width(), flush=True)
         if first_card.card.get_width() > 340:
@@ -368,6 +374,13 @@ def after_boot():
             fail("settings tabs should use the dark blue dot symbol")
         if not sw._view_switcher.has_css_class("clippiz-settings-tabs"):
             fail("settings tab switcher style class missing")
+        if sw._hotkey_record_btn is None or sw._enable_hotkey_btn is None:
+            fail("hotkey record/auto-enable controls missing")
+        sw._open_hotkey_recorder()
+        if sw._hotkey_dialog is None:
+            fail("hotkey recorder dialog did not open")
+        else:
+            sw._hotkey_dialog.close()
         sw._view_stack.set_visible_child_name("apps")
         if sw._view_stack.get_visible_child_name() != "apps":
             fail("could not switch to the Apps tab")

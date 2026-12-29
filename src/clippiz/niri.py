@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -117,6 +118,83 @@ def write_binds(hotkey: str) -> Path:
         except FileNotFoundError:
             pass
     return target
+
+
+def ensure_include(timeout: float = 5.0) -> tuple[bool, str]:
+    """Add Clippiz's include line to the user's niri config when missing.
+
+    Creates a one-time backup beside the config, validates the candidate with
+    ``niri validate`` when available, and atomically replaces the file. Never
+    edits the user's config when the include is already active.
+    """
+    if is_connected():
+        return True, "Hotkey is already enabled in niri"
+    cfg = paths.user_niri_config_file()
+    if not cfg.exists():
+        return (
+            False,
+            f"niri config not found at {cfg}; create it once, then click Enable automatically",
+        )
+    try:
+        target = cfg.resolve() if cfg.is_symlink() else cfg
+        original = target.read_text(encoding="utf-8")
+        mode = stat.S_IMODE(target.stat().st_mode)
+    except OSError as exc:
+        return False, f"Could not read niri config: {exc}"
+    content = original
+    if content and not content.endswith("\n"):
+        content += "\n"
+    content += include_line() + "\n"
+
+    tmp_path: Path | None = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".clippiz-niri-config-", suffix=".kdl", dir=str(target.parent)
+        )
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, mode)
+        niri_bin = shutil.which("niri")
+        if niri_bin:
+            try:
+                result = subprocess.run(
+                    [niri_bin, "validate", "-c", str(tmp_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=max(0.1, float(timeout)),
+                    check=False,
+                    env={**os.environ, "NO_COLOR": "1"},
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                return False, f"Could not validate niri config: {exc}"
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                if not detail:
+                    detail = f"niri validate exited with {result.returncode}"
+                return False, f"niri rejected the updated config: {detail[:240]}"
+        backup = target.with_name(target.name + ".clippiz-backup")
+        if not backup.exists():
+            try:
+                shutil.copy2(target, backup)
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except OSError as exc:
+        return False, f"Could not update niri config: {exc}"
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    if not is_connected():
+        return False, "Hotkey include was added but niri status still looks disconnected"
+    return True, "Hotkey enabled automatically in niri"
 
 
 def include_line() -> str:

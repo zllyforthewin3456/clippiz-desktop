@@ -123,9 +123,10 @@ described above.
    organize clips, and choose the sound played on each save (including your own
    MP3/audio file via **Choose…**) in **Settings → Sounds**. Change replay
    duration, encoder, audio, or the save hotkey in **Settings**.
-4. To enable the niri hotkey, run `clippiz include-line` (or use the
-   copy button in the app) and add the printed `include optional=true ...` line
-   once to `~/.config/niri/config.kdl`. Clippiz does not modify that file.
+4. To enable the niri hotkey, open **Settings → Hotkey**, click **Record…**,
+   press your shortcut and click **Apply**. Clippiz writes its include line to
+   `~/.config/niri/config.kdl` automatically (validated, with a one-time
+   backup). `clippiz include-line` remains available for manual setups.
 5. Stop capture with `clippiz stop-daemon` before moving or removing the
    install folder.
 
@@ -139,8 +140,8 @@ cd clippiz-0.1.1-archlinux-x86_64
 
 Extract into a directory you own and can write to. Paths with spaces are
 supported. Configuration, clips, logs, cache, and the portal token stay inside
-that folder. Call the full path or `clippiz include-line` from that folder
-when setting up the niri hotkey.
+that folder. Call the full path from that folder or use Settings → Hotkey to
+enable the niri shortcut automatically.
 
 ## License and corresponding source
 

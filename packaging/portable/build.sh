@@ -57,6 +57,7 @@ tar \
     THIRD_PARTY_NOTICES.md \
     docs/architecture.md \
     bugs/known-issues.md \
+    upgrades \
     packaging/portable/README.md \
     packaging/portable/launch.sh \
     packaging/portable/clippiz.svg \

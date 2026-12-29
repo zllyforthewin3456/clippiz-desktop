@@ -1237,9 +1237,24 @@ class CaptureDaemon:
                     raise ValueError("seconds must be greater than 0")
             save_window: window_capture.WindowInfo | None = None
             save_profile: dict | None = None
+            context_holder: list[window_capture.WindowInfo | None] = [None]
+            context_thread: threading.Thread | None = None
             if self._context_tracking_enabled():
-                save_window = self._current_context_window(timeout=1.0)
-                save_profile = self._match_app_profile(save_window)
+                # Query the focused app in parallel with gsr writing the clip
+                # so niri IPC latency is hidden behind the save itself. The
+                # window used is still the one focused when Save was pressed.
+                def fetch_context() -> None:
+                    try:
+                        context_holder[0] = self._current_context_window(timeout=0.8)
+                    except Exception:  # noqa: BLE001 - context is best effort
+                        context_holder[0] = None
+
+                context_thread = threading.Thread(
+                    target=fetch_context,
+                    daemon=True,
+                    name="bm-save-context",
+                )
+                context_thread.start()
             try:
                 saved_path = gsr.save_replay(seconds=seconds, restart_replay=restart_replay)
             except Exception as exc:
@@ -1247,6 +1262,10 @@ class CaptureDaemon:
                 # The caller reports the failure (CLI critical notification,
                 # gallery toast); notifying here too would double-notify.
                 raise RuntimeError(str(exc)) from exc
+            if context_thread is not None:
+                context_thread.join(timeout=1.0)
+                save_window = context_holder[0]
+                save_profile = self._match_app_profile(save_window)
             path = Path(saved_path)
             if not path.exists():
                 # The reply is supposed to arrive after the file is fully saved,

@@ -151,10 +151,18 @@ installation; the app itself makes no network calls.
   and microphone device selection, clip-saved sound, clips folder info, storage retention and
   low-disk warning settings, hotkey change with live validation, and
   optional/changeable built-in player shortcuts.
-- **niri hotkey integration**: a generated binds file inside the project folder
-  (`integrations/niri-binds.kdl`) that you include once in your niri config.
-  Changing the hotkey rewrites that file; niri reloads it live. The app never
-  edits your niri config itself.
+- **Easy hotkey setup**: click **Record…** in **Settings → Hotkey**, press your
+  shortcut and click **Apply**. Clippiz manages the generated binds file in
+  `integrations/niri-binds.kdl` and can safely add its include line to
+  `~/.config/niri/config.kdl` automatically (validated with `niri validate`
+  when available, with a one-time `.clippiz-backup`). No manual niri config
+  editing is required; changing the shortcut updates it live.
+- **Upgraded library UI**: Medal-inspired stats strip (**Replay buffer**,
+  **Latest capture**, **Save shortcut**), header **Open clips folder** button,
+  **NEW** badges on recent clips, polished dark cards/controls, **Ctrl+F**
+  search focus, and instant refresh when the daemon reports a newly saved clip.
+- **Full upgrade list**: see [`upgrades/README.md`](upgrades/README.md) for
+  everything changed in the current upgrade batch.
 - **Autostart in tray**: optional **Start Clippiz in tray on login** switch in
   Settings → About. It writes/removes an XDG autostart entry
   (`~/.config/autostart/clippiz.desktop`) launching `clippiz gui --minimized`;
@@ -329,15 +337,14 @@ turns green and says **Capturing**, the replay buffer is live.
   picker, so choose a monitor once; the clip is saved as soon as capture is
   live (it waits up to 40 s for the picker).
 
-### Enable the hotkey (one-time niri setup)
+### Hotkey setup (automatic, no niri config editing needed)
 
-```bash
-./clippiz include-line
-# include optional=true "/path/to/clippiz/integrations/niri-binds.kdl"
-```
-
-Add that line to your niri config (`~/.config/niri/config.kdl`), or copy it
-from the gallery banner / Settings window (**Copy include line**). niri ≥ 26.04
+Open **Settings → Hotkey**, click **Record…**, press the shortcut you want and
+click **Apply**. Clippiz writes the binding to
+`integrations/niri-binds.kdl` and adds its include line to
+`~/.config/niri/config.kdl` automatically if it is missing. Before replacing
+your niri config it validates the candidate with `niri validate` when
+available and keeps one backup (`config.kdl.clippiz-backup`). niri ≥ 26.04
 reloads the file automatically; you do not need to restart niri. The default
 binding is **`Mod+Shift+S`**; it spawns:
 
@@ -345,14 +352,14 @@ binding is **`Mod+Shift+S`**; it spawns:
 "<extracted bundle>/clippiz" save
 ```
 
-Changing the hotkey in **Settings → Hotkey** rewrites
-`integrations/niri-binds.kdl` inside this folder. If the include line is
-already in your niri config, the new key works immediately. The gallery banner
-and `./clippiz hotkey-status` tell you whether niri includes the file.
+You can still enter niri syntax manually in the shortcut field (for example
+`Mod+Shift+S`, `Alt+F9`, `Print`). The **Enable automatically** buttons in the
+gallery banner and Settings retry the config setup, and `./clippiz
+include-line` / `./clippiz hotkey-status` remain available for manual setups.
 
-> The app never modifies `~/.config/niri`; it only reads it to report status.
-> If another niri binding already uses your chosen key, remove/choose a
-> different hotkey.
+> If another niri binding already uses your chosen key, choose a different
+> hotkey. The automatic setup only appends Clippiz's own include line and never
+> changes your existing binds.
 
 If the portal picker fails or keeps reappearing, export the Wayland session
 environment to systemd/D-Bus activation at niri startup (for example add
@@ -365,11 +372,18 @@ on startup), then log out/in.
 
 - **Header**: title + capture status bar (colored dot, state message, **Stop
   capture** while recording/starting, **Retry capture** on error, **Start
-  capture** after stopping, current hotkey), **Save Clip** button, **Settings**,
-  and a refresh button. Stopping clears the replay buffer and disables Save
-  Clip until you start capture again; the daemon stays running.
-- **Hotkey banner**: appears when niri has not included the generated binds
-  file yet, with **Copy include line** and **Open settings**.
+  capture** after stopping, current hotkey), **Save Clip** button, **Open clips
+  folder**, **Settings**, and a refresh button. Stopping clears the replay
+  buffer and disables Save Clip until you start capture again; the daemon stays
+  running.
+- **Stats strip**: three live cards showing the replay buffer settings, the
+  latest saved clip (name, time and size), and the current save shortcut.
+- **Hotkey banner**: only appears if automatic niri setup could not complete,
+  with **Enable automatically**, **Copy include line** and **Open settings**.
+- **Instant new clips**: when a clip is saved by hotkey, tray or CLI, the
+  daemon status update immediately refreshes the grid; newly saved clips also
+  get a **NEW** badge and highlight for five minutes. Thumbnails appear first,
+  with duration filled in as soon as probing finishes.
 - **Search, sort and multi-select**: use **Search clips by name or category**
   above the grid and the **Sort** menu (newest/oldest, name A–Z/Z–A, largest/
   smallest). Select one or more checkboxes on clip cards to reveal the batch
@@ -464,11 +478,12 @@ editing/saving profile definitions reloads config and may restart capture.
   Pop, Success, Custom MP3/audio file, or Off), pick an MP3/audio file with
   **Choose…** / **Clear** for the custom option, and use **Play** to preview
   the selection. Changing the sound does not restart capture.
-- **Hotkey**: niri syntax, e.g. `Mod+Shift+S`, `Alt+F9`, `Print`. Invalid
-  values are rejected with a message before saving. When niri is installed,
-  Apply checks the key name with `niri validate`; without niri it falls back to
-  lightweight syntax validation. The niri include line and generated binds
-  path are shown here with a Copy button.
+- **Hotkey**: click **Record…** and press a shortcut, or type niri syntax
+  manually (e.g. `Mod+Shift+S`, `Alt+F9`, `Print`). Invalid values are rejected
+  before saving; Apply validates with `niri validate` when available. The
+  **Enable automatically** button adds Clippiz's include line to your niri
+  config safely (with backup/validation), and the generated binds path is shown
+  here.
 - **Player shortcuts**: enable/disable all in-player keys and choose a key (or
   `Disabled`) for play/pause, skip back/forward 10 s, mute, fullscreen, jump to
   start and jump to end. Duplicate player keys are rejected on Apply. These

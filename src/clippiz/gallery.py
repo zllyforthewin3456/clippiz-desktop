@@ -834,6 +834,45 @@ flowboxchild.clip-flow-child {
     border-color: #5a9be6;
     box-shadow: 0 0 0 1px rgba(90, 155, 230, 0.8);
 }
+.stats-strip {
+    margin-top: 4px;
+}
+.stat-card {
+    background-image: linear-gradient(180deg, #111d2d 0%, #0b141f 100%);
+    border: 1px solid #1c2d43;
+    border-radius: 14px;
+    padding: 10px 12px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+.stat-caption {
+    color: #6ea8e0;
+    font-size: 0.66em;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+}
+.stat-value {
+    color: #f3f8ff;
+    font-size: 1.06em;
+    font-weight: 750;
+}
+.stat-detail {
+    color: rgba(219, 231, 245, 0.56);
+    font-size: 0.78em;
+}
+.clip-card-recent {
+    border-color: rgba(46, 194, 126, 0.62);
+    box-shadow: 0 0 0 1px rgba(46, 194, 126, 0.16), 0 10px 28px rgba(8, 30, 23, 0.45);
+}
+.clip-new-badge {
+    background-color: #2ec27e;
+    color: #04130c;
+    border-radius: 999px;
+    padding: 3px 7px;
+    font-size: 0.63em;
+    font-weight: 850;
+    letter-spacing: 0.5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
 .empty-state {
     padding: 28px;
 }
@@ -947,6 +986,9 @@ class _ClipCard:
         card.set_size_request(220, -1)
         card.set_hexpand(True)
         card.set_halign(Gtk.Align.FILL)
+        self.is_recent = 0 <= (time.time() - clip.mtime) <= 300
+        if self.is_recent:
+            card.add_css_class("clip-card-recent")
         self.card = card
 
         # Thumbnail button with overlays (play icon + duration badge).
@@ -1017,6 +1059,17 @@ class _ClipCard:
         self.badge.set_can_target(False)
         self.badge.set_visible(False)
         self.thumb_overlay.add_overlay(self.badge)
+
+        if self.is_recent:
+            recent_badge = Gtk.Label(label="NEW")
+            recent_badge.add_css_class("clip-new-badge")
+            recent_badge.set_halign(Gtk.Align.START)
+            recent_badge.set_valign(Gtk.Align.END)
+            recent_badge.set_margin_start(8)
+            recent_badge.set_margin_bottom(8)
+            recent_badge.set_can_target(False)
+            recent_badge.set_tooltip_text("Saved in the last 5 minutes")
+            self.thumb_overlay.add_overlay(recent_badge)
 
         selected = window._is_clip_selected(clip)
         self.select_check = Gtk.CheckButton()
@@ -1260,6 +1313,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._texture_cache: dict[str, Gdk.Texture] = {}
         self._clips_loaded = False
         self._last_clips_dir_sig: Any = None
+        self._last_clip_marker: tuple[str, float] | None = None
         self._meta_cache: dict[tuple[str, int, int], tuple[Optional[float], Optional[Path]]] = {}
         self._pending_jobs: set[tuple[str, int, int]] = set()
         self._thumb_sem = threading.Semaphore(2)
@@ -1275,7 +1329,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
         self.connect("close-request", self._on_close_request)
         GLib.timeout_add(200, self._bootstrap)
-        GLib.timeout_add(1500, self._tick)
+        GLib.timeout_add(700, self._tick)
 
     # ------------------------------------------------------------- UI build
     def _build_ui(self) -> None:
@@ -1300,6 +1354,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         refresh_btn.connect("clicked", lambda *_: self._on_refresh())
         title_box.append(refresh_btn)
         header.pack_start(title_box)
+
+        self._folder_btn = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        self._folder_btn.add_css_class("flat")
+        self._folder_btn.add_css_class("icon-button")
+        self._folder_btn.set_tooltip_text("Open clips folder")
+        self._folder_btn.connect("clicked", lambda *_: self._open_clips_folder())
+        header.pack_end(self._folder_btn)
 
         self._settings_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
         self._settings_btn.add_css_class("flat")
@@ -1391,9 +1452,16 @@ class GalleryWindow(Adw.ApplicationWindow):
         banner_text.append(self._hotkey_banner_label)
         banner_text.append(self._hotkey_banner_detail)
         banner_box.append(banner_text)
+        enable_btn = Gtk.Button(label="Enable automatically")
+        enable_btn.add_css_class("pill")
+        enable_btn.add_css_class("suggested-action")
+        enable_btn.set_tooltip_text(
+            "Add the Clippiz include line to your niri config safely for you"
+        )
+        enable_btn.connect("clicked", lambda *_: self._enable_hotkey_automatically())
+        banner_box.append(enable_btn)
         copy_btn = Gtk.Button(label="Copy include line")
-        copy_btn.add_css_class("pill")
-        copy_btn.add_css_class("suggested-action")
+        copy_btn.add_css_class("flat")
         copy_btn.connect("clicked", lambda *_: self._copy_include_line())
         banner_box.append(copy_btn)
         setup_btn = Gtk.Button(label="Open settings")
@@ -1486,6 +1554,46 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._clip_count_label.set_valign(Gtk.Align.CENTER)
         self._clip_count_label.set_halign(Gtk.Align.END)
         library_heading.append(self._clip_count_label)
+
+        # Medal-inspired quick dashboard strip: buffer, latest clip, shortcut.
+        self._stats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self._stats_row.add_css_class("stats-strip")
+        self._stats_row.set_margin_start(22)
+        self._stats_row.set_margin_end(22)
+        self._stats_row.set_margin_bottom(10)
+
+        def make_stat_card(caption: str) -> tuple[Gtk.Box, Gtk.Label, Gtk.Label]:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            box.add_css_class("stat-card")
+            box.set_hexpand(True)
+            label = Gtk.Label(label=caption)
+            label.add_css_class("stat-caption")
+            label.set_xalign(0.0)
+            value = Gtk.Label(label="—")
+            value.add_css_class("stat-value")
+            value.set_xalign(0.0)
+            value.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            detail = Gtk.Label(label="")
+            detail.add_css_class("stat-detail")
+            detail.set_xalign(0.0)
+            detail.set_ellipsize(Pango.EllipsizeMode.END)
+            box.append(label)
+            box.append(value)
+            box.append(detail)
+            return box, value, detail
+
+        stat_box, self._stat_buffer_val, self._stat_buffer_detail = make_stat_card(
+            "REPLAY BUFFER"
+        )
+        self._stats_row.append(stat_box)
+        stat_box, self._stat_clip_val, self._stat_clip_detail = make_stat_card(
+            "LATEST CAPTURE"
+        )
+        self._stats_row.append(stat_box)
+        stat_box, self._stat_hotkey_val, self._stat_hotkey_detail = make_stat_card(
+            "SAVE SHORTCUT"
+        )
+        self._stats_row.append(stat_box)
 
         self._storage_warning_label = Gtk.Label(label="")
         self._storage_warning_label.add_css_class("storage-warning")
@@ -1631,6 +1739,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         content.add_css_class("gallery-root")
         content.append(self._hotkey_banner)
         content.append(library_heading)
+        content.append(self._stats_row)
         content.append(self._storage_warning_label)
         content.append(category_wrap)
         content.append(filter_wrap)
@@ -1648,10 +1757,14 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _install_actions_and_shortcuts(self) -> None:
         try:
+            def focus_search(*_args: Any) -> None:
+                self._search_entry.grab_focus()
+
             actions = {
                 "save": lambda *_: self._on_save(),
                 "settings": lambda *_: self._open_settings(),
                 "refresh": lambda *_: self._on_refresh(),
+                "search": focus_search,
             }
             for name, callback in actions.items():
                 action = Gio.SimpleAction.new(name, None)
@@ -1666,6 +1779,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             for accel, action_name in (
                 ("<Control>s", "win.save"),
                 ("<Control>comma", "win.settings"),
+                ("<Control>f", "win.search"),
                 ("F5", "win.refresh"),
             ):
                 trigger = Gtk.ShortcutTrigger.parse_string(accel)
@@ -1684,6 +1798,12 @@ class GalleryWindow(Adw.ApplicationWindow):
             return False
         try:
             niri.write_binds(self._cfg["hotkey"])
+            if (
+                not niri.is_connected()
+                and paths.user_niri_config_file().exists()
+            ):
+                ok, msg = niri.ensure_include()
+                _log_gui(f"Hotkey auto-enable: {ok} {msg}")
         except Exception as exc:
             _log_gui(f"Could not write niri binds: {exc}")
         self._refresh_hotkey_banner()
@@ -1793,7 +1913,37 @@ class GalleryWindow(Adw.ApplicationWindow):
             f"Press {hotkey} or click Save Clip during a game to save the last "
             f"{buffer_seconds} seconds. Saved clips show up here."
         )
+        self._refresh_stats()
         self._update_storage_warning()
+
+    def _refresh_stats(self) -> None:
+        try:
+            cfg = self._cfg
+            hotkey = str(cfg.get("hotkey") or "")
+            buffer_seconds = int(cfg.get("buffer_seconds") or 0)
+            fps = int(cfg.get("fps") or 0)
+            encoder = str(cfg.get("encoder") or "gpu").upper()
+            codec = str(cfg.get("codec") or "h264").upper()
+            self._stat_buffer_val.set_label(f"{buffer_seconds}s · {fps} fps")
+            self._stat_buffer_detail.set_label(f"Replay buffer · {encoder} {codec}")
+            self._stat_hotkey_val.set_label(hotkey or "Not set")
+            self._stat_hotkey_detail.set_label(
+                f"Saves the last {buffer_seconds} seconds"
+            )
+            clips = getattr(self, "_all_clips", [])
+            if clips:
+                latest = clips[0]
+                self._stat_clip_val.set_label(latest.name)
+                self._stat_clip_detail.set_label(
+                    f"{format_when(latest.mtime)} · {format_size(latest.size)}"
+                )
+            else:
+                self._stat_clip_val.set_label("Nothing saved yet")
+                self._stat_clip_detail.set_label(
+                    f"Press {hotkey or 'Save Clip'} to capture a moment"
+                )
+        except Exception:
+            pass
 
     def _update_storage_warning(self) -> None:
         try:
@@ -1820,10 +1970,19 @@ class GalleryWindow(Adw.ApplicationWindow):
         hotkey = str(self._cfg.get("hotkey") or "")
         self._hotkey_banner_label.set_label(f"Enable {hotkey} in niri")
         self._hotkey_banner_detail.set_label(
-            "Copy the include line into ~/.config/niri/config.kdl to activate it."
+            "Click Enable automatically to let Clippiz add its include line safely."
         )
         self._hotkey_banner.set_tooltip_text(niri.include_line())
         self._hotkey_banner.set_reveal_child(True)
+
+    def _enable_hotkey_automatically(self) -> None:
+        try:
+            niri.write_binds(self._cfg["hotkey"])
+            ok, msg = niri.ensure_include()
+        except Exception as exc:  # noqa: BLE001
+            ok, msg = False, str(exc)
+        self._refresh_hotkey_banner()
+        self._toast(msg, 4500 if ok else 6500)
 
     def _copy_include_line(self) -> None:
         try:
@@ -1963,6 +2122,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._rebuild_category_bar()
         self._update_selection_ui()
         self._rebuild_cards()
+        self._refresh_stats()
 
     def _rebuild_category_bar(self) -> None:
         child = self._category_chips.get_first_child()
@@ -2265,7 +2425,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                         self._meta_cache[key] = cached
                 if cached is not None:
                     card.set_meta(cached[0], cached[1])
-                    if cached[1] is None:
+                    if cached[0] is None or cached[1] is None:
                         self._schedule_meta_job(clip, key)
                 else:
                     self._schedule_meta_job(clip, key)
@@ -2299,19 +2459,34 @@ class GalleryWindow(Adw.ApplicationWindow):
                     if self._closed:
                         return
                     known = self._meta_cache.get(key)
-                    if known is not None and known[0] is not None:
-                        duration = float(known[0])
-                    else:
-                        duration = probe_duration(clip.path)
-                    thumb_path = thumbnail_cache_path(clip)
+                    duration: Optional[float] = None
                     thumb: Optional[Path] = None
-                    try:
-                        if thumb_path.exists() and thumb_path.stat().st_size > 0:
-                            thumb = thumb_path
-                    except OSError:
-                        thumb = None
+                    if known is not None:
+                        duration = known[0]
+                        thumb = known[1]
+                    if duration is None:
+                        cached_duration = self._duration_cache.get(key)
+                        if cached_duration is not None:
+                            duration = float(cached_duration)
+                    thumb_path = thumbnail_cache_path(clip)
+                    if thumb is None:
+                        try:
+                            if thumb_path.exists() and thumb_path.stat().st_size > 0:
+                                thumb = thumb_path
+                        except OSError:
+                            thumb = None
                     if thumb is None and not self._closed:
+                        # Thumbnail first so the card gets a picture immediately;
+                        # probing duration can happen while the user already sees it.
                         thumb = generate_thumbnail(clip.path, thumb_path, duration)
+                    if self._closed:
+                        return
+                    if thumb is not None:
+                        self._meta_cache[key] = (duration, thumb)
+                        if duration is None:
+                            self._post(self._meta_ready, key)
+                    if duration is None:
+                        duration = probe_duration(clip.path)
                     if self._closed:
                         return
                     self._meta_cache[key] = (duration, thumb)
@@ -3872,6 +4047,12 @@ class GalleryWindow(Adw.ApplicationWindow):
                 if not name and clip.get("path"):
                     name = Path(str(clip["path"])).name
             self._toast(f"Clip saved — {name}" if name else "Clip saved", 4000)
+            if isinstance(clip, dict) and clip.get("path"):
+                try:
+                    saved_at = float(clip.get("saved_at") or 0)
+                except (TypeError, ValueError):
+                    saved_at = 0.0
+                self._last_clip_marker = (str(clip["path"]), saved_at)
             self._refresh_clips(force=True)
         self._poll_wake.set()
 
@@ -3917,7 +4098,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                 break
             self._post(self._apply_status, status, boot_error if status is None else None)
             boot_error = None
-            self._poll_wake.wait(1.0)
+            self._poll_wake.wait(0.4)
             self._poll_wake.clear()
 
     def _apply_status(
@@ -3983,6 +4164,26 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._refresh_hotkey_banner()
         except Exception:
             pass
+
+        # Refresh the grid as soon as the daemon reports a newly saved clip
+        # (hotkey/tray saves) instead of waiting for the next directory tick.
+        try:
+            last_clip = status.get("last_clip")
+            if isinstance(last_clip, dict) and last_clip.get("path"):
+                marker = (
+                    str(last_clip.get("path") or ""),
+                    float(last_clip.get("saved_at") or 0),
+                )
+                previous = self._last_clip_marker
+                self._last_clip_marker = marker
+                if previous is not None and marker != previous:
+                    self._refresh_clips(force=True)
+                elif previous is None and self._clips_loaded:
+                    known = {str(c.path) for c in self._all_clips}
+                    if marker[0] not in known:
+                        self._refresh_clips(force=True)
+        except Exception as exc:  # noqa: BLE001
+            _log_gui(f"Last-clip status handling failed: {exc!r}")
 
         if state == "running":
             dot.add_css_class("running")
