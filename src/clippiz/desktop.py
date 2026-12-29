@@ -10,6 +10,40 @@ from typing import Optional
 from . import share
 
 
+_UNSET = object()
+
+
+def external_player_command(
+    path: Path | str,
+    title: str = "",
+    *,
+    ffplay: object = _UNSET,
+    mpv: object = _UNSET,
+    xdg_open: object = _UNSET,
+) -> Optional[list[str]]:
+    """Build argv for an external player, preferring ffplay then mpv/xdg-open."""
+    source = Path(path)
+    name = title or source.name
+    ffplay_bin = ffplay if ffplay is not _UNSET else shutil.which("ffplay")
+    mpv_bin = mpv if mpv is not _UNSET else shutil.which("mpv")
+    open_bin = xdg_open if xdg_open is not _UNSET else shutil.which("xdg-open")
+    if ffplay_bin:
+        return [
+            str(ffplay_bin),
+            "-autoexit",
+            "-loglevel",
+            "error",
+            "-window_title",
+            f"Clippiz — {name}",
+            str(source),
+        ]
+    if mpv_bin:
+        return [str(mpv_bin), f"--title=Clippiz — {name}", str(source)]
+    if open_bin:
+        return [str(open_bin), str(source)]
+    return None
+
+
 def file_manager_show_command(
     path: Path | str, *, gdbus: Optional[str] = None
 ) -> Optional[list[str]]:

@@ -38,6 +38,37 @@ class DesktopTests(unittest.TestCase):
         self.assertIn("my%20clip.mp4", payload[0])
         self.assertIsNone(desktop.file_manager_show_command(clip, gdbus=""))
 
+    def test_external_player_command_prefers_ffplay_then_mpv_then_xdg(self) -> None:
+        clip = self.root / "my clip.mp4"
+        clip.write_bytes(b"x")
+        ff = desktop.external_player_command(
+            clip,
+            "My Clip",
+            ffplay="/usr/bin/ffplay",
+            mpv="/usr/bin/mpv",
+            xdg_open="/usr/bin/xdg-open",
+        )
+        assert ff is not None
+        self.assertEqual(ff[0], "/usr/bin/ffplay")
+        self.assertIn("Clippiz — My Clip", ff)
+        self.assertEqual(ff[-1], str(clip))
+        mpv = desktop.external_player_command(
+            clip,
+            "My Clip",
+            ffplay="",
+            mpv="/usr/bin/mpv",
+            xdg_open="/usr/bin/xdg-open",
+        )
+        assert mpv is not None
+        self.assertEqual(mpv[:2], ["/usr/bin/mpv", "--title=Clippiz — My Clip"])
+        xdg = desktop.external_player_command(
+            clip, ffplay="", mpv="", xdg_open="/usr/bin/xdg-open"
+        )
+        self.assertEqual(xdg, ["/usr/bin/xdg-open", str(clip)])
+        self.assertIsNone(
+            desktop.external_player_command(clip, ffplay="", mpv="", xdg_open="")
+        )
+
     def test_reveal_returns_false_without_gdbus_or_on_spawn_error(self) -> None:
         clip = self.root / "clip.mp4"
         clip.write_bytes(b"x")

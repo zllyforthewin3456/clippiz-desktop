@@ -3740,6 +3740,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             box.append(button)
 
         add_item("Play", lambda: self._play_clip(clip))
+        add_item("Play in external player", lambda: self._play_clip_externally(clip))
         add_item("Trim clip…", lambda: self._prompt_trim_clip(clip))
         add_item("Share (copy MP4 to paste)", lambda: self._share_clip(clip))
         add_item("Open in folder", lambda: self._open_clip_location(clip))
@@ -4296,31 +4297,19 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._player_win = None
                 _log_gui(f"Could not open built-in player: {exc!r}")
                 self._toast(f"Built-in player unavailable: {exc}", 5000)
-        ffplay = shutil.which("ffplay")
-        mpv = shutil.which("mpv")
+        self._play_clip_externally(clip)
+
+    def _play_clip_externally(self, clip: Clip) -> None:
+        cmd = desktop.external_player_command(clip.path, clip.name)
+        if cmd is None:
+            self._toast("No video player found (ffplay or mpv is needed)")
+            return
         try:
             paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
             log_fh = open(paths.LOG_DIR / "ffplay.log", "ab", buffering=0)
         except OSError:
             log_fh = None
         try:
-            if ffplay:
-                cmd = [
-                    ffplay,
-                    "-autoexit",
-                    "-loglevel",
-                    "error",
-                    "-window_title",
-                    f"Clippiz — {clip.name}",
-                    str(clip.path),
-                ]
-            elif mpv:
-                cmd = [mpv, f"--title=Clippiz — {clip.name}", str(clip.path)]
-            elif shutil.which("xdg-open"):
-                cmd = ["xdg-open", str(clip.path)]
-            else:
-                self._toast("No video player found (ffplay or mpv is needed)")
-                return
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
