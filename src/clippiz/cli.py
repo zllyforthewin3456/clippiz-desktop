@@ -1028,6 +1028,13 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
     oldest: Optional[float] = None
     newest: Optional[float] = None
     uncategorized = 0
+    favorite_keys = favorites.load_favorites()
+    favorite_count = 0
+    largest_name = ""
+    largest_size = 0
+    durations = clip_meta.load_duration_cache()
+    total_duration = 0.0
+    duration_known = 0
     for path, st in entries:
         size = int(st.st_size)
         total_size += size
@@ -1036,12 +1043,21 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
             categories[category] = categories.get(category, 0) + 1
         else:
             uncategorized += 1
+        if favorites.clip_key(path) in favorite_keys:
+            favorite_count += 1
+        if size > largest_size:
+            largest_size = size
+            largest_name = path.name
         if st.st_mtime >= cutoff:
             recent += 1
         if oldest is None or st.st_mtime < oldest:
             oldest = st.st_mtime
         if newest is None or st.st_mtime > newest:
             newest = st.st_mtime
+        duration = durations.get((str(path), st.st_mtime_ns, st.st_size))
+        if duration is not None:
+            total_duration += float(duration)
+            duration_known += 1
     return {
         "root": str(paths.CLIPS_DIR),
         "total_clips": len(entries),
@@ -1049,6 +1065,11 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
         "uncategorized": uncategorized,
         "categories": dict(sorted(categories.items(), key=lambda item: item[0].casefold())),
         "recent_7d": recent,
+        "favorites": favorite_count,
+        "largest_clip": largest_name,
+        "largest_size": largest_size,
+        "duration_known": duration_known,
+        "total_duration": round(total_duration, 3),
         "oldest_mtime": oldest,
         "newest_mtime": newest,
     }
@@ -1063,7 +1084,16 @@ def cmd_stats(args: argparse.Namespace) -> int:
     print(f"Clips:       {stats['total_clips']}")
     print(f"Total size:  {_fmt_size(int(stats['total_size']))}")
     print(f"Last 7 days: {stats['recent_7d']}")
+    print(f"Favorites:   {stats['favorites']}")
     print(f"Uncategorized: {stats['uncategorized']}")
+    if stats.get("largest_clip"):
+        print(f"Largest clip: {stats['largest_clip']} ({_fmt_size(int(stats['largest_size']))})")
+    if stats.get("duration_known"):
+        total_seconds = int(round(float(stats["total_duration"])))
+        mins, secs = divmod(total_seconds, 60)
+        hours, mins = divmod(mins, 60)
+        stamp = f"{hours}:{mins:02d}:{secs:02d}" if hours else f"{mins}:{secs:02d}"
+        print(f"Known duration: {stamp} ({stats['duration_known']} clips)")
     categories = stats["categories"]
     if categories:
         print("Categories:")

@@ -218,6 +218,34 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(payload["moved_to_uncategorized"], [str(clips / "clip.mp4")])
         self.assertTrue((clips / "clip.mp4").is_file())
 
+    def test_stats_reports_favorites_largest_and_duration(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        a = clips / "a.mp4"
+        b = clips / "b.mp4"
+        a.write_bytes(b"a" * 5)
+        b.write_bytes(b"b" * 20)
+        cfg = self.root / "config"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "favorites.json").write_text(json.dumps(["a.mp4"]), encoding="utf-8")
+        entries = []
+        for path, duration in ((a, 4.0), (b, 8.0)):
+            st = path.stat()
+            entries.append({"path": str(path), "mtime_ns": st.st_mtime_ns, "size": st.st_size, "duration": duration})
+        cache = self.root / "cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "clip_meta.json").write_text(json.dumps(entries), encoding="utf-8")
+        res = self.run_cli("stats", "--json")
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["favorites"], 1)
+        self.assertEqual(payload["largest_clip"], "b.mp4")
+        self.assertEqual(payload["largest_size"], 20)
+        self.assertEqual(payload["duration_known"], 2)
+        self.assertAlmostEqual(payload["total_duration"], 12.0)
+        human = self.run_cli("stats")
+        self.assertIn("Favorites:   1", human.stdout)
+        self.assertIn("Largest clip: b.mp4 (20 B)", human.stdout)
+
     def test_stats_command_reports_library_summary(self) -> None:
         clips_dir = self.root / "clips"
         funny = clips_dir / "Funny"
