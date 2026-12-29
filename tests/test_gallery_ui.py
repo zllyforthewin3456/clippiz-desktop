@@ -230,6 +230,13 @@ class GalleryNonGuiTests(unittest.TestCase):
             ["Gamma.mov", "alpha.mkv", "Beta.MP4"],
         )
 
+    def test_format_clip_paths_for_clipboard(self) -> None:
+        self.assertEqual(
+            gallery.format_clip_paths(["/clips/a.mp4", " /clips/b.mp4 ", "/clips/a.mp4", ""]),
+            "/clips/a.mp4\n/clips/b.mp4",
+        )
+        self.assertEqual(gallery.format_clip_paths([]), "")
+
     def test_recent_clip_filter(self) -> None:
         clips_dir = paths.CLIPS_DIR
         now = 1_800_000_000.0
@@ -375,6 +382,7 @@ def after_boot():
         if win._is_favorite(win._clips[0]):
             fail("batch unfavorite did not remove the star")
         first_card = next(iter(win._cards_by_key.values()))
+        win._copy_selected_paths()
         win._clear_selection()
         if win._selected_paths or first_card.select_check.get_active():
             fail("clearing selection failed")

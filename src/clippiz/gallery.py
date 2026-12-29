@@ -283,6 +283,16 @@ def normalize_clip_filename(new_name: object, current_name: str) -> str:
     return cleaned
 
 
+def format_clip_paths(paths: list[Path | str]) -> str:
+    """Return newline-separated absolute paths for clipboard copying."""
+    cleaned: list[str] = []
+    for raw in paths:
+        text = str(raw).strip()
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return "\n".join(cleaned)
+
+
 class Clip:
     """One saved clip on disk."""
 
@@ -1731,6 +1741,14 @@ class GalleryWindow(Adw.ApplicationWindow):
         )
         self._fav_sel_btn.connect("clicked", lambda *_: self._toggle_selected_favorites())
         selection_box.append(self._fav_sel_btn)
+        copy_paths_btn = Gtk.Button(label="Copy paths")
+        copy_paths_btn.add_css_class("flat")
+        copy_paths_btn.add_css_class("selection-action")
+        copy_paths_btn.set_tooltip_text(
+            "Copy the full file paths of selected clips to the clipboard"
+        )
+        copy_paths_btn.connect("clicked", lambda *_: self._copy_selected_paths())
+        selection_box.append(copy_paths_btn)
         move_sel_btn = Gtk.Button(label="Move selected")
         move_sel_btn.add_css_class("flat")
         move_sel_btn.add_css_class("selection-action")
@@ -2325,6 +2343,24 @@ class GalleryWindow(Adw.ApplicationWindow):
             "Added to favorites" if favorite else "Removed from favorites", 2000
         )
         self._refresh_clips(force=True)
+
+    def _copy_selected_paths(self) -> None:
+        clips = self._selected_clips()
+        if not clips:
+            self._toast("Select one or more clips first", 2500)
+            return
+        display = Gdk.Display.get_default()
+        if display is None:
+            self._toast("No display available to copy paths", 3000)
+            return
+        text = format_clip_paths([clip.path for clip in clips])
+        try:
+            display.get_clipboard().set(GObject.Value(str, text))
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not copy paths: {exc}", 4000)
+            return
+        noun = "path" if len(clips) == 1 else "paths"
+        self._toast(f"Copied {len(clips)} clip {noun}", 2200)
 
     def _toggle_selected_favorites(self) -> None:
         clips = self._selected_clips()
