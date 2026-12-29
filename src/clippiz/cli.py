@@ -692,28 +692,38 @@ def cmd_encoders(args: argparse.Namespace) -> int:
 def cmd_doctor(args: argparse.Namespace) -> int:
     fails = 0
     warns = 0
+    as_json = bool(getattr(args, "json", False))
+    checks: list[dict[str, str]] = []
+
+    def record(level: str, label: str, detail: str = "") -> None:
+        checks.append({"level": level, "label": label, "detail": detail})
+        if as_json:
+            return
+        prefix = {"ok": "[ OK ]  ", "warn": "[ WARN ]", "fail": "[ FAIL ]"}[level]
+        print(f"{prefix} {label}" + (f": {detail}" if detail else ""))
 
     def ok(label: str, detail: str = "") -> None:
-        print(f"[ OK ]   {label}" + (f": {detail}" if detail else ""))
+        record("ok", label, detail)
 
     def warn(label: str, detail: str = "") -> None:
         nonlocal warns
         warns += 1
-        print(f"[ WARN ] {label}" + (f": {detail}" if detail else ""))
+        record("warn", label, detail)
 
     def fail(label: str, detail: str = "") -> None:
         nonlocal fails
         fails += 1
-        print(f"[ FAIL ] {label}" + (f": {detail}" if detail else ""))
+        record("fail", label, detail)
 
-    print(f"Clippiz {__version__} doctor")
-    print(f"Project root: {paths.ROOT}")
-    print(
-        "Session: "
-        f"{os.environ.get('XDG_SESSION_TYPE', '?')} / "
-        f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / "
-        f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '-')}"
-    )
+    if not as_json:
+        print(f"Clippiz {__version__} doctor")
+        print(f"Project root: {paths.ROOT}")
+        print(
+            "Session: "
+            f"{os.environ.get('XDG_SESSION_TYPE', '?')} / "
+            f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / "
+            f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '-')}"
+        )
     if not os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("XDG_CURRENT_DESKTOP"):
         warn(
             "Wayland session environment",
@@ -764,10 +774,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         else:
             ok("gsr-kms-server present", str(paths.GSR_KMS_SERVER))
-            print(
-                "         note: direct monitor capture needs CAP_SYS_ADMIN; "
-                "Portal picker needs no privileges."
-            )
+            if not as_json:
+                print(
+                    "         note: direct monitor capture needs CAP_SYS_ADMIN; "
+                    "Portal picker needs no privileges."
+                )
             warn(
                 "Direct monitor permission",
                 "not granted — direct monitor capture may ask for authentication; "
@@ -848,10 +859,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "can reuse this session when the portal allows it",
         )
     else:
-        print(
-            "         info: no portal restore token saved yet — pick a screen "
-            "once; Clippiz will reuse it on the next portal capture"
-        )
+        if not as_json:
+            print(
+                "         info: no portal restore token saved yet — pick a screen "
+                "once; Clippiz will reuse it on the next portal capture"
+            )
 
     # niri hotkey include (read-only check)
     try:
@@ -883,7 +895,27 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"{_state_label(status.get('state', ''))} — {status.get('message', '')}",
         )
 
-    print(f"\nSummary: {fails} failure(s), {warns} warning(s)")
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "version": __version__,
+                    "root": str(paths.ROOT),
+                    "session": {
+                        "type": os.environ.get("XDG_SESSION_TYPE", ""),
+                        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
+                        "wayland_display": os.environ.get("WAYLAND_DISPLAY", ""),
+                    },
+                    "ok": fails == 0,
+                    "failures": fails,
+                    "warnings": warns,
+                    "checks": checks,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"\nSummary: {fails} failure(s), {warns} warning(s)")
     return 1 if fails else 0
 
 
@@ -953,7 +985,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats.add_argument("--json", action="store_true", help="print JSON")
 
     sub.add_parser("encoders", help="list encoder options reported by gsr")
-    sub.add_parser("doctor", help="check the environment and configuration")
+    p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
+    p_doctor.add_argument("--json", action="store_true", help="print JSON")
     return parser
 
 

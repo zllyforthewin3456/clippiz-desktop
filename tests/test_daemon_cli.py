@@ -249,6 +249,22 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(listed("--limit", "2"), ["Beta.mkv", "Clutch.webm"])
         self.assertEqual(listed("--category", "Missing"), [])
 
+    def test_doctor_json_reports_structured_checks(self) -> None:
+        res = self.run_cli("doctor", "--json")
+        payload = json.loads(res.stdout)
+        self.assertIn("version", payload)
+        self.assertEqual(payload["root"], str(self.root.resolve()))
+        self.assertIsInstance(payload["checks"], list)
+        self.assertTrue(payload["checks"])
+        self.assertEqual(payload["failures"] + payload["warnings"] + sum(
+            1 for c in payload["checks"] if c["level"] == "ok"
+        ), len(payload["checks"]))
+        self.assertIs(payload["ok"], payload["failures"] == 0)
+        self.assertIn("session", payload)
+        text = self.run_cli("doctor")
+        self.assertIn("Clippiz", text.stdout)
+        self.assertIn("Summary:", text.stdout)
+
     def test_save_hotkey_autostarts_daemon(self) -> None:
         self._install_fake_gsr()
         res = self.run_cli("save", "--quiet", timeout=40.0)
