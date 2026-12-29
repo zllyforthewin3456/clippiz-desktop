@@ -217,6 +217,11 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(payload["deleted"], "Gaming")
         self.assertEqual(payload["moved_to_uncategorized"], [str(clips / "clip.mp4")])
         self.assertTrue((clips / "clip.mp4").is_file())
+        self.run_cli("categories", "create", "Empty")
+        cleared = self.run_cli("categories", "clear-empty", "--json")
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertEqual(json.loads(cleared.stdout)["removed"], ["Empty"])
+        self.assertFalse((clips / "Empty").exists())
 
     def test_stats_reports_favorites_largest_and_duration(self) -> None:
         clips = self.root / "clips"

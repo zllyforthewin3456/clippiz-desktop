@@ -885,6 +885,17 @@ def cmd_categories(args: argparse.Namespace) -> int:
         else:
             print(f"Renamed category: {args.old} -> {renamed}")
         return 0
+    if action == "clear-empty":
+        removed = categories.prune_empty_categories()
+        if removed:
+            categories.prune_category_meta()
+        if as_json:
+            print(json.dumps({"removed": removed}, indent=2))
+        else:
+            print(f"Removed {len(removed)} empty category folder(s)")
+            for name in removed:
+                print(f"  {name}")
+        return 0
     if action == "delete":
         if not args.yes:
             print("Refusing to delete a category without --yes (clips move to Uncategorized)", file=sys.stderr)
@@ -2068,6 +2079,8 @@ def build_parser() -> argparse.ArgumentParser:
     c_ren.add_argument("old")
     c_ren.add_argument("new")
     c_ren.add_argument("--json", action="store_true", help="print JSON")
+    c_clear = cats_sub.add_parser("clear-empty", help="remove empty category folders")
+    c_clear.add_argument("--json", action="store_true", help="print JSON")
     c_del = cats_sub.add_parser("delete", help="delete a category, moving clips to Uncategorized")
     c_del.add_argument("name")
     c_del.add_argument("--yes", action="store_true", help="confirm deletion")
