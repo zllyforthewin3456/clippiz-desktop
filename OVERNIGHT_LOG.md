@@ -55,3 +55,4 @@
 53. Extracted the persistent duration cache into shared `clip_meta.py` (with a path/mtime/size lookup helper) so gallery and CLI reuse one safe implementation.
 54. `clippiz clips` now exposes cached durations in JSON, adds `--with-duration` formatting and supports duration-based `--sort longest|shortest`.
 55. `clippiz stats` now reports favorite count, largest clip name/size and total known duration from the shared duration cache.
+56. `clippiz clips --json` now includes each clip’s `favorite` flag alongside its cached duration.

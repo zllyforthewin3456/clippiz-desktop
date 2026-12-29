@@ -592,6 +592,7 @@ def cmd_clips(args: argparse.Namespace) -> int:
     )
     duration_map = clip_meta.load_duration_cache()
     if getattr(args, "json", False):
+        favorite_keys = favorites.load_favorites()
         out = []
         for p, st in clips:
             category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
@@ -604,6 +605,7 @@ def cmd_clips(args: argparse.Namespace) -> int:
                     "size": st.st_size,
                     "mtime": st.st_mtime,
                     "duration": seconds,
+                    "favorite": favorites.clip_key(p) in favorite_keys,
                 }
             )
         print(json.dumps(out, indent=2))

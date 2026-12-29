@@ -333,6 +333,10 @@ class DaemonCliTests(unittest.TestCase):
         res = self.run_cli("clips", "--favorites", "--json")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual([item["name"] for item in json.loads(res.stdout)], ["b.mp4"])
+        all_items = json.loads(self.run_cli("clips", "--json").stdout)
+        by_name = {item["name"]: item for item in all_items}
+        self.assertIs(by_name["b.mp4"]["favorite"], True)
+        self.assertIs(by_name["a.mp4"]["favorite"], False)
 
     def test_clips_listing_filters_sorts_and_limits(self) -> None:
         clips_dir = self.root / "clips"
