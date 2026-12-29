@@ -1758,6 +1758,7 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
     current = time.time() if now is None else float(now)
     cutoff = current - 7 * 86400
     categories: dict[str, int] = {}
+    category_sizes: dict[str, int] = {}
     total_size = 0
     recent = 0
     oldest: Optional[float] = None
@@ -1776,6 +1777,7 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
         category = "" if path.parent == paths.CLIPS_DIR else path.parent.name
         if category:
             categories[category] = categories.get(category, 0) + 1
+            category_sizes[category] = category_sizes.get(category, 0) + size
         else:
             uncategorized += 1
         if favorites.clip_key(path) in favorite_keys:
@@ -1820,6 +1822,7 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
         "total_size": total_size,
         "uncategorized": uncategorized,
         "categories": dict(sorted(categories.items(), key=lambda item: item[0].casefold())),
+        "category_sizes": dict(sorted(category_sizes.items(), key=lambda item: item[0].casefold())),
         "recent_7d": recent,
         "favorites": favorite_count,
         "largest_clip": largest_name,

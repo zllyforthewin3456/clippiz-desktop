@@ -108,3 +108,4 @@
 106. Settings → About now has a Logs folder row with an Open button for quick access to daemon/gui/gsr logs.
 107. Added `favorite` sort mode to `clippiz clips --sort` that lists starred clips first, then newest first.
 108. Added configurable player “Reset playback speed to 1×” hotkey (default `1`) alongside speed cycling.
+109. `clippiz stats` now includes per-category total byte sizes via `category_sizes`.
