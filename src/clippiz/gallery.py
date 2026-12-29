@@ -1593,6 +1593,23 @@ class GalleryWindow(Adw.ApplicationWindow):
         heading_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         heading_actions.set_valign(Gtk.Align.CENTER)
 
+        self._import_clips_btn = Gtk.Button()
+        self._import_clips_btn.add_css_class("flat")
+        self._import_clips_btn.add_css_class("heading-action")
+        import_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        import_icon = Gtk.Image.new_from_icon_name("document-import-symbolic")
+        import_icon.set_pixel_size(14)
+        import_box.append(import_icon)
+        import_box.append(Gtk.Label(label="Import"))
+        self._import_clips_btn.set_child(import_box)
+        self._import_clips_btn.set_tooltip_text(
+            "Copy external video clips into the library"
+        )
+        self._import_clips_btn.connect(
+            "clicked", lambda *_: self._prompt_import_clips()
+        )
+        heading_actions.append(self._import_clips_btn)
+
         self._new_category_btn = Gtk.Button()
         self._new_category_btn.add_css_class("flat")
         self._new_category_btn.add_css_class("heading-action")
@@ -4188,6 +4205,80 @@ class GalleryWindow(Adw.ApplicationWindow):
                 )
 
         threading.Thread(target=watch, daemon=True, name="bm-ffplay-watch").start()
+
+    def _prompt_import_clips(self) -> None:
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Import video clips")
+        dialog.set_modal(True)
+        video_filter = Gtk.FileFilter()
+        video_filter.set_name("Video clips (MP4, MKV, MOV, WebM)")
+        for pattern in ("*.mp4", "*.MP4", "*.mkv", "*.MKV", "*.mov", "*.MOV", "*.webm", "*.WEBM"):
+            video_filter.add_pattern(pattern)
+        try:
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            filters.append(video_filter)
+            dialog.set_filters(filters)
+            dialog.set_default_filter(video_filter)
+        except Exception:
+            pass
+        try:
+            dialog.open_multiple(self, None, self._on_import_dialog_done)
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not open import dialog: {exc}", 5000)
+
+    def _on_import_dialog_done(
+        self, dialog: Gtk.FileDialog, result: Gio.AsyncResult
+    ) -> None:
+        try:
+            files = dialog.open_multiple_finish(result)
+        except GLib.Error:
+            return
+        except Exception as exc:  # noqa: BLE001
+            self._toast(f"Could not import clips: {exc}", 5000)
+            return
+        paths: list[Path] = []
+        for index in range(files.get_n_items()):
+            item = files.get_item(index)
+            raw = item.get_path() if item is not None else None
+            if raw:
+                paths.append(Path(raw))
+        if not paths:
+            return
+        self._start_import_paths(paths)
+
+    def _start_import_paths(self, paths: list[Path], category: Optional[str] = None) -> None:
+        target_category = (
+            category
+            if category is not None
+            else (self._active_category if self._active_category in self._categories else "")
+        )
+        self._toast(f"Importing {len(paths)} clip(s)…", 2500)
+
+        def worker() -> None:
+            imported, errors = self._import_paths(paths, target_category)
+            self._post(self._import_done, imported, errors)
+
+        threading.Thread(target=worker, daemon=True, name="bm-import-clips").start()
+
+    def _import_paths(
+        self, paths: list[Path], category: str = ""
+    ) -> tuple[list[Path], list[str]]:
+        imported: list[Path] = []
+        errors: list[str] = []
+        for source in paths:
+            try:
+                imported.append(categories.import_clip(source, category or None))
+            except (ValueError, FileNotFoundError, FileExistsError, OSError) as exc:
+                errors.append(f"{source.name}: {exc}")
+        return imported, errors
+
+    def _import_done(self, imported: list[Path], errors: list[str]) -> None:
+        if imported:
+            noun = "clip" if len(imported) == 1 else "clips"
+            self._toast(f"Imported {len(imported)} {noun}", 4000)
+            self._refresh_clips(force=True)
+        if errors:
+            self._toast(f"Could not import {len(errors)} file(s): {errors[0]}", 6000)
 
     def _open_clips_folder(self) -> None:
         try:

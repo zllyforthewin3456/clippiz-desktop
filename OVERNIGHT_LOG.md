@@ -17,3 +17,4 @@
 15. App profile rows now have a Duplicate action that inserts a uniquely named editable copy next to the original.
 16. Single and batch favorite toggles now update star buttons and counts in place instead of rebuilding every clip card, avoiding grid flicker and large-library lag.
 17. Hotkey validation now detects active bindings already used elsewhere in the user's niri config (including included files) and rejects conflicts with the offending file path.
+18. Added a library Import action (and safe copy helper) to copy external MP4/MKV/MOV/WebM clips into the current category without overwriting or following symlinks.

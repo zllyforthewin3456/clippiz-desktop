@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from . import paths, safe_fs
 
+CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
 MAX_CATEGORY_NAME = 48
 MAX_STYLE_ENTRIES = 200
 
@@ -335,6 +336,35 @@ def delete_category(
 ) -> list[Path]:
     """Delete a category folder, moving any clips inside to Uncategorized."""
     return list(delete_category_with_map(name, clips_dir).values())
+
+
+def import_clip(
+    source_path: Path | str,
+    category: Optional[str] = None,
+    clips_dir: Optional[Path] = None,
+) -> Path:
+    """Copy an external video clip into clips/ (or a category) safely.
+
+    Symlinked sources, non-video files, missing categories and symlinked
+    category folders are rejected. Existing files are never overwritten.
+    """
+    source = Path(source_path)
+    if source.is_symlink():
+        raise ValueError(f"Clip cannot be a symlink: {source.name}")
+    if not source.is_file():
+        raise FileNotFoundError(f"Clip not found: {source}")
+    if source.suffix.lower() not in CLIP_EXTENSIONS:
+        raise ValueError("Only MP4, MKV, MOV and WebM clips can be imported")
+    root = clips_root(clips_dir)
+    if category is None or str(category).strip() == "":
+        dest_dir = root
+    else:
+        cleaned = validate_category_name(category)
+        dest_dir = root / cleaned
+        if dest_dir.is_symlink() or not dest_dir.is_dir():
+            raise FileNotFoundError(f"Category '{cleaned}' does not exist")
+    root.mkdir(parents=True, exist_ok=True)
+    return safe_fs.copy_no_replace(source, dest_dir)
 
 
 def move_clip(

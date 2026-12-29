@@ -142,6 +142,29 @@ class CategoryTests(unittest.TestCase):
         self.assertTrue((self.clips / "Weird").is_dir())
 
 
+    def test_import_clip_copies_safely_without_overwrite(self) -> None:
+        source = self.root / "external.mp4"
+        source.write_bytes(b"external-video")
+        categories.create_category("Imports", self.clips)
+        first = categories.import_clip(source, "Imports", self.clips)
+        self.assertEqual(first, self.clips / "Imports" / "external.mp4")
+        self.assertEqual(first.read_bytes(), b"external-video")
+        self.assertTrue(source.exists(), "import must copy, not move, the source")
+        second = categories.import_clip(source, "Imports", self.clips)
+        self.assertEqual(second.name, "external (2).mp4")
+        self.assertEqual(second.read_bytes(), b"external-video")
+        self.assertEqual(first.stat().st_mode & 0o777, 0o600)
+        bad_ext = self.root / "notes.txt"
+        bad_ext.write_text("no", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            categories.import_clip(bad_ext, None, self.clips)
+        with self.assertRaises(FileNotFoundError):
+            categories.import_clip(source, "Missing", self.clips)
+        link = self.root / "linked.mp4"
+        link.symlink_to(source)
+        with self.assertRaises(ValueError):
+            categories.import_clip(link, None, self.clips)
+
     def test_delete_category_map_tracks_collision_renames(self) -> None:
         categories.create_category("Mapped", self.clips)
         old = self.clips / "Mapped" / "clip.mp4"
