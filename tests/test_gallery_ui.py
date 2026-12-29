@@ -521,6 +521,8 @@ def after_boot():
             fail("settings trash row missing")
         if sw._logs_row is None or "logs" not in (sw._logs_row.get_subtitle() or ""):
             fail("settings logs row missing")
+        if sw._config_row is None or "config" not in (sw._config_row.get_subtitle() or ""):
+            fail("settings config row missing")
         sw._restore_trash_all()
         conflict_cfg = Path(os.environ["XDG_CONFIG_HOME"]) / "niri" / "config.kdl"
         conflict_cfg.parent.mkdir(parents=True, exist_ok=True)

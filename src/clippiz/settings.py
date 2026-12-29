@@ -771,6 +771,17 @@ class SettingsWindow(Adw.Window):
         self._logs_row.add_suffix(logs_btn)
         about_group.add(self._logs_row)
 
+        self._config_row = Adw.ActionRow()
+        self._config_row.set_title("Config folder")
+        self._config_row.set_subtitle(str(paths.CONFIG_DIR))
+        self._config_row.set_subtitle_selectable(True)
+        config_btn = Gtk.Button(label="Open")
+        config_btn.set_valign(Gtk.Align.CENTER)
+        config_btn.add_css_class("flat")
+        config_btn.connect("clicked", lambda *_: self._open_config_folder())
+        self._config_row.add_suffix(config_btn)
+        about_group.add(self._config_row)
+
         upgrades_row = Adw.ActionRow()
         upgrades_row.set_title("Upgrades & changelog")
         upgrades_row.set_subtitle("View what changed in recent Clippiz updates")
@@ -2418,6 +2429,20 @@ class SettingsWindow(Adw.Window):
             )
         except OSError as exc:
             self._toast(f"Could not open logs folder: {exc}", 4500)
+
+    def _open_config_folder(self) -> None:
+        try:
+            paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(
+                ["xdg-open", str(paths.CONFIG_DIR)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._toast(f"Could not open config folder: {exc}", 4500)
 
     def _open_clips_folder(self) -> None:
         try:

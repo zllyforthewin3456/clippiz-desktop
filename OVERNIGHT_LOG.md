@@ -111,3 +111,4 @@
 109. `clippiz stats` now includes per-category total byte sizes via `category_sizes`.
 110. `clippiz categories create` now accepts validated `--color` and `--icon` style options and reports them in JSON output.
 111. Added `clippiz categories style NAME [--color C] [--icon I]` to update existing category colors/icons from the CLI.
+112. Settings → About now has a Config folder row with an Open button for direct access to config.json and backups.
