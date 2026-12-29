@@ -664,6 +664,10 @@ def cmd_clips(args: argparse.Namespace) -> int:
         max_size_bytes=getattr(args, "max_size", None),
         durations=None,
     )
+    if getattr(args, "paths", False) and not getattr(args, "json", False):
+        for p, _st in clips:
+            print(str(p))
+        return 0
     duration_map = clip_meta.load_duration_cache()
     if getattr(args, "json", False):
         favorite_keys = favorites.load_favorites()
@@ -2356,6 +2360,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="show cached clip durations in human output",
     )
+    p_clips.add_argument("--paths", action="store_true", help="print only full clip paths")
     p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
     p_clips.add_argument("--favorites", action="store_true", help="only favorite clips")
     p_clips.add_argument("--recent", type=float, default=None, metavar="DAYS", help="only clips saved in the last N days")

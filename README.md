@@ -522,7 +522,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz hotkey-status [--json]` | Show whether niri includes the binds file |
 | `./clippiz enable-hotkey [--json]` | Safely add Clippiz's include line to niri config automatically |
 | `./clippiz disable-hotkey [--json]` | Safely remove Clippiz's include line from niri config |
-| `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N] [--favorites] [--recent DAYS] [--older-than DAYS] [--min-size B] [--max-size B] [--with-duration]` | List/filter/sort saved clips |
+| `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N] [--favorites] [--recent DAYS] [--older-than DAYS] [--min-size B] [--max-size B] [--with-duration] [--paths]` | List/filter/sort saved clips |
 | `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
 | `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |

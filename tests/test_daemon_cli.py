@@ -212,6 +212,9 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("Funny/real.mp4", human.stdout)
         self.assertNotIn("secret-outside", human.stdout)
+        paths_out = self.run_cli("clips", "--paths")
+        self.assertEqual(paths_out.returncode, 0, paths_out.stderr)
+        self.assertEqual(paths_out.stdout.strip(), str(real))
 
     def test_categories_cli_manages_folders_safely(self) -> None:
         clips = self.root / "clips"
