@@ -293,10 +293,24 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(stats["uncategorized"], 2)
         self.assertEqual(stats["categories"], {"Funny": 1})
         self.assertIsNotNone(stats["newest_mtime"])
+        thumb_dir = self.root / "cache" / "thumbs"
+        thumb_dir.mkdir(parents=True, exist_ok=True)
+        (thumb_dir / "one.jpg").write_bytes(b"12345")
+        share_dir = self.root / "cache" / "share"
+        share_dir.mkdir(parents=True, exist_ok=True)
+        (share_dir / "one.mp4").write_bytes(b"12345")
+        res = self.run_cli("stats", "--json")
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["thumbnail_files"], 1)
+        self.assertEqual(payload["thumbnail_size"], 5)
+        self.assertEqual(payload["share_cache_files"], 1)
+        self.assertEqual(payload["share_cache_size"], 5)
+        self.assertEqual(payload["trash_clips"], 0)
         human = self.run_cli("stats")
         self.assertEqual(human.returncode, 0, human.stderr)
         self.assertIn("Clips:       3", human.stdout)
         self.assertIn("Funny: 1", human.stdout)
+        self.assertIn("Thumbnails:  1 files", human.stdout)
 
     def test_clips_listing_duration_sort_and_display(self) -> None:
         clips_dir = self.root / "clips"

@@ -1488,9 +1488,30 @@ def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
         if duration is not None:
             total_duration += float(duration)
             duration_known += 1
+    trash_entries = trash.list_trash()
+    trash_size = sum(int(item.get("size") or 0) for item in trash_entries)
+
+    def cache_summary(folder: Path, suffix: str) -> tuple[int, int]:
+        try:
+            items = [
+                p for p in folder.iterdir()
+                if p.is_file() and not p.is_symlink() and p.suffix.lower() == suffix
+            ]
+            return len(items), sum(p.stat().st_size for p in items)
+        except OSError:
+            return 0, 0
+
+    thumb_files, thumb_size = cache_summary(paths.THUMB_DIR, ".jpg")
+    share_files, share_size = cache_summary(paths.CACHE_DIR / "share", ".mp4")
     return {
         "root": str(paths.CLIPS_DIR),
         "total_clips": len(entries),
+        "trash_clips": len(trash_entries),
+        "trash_size": trash_size,
+        "thumbnail_files": thumb_files,
+        "thumbnail_size": thumb_size,
+        "share_cache_files": share_files,
+        "share_cache_size": share_size,
         "total_size": total_size,
         "uncategorized": uncategorized,
         "categories": dict(sorted(categories.items(), key=lambda item: item[0].casefold())),
@@ -1516,6 +1537,12 @@ def cmd_stats(args: argparse.Namespace) -> int:
     print(f"Last 7 days: {stats['recent_7d']}")
     print(f"Favorites:   {stats['favorites']}")
     print(f"Uncategorized: {stats['uncategorized']}")
+    if stats.get("trash_clips"):
+        print(f"Trash:       {stats['trash_clips']} clips · {_fmt_size(int(stats['trash_size']))}")
+    if stats.get("thumbnail_files"):
+        print(f"Thumbnails:  {stats['thumbnail_files']} files · {_fmt_size(int(stats['thumbnail_size']))}")
+    if stats.get("share_cache_files"):
+        print(f"Share cache: {stats['share_cache_files']} files · {_fmt_size(int(stats['share_cache_size']))}")
     if stats.get("largest_clip"):
         print(f"Largest clip: {stats['largest_clip']} ({_fmt_size(int(stats['largest_size']))})")
     if stats.get("duration_known"):
