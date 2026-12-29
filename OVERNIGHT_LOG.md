@@ -64,3 +64,4 @@
 62. Added `clippiz config reset --yes [--json]` to atomically restore validated default settings while keeping the old file as config.json.bak.
 63. Added `clippiz config export [FILE]` and `config import FILE [--json]` for sharing or restoring validated JSON settings.
 64. `clippiz doctor` now checks config backup integrity and reports library clip count/size/free space plus low-disk warnings.
+65. Added a safe hidden `.trash` store module with atomic manifest, collision-safe move, listing, restore-to-original-path and empty operations.
