@@ -770,6 +770,39 @@ def cmd_config(args: argparse.Namespace) -> int:
         else:
             print("Reset config to defaults")
         return 0
+    if action == "export":
+        payload = json.dumps(cfg, indent=2, sort_keys=True) + "\n"
+        target = getattr(args, "file", None)
+        if target:
+            try:
+                Path(target).expanduser().write_text(payload, encoding="utf-8")
+            except OSError as exc:
+                print(f"Could not export config: {exc}", file=sys.stderr)
+                return 1
+            print(Path(target).expanduser())
+        else:
+            print(payload, end="")
+        return 0
+    if action == "import":
+        source = Path(args.file).expanduser()
+        try:
+            raw = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"Could not read config file: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(raw, dict):
+            print("Config file must contain a JSON object", file=sys.stderr)
+            return 1
+        try:
+            imported = config.save_config(raw)
+        except Exception as exc:
+            print(f"Could not import config: {exc}", file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(imported, indent=2, sort_keys=True))
+        else:
+            print(f"Imported {len(imported)} settings from {source}")
+        return 0
     if action == "set":
         key = args.key
         if key not in config.DEFAULTS:
@@ -1600,6 +1633,11 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_reset = cfg_sub.add_parser("reset", help="reset all settings to defaults")
     cfg_reset.add_argument("--yes", action="store_true", help="confirm reset")
     cfg_reset.add_argument("--json", action="store_true", help="print JSON")
+    cfg_export = cfg_sub.add_parser("export", help="print or write config JSON")
+    cfg_export.add_argument("file", nargs="?", default=None)
+    cfg_import = cfg_sub.add_parser("import", help="validate and load a config JSON file")
+    cfg_import.add_argument("file")
+    cfg_import.add_argument("--json", action="store_true", help="print JSON")
 
     p_fav = sub.add_parser("favorites", help="list/add/remove favorite clips")
     fav_sub = p_fav.add_subparsers(dest="favorites_action")

@@ -62,3 +62,4 @@
 60. `clippiz cleanup` now removes empty category folders (never symlinks/hidden folders) and strips their stale style metadata.
 61. Added `clippiz config list [--json]` to inspect all normalized settings in text or JSON form.
 62. Added `clippiz config reset --yes [--json]` to atomically restore validated default settings while keeping the old file as config.json.bak.
+63. Added `clippiz config export [FILE]` and `config import FILE [--json]` for sharing or restoring validated JSON settings.

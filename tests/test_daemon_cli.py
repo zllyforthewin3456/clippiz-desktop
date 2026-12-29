@@ -703,6 +703,18 @@ class DaemonCliTests(unittest.TestCase):
             json.loads((self.root / "config" / "config.json.bak").read_text())["player_volume"],
             55,
         )
+        export_path = self.root / "exported.json"
+        exported = self.run_cli("config", "export", str(export_path))
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        self.assertEqual(json.loads(export_path.read_text())["player_volume"], 100)
+        set_again = self.run_cli("config", "set", "player_volume", "70")
+        self.assertEqual(set_again.returncode, 0)
+        imported = self.run_cli("config", "import", str(export_path), "--json")
+        self.assertEqual(imported.returncode, 0, imported.stderr)
+        self.assertEqual(json.loads(imported.stdout)["player_volume"], 100)
+        bad_file = self.root / "bad-import.json"
+        bad_file.write_text("[1,2]", encoding="utf-8")
+        self.assertEqual(self.run_cli("config", "import", str(bad_file)).returncode, 1)
 
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")
