@@ -60,6 +60,7 @@ class SettingsWindow(Adw.Window):
         self._kms_last_error = ""
         self._hotkey_enabling = False
         self._hotkey_dialog: Optional[Adw.Window] = None
+        self._upgrades_dialog: Optional[Adw.Window] = None
         self._profiles: list[dict] = []
         self._profile_widgets: list[Gtk.Widget] = []
         self._profile_dialog: Optional[Adw.Window] = None
@@ -718,6 +719,16 @@ class SettingsWindow(Adw.Window):
         self._theme_row.add_suffix(theme_buttons)
         about_group.add(self._theme_row)
 
+        upgrades_row = Adw.ActionRow()
+        upgrades_row.set_title("Upgrades & changelog")
+        upgrades_row.set_subtitle("View what changed in recent Clippiz updates")
+        upgrades_btn = Gtk.Button(label="View")
+        upgrades_btn.set_valign(Gtk.Align.CENTER)
+        upgrades_btn.add_css_class("flat")
+        upgrades_btn.connect("clicked", lambda *_: self._open_upgrades_dialog())
+        upgrades_row.add_suffix(upgrades_btn)
+        about_group.add(upgrades_row)
+
         reset_row = Adw.ActionRow()
         reset_row.set_title("Reset settings")
         reset_row.set_subtitle("Load the default values into this window; click Apply to save.")
@@ -885,6 +896,64 @@ class SettingsWindow(Adw.Window):
             self._toasts.add_toast(toast)
         except Exception:
             pass
+
+    def _upgrades_text(self) -> str:
+        candidates = (
+            paths.ROOT / "upgrades" / "README.md",
+            paths.PACKAGE_ROOT / "upgrades" / "README.md",
+        )
+        for path in candidates:
+            try:
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    return text[:300000]
+            except OSError:
+                continue
+        return "Upgrades listing is not available in this build."
+
+    def _open_upgrades_dialog(self) -> None:
+        if self._upgrades_dialog is not None:
+            try:
+                self._upgrades_dialog.present()
+                return
+            except Exception:
+                self._upgrades_dialog = None
+        dialog = Adw.Window()
+        dialog.set_title("Clippiz Upgrades")
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_default_size(720, 620)
+        header = Adw.HeaderBar()
+        close_btn = Gtk.Button(label="Close")
+        close_btn.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(close_btn)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        scroller.set_hexpand(True)
+        label = Gtk.Label(label=self._upgrades_text())
+        label.set_xalign(0.0)
+        label.set_yalign(0.0)
+        label.set_wrap(True)
+        label.set_selectable(True)
+        label.set_margin_top(18)
+        label.set_margin_bottom(18)
+        label.set_margin_start(20)
+        label.set_margin_end(20)
+        scroller.set_child(label)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(scroller)
+        dialog.set_content(toolbar)
+        self._upgrades_dialog = dialog
+
+        def on_close(*_args: Any) -> bool:
+            if self._upgrades_dialog is dialog:
+                self._upgrades_dialog = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        dialog.present()
 
     def _make_spin_row(
         self,

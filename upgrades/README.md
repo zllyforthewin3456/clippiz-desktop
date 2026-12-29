@@ -90,3 +90,26 @@ batch (2026-12-29).
 18. Added safe in-app clip import (MP4/MKV/MOV/WebM) with no overwrite/symlink following.
 19. Preserved gallery scroll position on refresh and added Escape navigation.
 20. Expanded `clippiz clips` with category, uncategorized, search, sort and limit filters.
+
+## Second overnight batch (20 more commits)
+
+21. Thread-safe atomic `config.update_config()` merging for player preferences.
+22. Configurable player speed-cycle (`S`) and loop-toggle (`L`) hotkeys.
+23. Configurable player volume up/down (`Up`/`Down`) hotkeys.
+24. Clickable Latest Capture stat card opens the newest clip.
+25. External file drag-and-drop import onto category chips/sections.
+26. `clippiz stats` library summary command with JSON mode.
+27. Private previous-config backup (`config.json.bak`) on every save.
+28. Automatic theme file-monitor reload across open windows.
+29. `clippiz doctor --json` structured diagnostics.
+30. `clippiz import` CLI for safe library imports.
+31. `clippiz cleanup` CLI for safe housekeeping.
+32. Clip-card widget reuse across gallery refreshes.
+33. Settings Library usage row (count, size, free space).
+34. Reveal exact clip file through desktop FileManager1.
+35. Doctor hotkey-conflict diagnostics across niri includes.
+36. Live hotkey-conflict warning in Settings.
+37. External-player context action with shared command helper.
+38. Player header reveal-file and copy-path buttons.
+39. `clippiz play` CLI for newest/specific clips.
+40. Settings upgrades/changelog viewer dialog.

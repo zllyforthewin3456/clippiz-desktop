@@ -39,3 +39,4 @@
 37. Extracted external-player command selection and added a clip context-menu “Play in external player” action with ffplay/mpv/xdg-open fallback.
 38. The player header now has “Show clip in file manager” (FileManager1 with folder fallback) and “Copy clip path” buttons.
 39. Added `clippiz play [CLIP] [--json]` to launch a specific or newest clip through ffplay/mpv/xdg-open with filename lookup in categories.
+40. Settings → About now has an “Upgrades & changelog” viewer that displays the bundled upgrades/README.md in a scrollable, selectable dialog.

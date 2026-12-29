@@ -512,6 +512,14 @@ def after_boot():
         conflict_cfg.unlink()
         if "clip" not in (sw._library_usage_row.get_subtitle() or ""):
             fail("library usage row did not populate")
+        upgrades_dir = paths.ROOT / "upgrades"
+        upgrades_dir.mkdir(parents=True, exist_ok=True)
+        (upgrades_dir / "README.md").write_text("# Test Upgrades\n- demo change\n", encoding="utf-8")
+        sw._open_upgrades_dialog()
+        if sw._upgrades_dialog is None:
+            fail("upgrades dialog did not open")
+        else:
+            sw._upgrades_dialog.close()
         sw._open_hotkey_recorder()
         if sw._hotkey_dialog is None:
             fail("hotkey recorder dialog did not open")
