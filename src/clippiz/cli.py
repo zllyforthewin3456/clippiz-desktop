@@ -760,6 +760,16 @@ def cmd_config(args: argparse.Namespace) -> int:
         else:
             print(value)
         return 0
+    if action == "reset":
+        if not getattr(args, "yes", False):
+            print("Refusing to reset config without --yes", file=sys.stderr)
+            return 2
+        cfg = config.reset_config()
+        if getattr(args, "json", False):
+            print(json.dumps(cfg, indent=2, sort_keys=True))
+        else:
+            print("Reset config to defaults")
+        return 0
     if action == "set":
         key = args.key
         if key not in config.DEFAULTS:
@@ -1587,6 +1597,9 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_set.add_argument("key")
     cfg_set.add_argument("value")
     cfg_set.add_argument("--json", action="store_true", help="print JSON")
+    cfg_reset = cfg_sub.add_parser("reset", help="reset all settings to defaults")
+    cfg_reset.add_argument("--yes", action="store_true", help="confirm reset")
+    cfg_reset.add_argument("--json", action="store_true", help="print JSON")
 
     p_fav = sub.add_parser("favorites", help="list/add/remove favorite clips")
     fav_sub = p_fav.add_subparsers(dest="favorites_action")

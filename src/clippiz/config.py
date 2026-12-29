@@ -754,6 +754,12 @@ def normalize_config(raw: object) -> dict:
 _CONFIG_LOCK = threading.RLock()
 
 
+def reset_config() -> dict:
+    """Replace config.json with validated defaults (keeping previous as .bak)."""
+    with _CONFIG_LOCK:
+        return _save_config_unlocked(normalize_config({}))
+
+
 def restore_backup_config() -> dict:
     """Restore config.json from config.json.bak after validating it."""
     path = paths.CONFIG_FILE

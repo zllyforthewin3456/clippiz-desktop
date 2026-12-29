@@ -694,6 +694,15 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(all_cfg["player_muted"], True)
         text = self.run_cli("config", "list")
         self.assertIn("player_volume=55", text.stdout)
+        refused = self.run_cli("config", "reset")
+        self.assertEqual(refused.returncode, 2)
+        reset = self.run_cli("config", "reset", "--yes", "--json")
+        self.assertEqual(reset.returncode, 0, reset.stderr)
+        self.assertEqual(json.loads(reset.stdout)["player_volume"], 100)
+        self.assertEqual(
+            json.loads((self.root / "config" / "config.json.bak").read_text())["player_volume"],
+            55,
+        )
 
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")

@@ -61,3 +61,4 @@
 59. Added `clippiz open-folder [--category NAME] [--print-only] [--json]` to open the clips root or a category folder safely.
 60. `clippiz cleanup` now removes empty category folders (never symlinks/hidden folders) and strips their stale style metadata.
 61. Added `clippiz config list [--json]` to inspect all normalized settings in text or JSON form.
+62. Added `clippiz config reset --yes [--json]` to atomically restore validated default settings while keeping the old file as config.json.bak.
