@@ -244,6 +244,39 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Clips:       3", human.stdout)
         self.assertIn("Funny: 1", human.stdout)
 
+    def test_clips_listing_duration_sort_and_display(self) -> None:
+        clips_dir = self.root / "clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        a = clips_dir / "a.mp4"
+        b = clips_dir / "b.mp4"
+        a.write_bytes(b"aaaa")
+        b.write_bytes(b"bbbb")
+        entries = []
+        for path, seconds in ((a, 3.0), (b, 12.0)):
+            st = path.stat()
+            entries.append(
+                {
+                    "path": str(path),
+                    "mtime_ns": st.st_mtime_ns,
+                    "size": st.st_size,
+                    "duration": seconds,
+                }
+            )
+        cache_dir = self.root / "cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "clip_meta.json").write_text(json.dumps(entries), encoding="utf-8")
+        longest = self.run_cli("clips", "--sort", "longest", "--json")
+        self.assertEqual(longest.returncode, 0, longest.stderr)
+        payload = json.loads(longest.stdout)
+        self.assertEqual([item["name"] for item in payload], ["b.mp4", "a.mp4"])
+        self.assertEqual(payload[0]["duration"], 12.0)
+        shortest = self.run_cli("clips", "--sort", "shortest", "--json")
+        self.assertEqual([item["name"] for item in json.loads(shortest.stdout)], ["a.mp4", "b.mp4"])
+        human = self.run_cli("clips", "--with-duration")
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("0:12", human.stdout)
+        self.assertIn("0:03", human.stdout)
+
     def test_clips_listing_recent_filter(self) -> None:
         clips_dir = self.root / "clips"
         clips_dir.mkdir(parents=True, exist_ok=True)

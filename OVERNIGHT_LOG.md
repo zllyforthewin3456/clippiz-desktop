@@ -53,3 +53,4 @@
 51. Added `clippiz categories` subcommands (list/create/rename/delete) with clip counts, safe collision handling, JSON output and explicit `--yes` for deletion.
 52. Added `clippiz config get KEY` and `config set KEY VALUE` with JSON-string/boolean parsing, key whitelist validation and normalized persistence.
 53. Extracted the persistent duration cache into shared `clip_meta.py` (with a path/mtime/size lookup helper) so gallery and CLI reuse one safe implementation.
+54. `clippiz clips` now exposes cached durations in JSON, adds `--with-duration` formatting and supports duration-based `--sort longest|shortest`.

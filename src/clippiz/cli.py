@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, categories, client, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trim
+from . import __version__, categories, client, clip_meta, config, desktop, favorites, frame, gsr, maintenance, merge, niri, paths, player_state, safe_fs, share, trim
 from .clip_names import normalize_clip_filename
 
 CLIP_EXTENSIONS = (".mp4", ".mkv", ".mov", ".webm")
@@ -501,6 +501,7 @@ def _filter_sort_clip_entries(
     limit: Optional[int] = None,
     favorites_only: bool = False,
     recent_days: Optional[float] = None,
+    durations: Optional[dict[tuple[str, int, int], float]] = None,
 ) -> list[tuple[Path, os.stat_result]]:
     def clip_category(path: Path) -> str:
         return "" if path.parent == paths.CLIPS_DIR else path.parent.name
@@ -533,6 +534,12 @@ def _filter_sort_clip_entries(
             if needle in path.name.casefold()
             or needle in clip_category(path).casefold()
         ]
+    duration_map = clip_meta.load_duration_cache() if durations is None else durations
+
+    def duration_key(item: tuple[Path, os.stat_result]) -> Optional[float]:
+        path, st = item
+        return duration_map.get((str(path), st.st_mtime_ns, st.st_size))
+
     if sort_mode == "oldest":
         result.sort(key=lambda item: (item[1].st_mtime, item[0].name.casefold()))
     elif sort_mode == "name_asc":
@@ -551,6 +558,15 @@ def _filter_sort_clip_entries(
         result.sort(
             key=lambda item: (item[1].st_size, -item[1].st_mtime, item[0].name.casefold())
         )
+    elif sort_mode in ("longest", "shortest"):
+        def duration_order(item: tuple[Path, os.stat_result]) -> tuple:
+            seconds = duration_key(item)
+            if seconds is None:
+                return (1, 0.0, -item[1].st_mtime, item[0].name.casefold())
+            ordered = -seconds if sort_mode == "longest" else seconds
+            return (0, ordered, -item[1].st_mtime, item[0].name.casefold())
+
+        result.sort(key=duration_order)
     else:
         result.sort(
             key=lambda item: (item[1].st_mtime, item[0].name.casefold()),
@@ -572,11 +588,14 @@ def cmd_clips(args: argparse.Namespace) -> int:
         limit=getattr(args, "limit", None),
         favorites_only=bool(getattr(args, "favorites", False)),
         recent_days=getattr(args, "recent", None),
+        durations=None,
     )
+    duration_map = clip_meta.load_duration_cache()
     if getattr(args, "json", False):
         out = []
         for p, st in clips:
             category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
+            seconds = duration_map.get((str(p), st.st_mtime_ns, st.st_size))
             out.append(
                 {
                     "path": str(p),
@@ -584,6 +603,7 @@ def cmd_clips(args: argparse.Namespace) -> int:
                     "category": category,
                     "size": st.st_size,
                     "mtime": st.st_mtime,
+                    "duration": seconds,
                 }
             )
         print(json.dumps(out, indent=2))
@@ -605,7 +625,13 @@ def cmd_clips(args: argparse.Namespace) -> int:
             when = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
             category = "" if p.parent == paths.CLIPS_DIR else p.parent.name
             display = f"{category}/{p.name}" if category else p.name
-            print(f"{when}  {_fmt_size(st.st_size):>10}  {display}")
+            seconds = duration_map.get((str(p), st.st_mtime_ns, st.st_size))
+            duration_text = ""
+            if seconds is not None and getattr(args, "with_duration", False):
+                total = max(0, int(round(float(seconds))))
+                mins, secs = divmod(total, 60)
+                duration_text = f"{mins}:{secs:02d}  "
+            print(f"{when}  {_fmt_size(st.st_size):>10}  {duration_text}{display}")
         except (OSError, ValueError, OverflowError):
             continue
     return 0
@@ -1383,9 +1409,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_clips.add_argument("--search", default="", help="match clip name or category")
     p_clips.add_argument(
         "--sort",
-        choices=("newest", "oldest", "name_asc", "name_desc", "largest", "smallest"),
+        choices=("newest", "oldest", "name_asc", "name_desc", "largest", "smallest", "longest", "shortest"),
         default="newest",
         help="sort order (default: newest)",
+    )
+    p_clips.add_argument(
+        "--with-duration",
+        action="store_true",
+        help="show cached clip durations in human output",
     )
     p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
     p_clips.add_argument("--favorites", action="store_true", help="only favorite clips")

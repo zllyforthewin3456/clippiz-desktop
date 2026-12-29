@@ -520,7 +520,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz start-capture` | Resume recording after `stop-capture` |
 | `./clippiz include-line` | Print (and regenerate) the niri include line |
 | `./clippiz hotkey-status [--json]` | Show whether niri includes the binds file |
-| `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N] [--favorites] [--recent DAYS]` | List/filter/sort saved clips |
+| `./clippiz clips [--json] [--category NAME] [--uncategorized] [--search TEXT] [--sort MODE] [--limit N] [--favorites] [--recent DAYS] [--with-duration]` | List/filter/sort saved clips |
 | `./clippiz stats [--json]` | Show clip count, total size, recent clips and category breakdown |
 | `./clippiz import FILE... [--category NAME] [--json]` | Copy external video clips into the library |
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
