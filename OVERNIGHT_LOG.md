@@ -9,3 +9,4 @@
 7. Added a Recent 7d gallery chip/filter that shows clips saved in the last week and persists like other filters.
 8. Selection bar can now batch-favorite or unfavorite all selected clips in one click with a single favorites save.
 9. Added a “Copy paths” batch action that copies newline-separated absolute clip paths for all selected clips.
+10. Added Ctrl+A select-all-visible and Ctrl+Shift+A clear-selection shortcuts, while preserving normal Ctrl+A text selection in the search box.

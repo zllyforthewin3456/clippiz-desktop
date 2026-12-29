@@ -365,6 +365,15 @@ def after_boot():
         win._on_search_changed(win._search_entry)
         if len(win._clips) != 1:
             fail("clearing search did not restore clips")
+        # Select-all shortcut action selects visible clips; clear action resets.
+        if win.lookup_action("select-all") is None:
+            fail("select-all action missing")
+        win._select_all_visible()
+        if len(win._selected_paths) != 1 or not win._selection_bar.get_reveal_child():
+            fail("select-all-visible did not select clips")
+        win._clear_selection()
+        if win._selected_paths or win._selection_bar.get_reveal_child():
+            fail("clear-selection action did not clear clips")
         # Multi-select toggle, batch favorite, and clear.
         first_card = next(iter(win._cards_by_key.values()))
         first_card.select_check.set_active(True)

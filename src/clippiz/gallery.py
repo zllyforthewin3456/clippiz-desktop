@@ -1841,6 +1841,8 @@ class GalleryWindow(Adw.ApplicationWindow):
                 "settings": lambda *_: self._open_settings(),
                 "refresh": lambda *_: self._on_refresh(),
                 "search": focus_search,
+                "select-all": lambda *_: self._select_all_visible(),
+                "clear-selection": lambda *_: self._clear_selection(),
             }
             for name, callback in actions.items():
                 action = Gio.SimpleAction.new(name, None)
@@ -1856,6 +1858,8 @@ class GalleryWindow(Adw.ApplicationWindow):
                 ("<Control>s", "win.save"),
                 ("<Control>comma", "win.settings"),
                 ("<Control>f", "win.search"),
+                ("<Control>a", "win.select-all"),
+                ("<Control><Shift>a", "win.clear-selection"),
                 ("F5", "win.refresh"),
             ):
                 trigger = Gtk.ShortcutTrigger.parse_string(accel)
@@ -2455,6 +2459,23 @@ class GalleryWindow(Adw.ApplicationWindow):
                 card.card.add_css_class("clip-card-selected")
             else:
                 card.card.remove_css_class("clip-card-selected")
+
+    def _select_all_visible(self) -> None:
+        focus = self.get_focus()
+        if focus is self._search_entry:
+            # Let Ctrl+A select search text when the user is typing there.
+            return
+        if not self._clips:
+            self._toast("No clips to select", 2000)
+            return
+        self._selected_paths = {str(clip.path) for clip in self._clips}
+        for key, card in self._cards_by_key.items():
+            card.set_selected(key[0] in self._selected_paths)
+        self._update_selection_ui()
+        count = len(self._selected_paths)
+        self._toast(
+            f"Selected {count} clip{'s' if count != 1 else ''}", 1800
+        )
 
     def _clear_selection(self) -> None:
         self._selected_paths.clear()
