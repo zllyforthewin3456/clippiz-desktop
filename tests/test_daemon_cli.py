@@ -650,6 +650,29 @@ class DaemonCliTests(unittest.TestCase):
         # Missing id reports a useful error instead of crashing.
         self.assertEqual(self.run_cli("trash", "restore", "nope").returncode, 1)
 
+    def test_positions_cli_lists_and_clears(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        clip.write_bytes(b"x")
+        pos_file = self.root / "config" / "player_positions.json"
+        pos_file.parent.mkdir(parents=True, exist_ok=True)
+        pos_file.write_text(json.dumps({str(clip): 12.5}), encoding="utf-8")
+        listed = self.run_cli("positions", "list", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        rows = json.loads(listed.stdout)
+        self.assertEqual(rows[0]["seconds"], 12.5)
+        self.assertIs(rows[0]["exists"], True)
+        refused = self.run_cli("positions", "clear", "--all")
+        self.assertEqual(refused.returncode, 2)
+        cleared = self.run_cli("positions", "clear", str(clip), "--json")
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertEqual(json.loads(pos_file.read_text(encoding="utf-8")), {})
+        pos_file.write_text(json.dumps({str(clip): 3.0, str(clips / "b.mp4"): 4.0}), encoding="utf-8")
+        all_cleared = self.run_cli("positions", "clear", "--all", "--yes", "--json")
+        self.assertEqual(all_cleared.returncode, 0, all_cleared.stderr)
+        self.assertEqual(json.loads(all_cleared.stdout)["cleared"], 2)
+
     def test_autostart_cli_toggles_entry(self) -> None:
         status = self.run_cli("autostart", "status", "--json")
         self.assertEqual(status.returncode, 0, status.stderr)

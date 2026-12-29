@@ -1089,6 +1089,57 @@ def cmd_restore_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_positions(args: argparse.Namespace) -> int:
+    action = getattr(args, "positions_action", None) or "list"
+    if action == "list":
+        positions = player_state.load_positions()
+        rows = [
+            {"path": key, "seconds": value, "exists": Path(key).is_file()}
+            for key, value in sorted(positions.items(), key=lambda item: item[0].casefold())
+        ]
+        if getattr(args, "json", False):
+            print(json.dumps(rows, indent=2))
+        elif not rows:
+            print("No saved playback positions")
+        else:
+            for row in rows:
+                print(f"{row['seconds']:.1f}s  {row['path']}")
+        return 0
+    if action == "clear":
+        if getattr(args, "all", False):
+            if not getattr(args, "yes", False):
+                print("Refusing to clear all positions without --yes", file=sys.stderr)
+                return 2
+            cleared = 0
+            for key in list(player_state.load_positions()):
+                if player_state.clear_position(key):
+                    cleared += 1
+            if getattr(args, "json", False):
+                print(json.dumps({"cleared": cleared}, indent=2))
+            else:
+                print(f"Cleared {cleared} saved position(s)")
+            return 0
+        clip = getattr(args, "clip", None)
+        if not clip:
+            print("Specify a clip or --all", file=sys.stderr)
+            return 2
+        try:
+            target = _resolve_play_target(clip)
+        except FileNotFoundError:
+            target = Path(clip).expanduser()
+        ok = player_state.clear_position(target)
+        if not ok:
+            print("Could not clear saved position", file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps({"path": str(target), "cleared": True}, indent=2))
+        else:
+            print(f"Cleared saved position: {target}")
+        return 0
+    print(f"Unknown positions action: {action}", file=sys.stderr)
+    return 2
+
+
 def cmd_autostart(args: argparse.Namespace) -> int:
     action = getattr(args, "autostart_action", None) or "status"
     if action == "status":
@@ -1726,6 +1777,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_cleanup = sub.add_parser("cleanup", help="remove stale caches/temp files")
     p_cleanup.add_argument("--json", action="store_true", help="print JSON")
 
+    p_pos = sub.add_parser("positions", help="list/clear saved player resume positions")
+    pos_sub = p_pos.add_subparsers(dest="positions_action")
+    p_list = pos_sub.add_parser("list", help="list resume positions")
+    p_list.add_argument("--json", action="store_true", help="print JSON")
+    p_clear = pos_sub.add_parser("clear", help="clear one clip or all positions")
+    p_clear.add_argument("clip", nargs="?", default=None)
+    p_clear.add_argument("--all", action="store_true", help="clear every saved position")
+    p_clear.add_argument("--yes", action="store_true", help="confirm clear --all")
+    p_clear.add_argument("--json", action="store_true", help="print JSON")
+
     p_auto = sub.add_parser("autostart", help="show or toggle login autostart")
     auto_sub = p_auto.add_subparsers(dest="autostart_action")
     a_status = auto_sub.add_parser("status", help="show autostart status")
@@ -1864,6 +1925,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "stats": cmd_stats,
         "import": cmd_import,
         "cleanup": cmd_cleanup,
+        "positions": cmd_positions,
         "autostart": cmd_autostart,
         "share": cmd_share,
         "trash": cmd_trash,

@@ -69,3 +69,4 @@
 67. Gallery single/batch delete now moves clips into the hidden reversible Trash store instead of permanently unlinking files.
 68. Added `clippiz share CLIP [--json]` to prepare MP4 clips for clipboard/chat sharing and convert non-MP4 clips via the share cache.
 69. Added `clippiz autostart status|on|off [--json]` to inspect and toggle the XDG login autostart entry without opening Settings.
+70. Added `clippiz positions list|clear` commands with JSON output and explicit `--all --yes` confirmation for bulk resume-position cleanup.

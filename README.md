@@ -527,6 +527,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz trash [list|restore ID|empty --yes] [--json]` | Manage reversibly deleted clips |
 | `./clippiz share CLIP [--json]` | Prepare a shareable MP4 path (converting non-MP4 into cache) |
 | `./clippiz autostart [status|on|off] [--json]` | Inspect or toggle the XDG login autostart entry |
+| `./clippiz positions [list|clear CLIP|clear --all --yes] [--json]` | Inspect or clear saved player resume positions |
 | `./clippiz restore-config [--json]` | Restore settings from `config/config.json.bak` |
 | `./clippiz config list|get KEY|set KEY VALUE|reset|export|import [--json]` | Inspect, update, reset or back up settings |
 | `./clippiz favorites [list|add CLIP|remove CLIP] [--json]` | Manage starred clips from the CLI |
