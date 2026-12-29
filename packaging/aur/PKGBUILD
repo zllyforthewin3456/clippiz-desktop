@@ -24,6 +24,8 @@ optdepends=(
     'niri: Specific App/Game capture and hotkey integration'
 )
 makedepends=('git')
+# The vendored recorder binaries are already stripped.
+options=('!strip' '!debug')
 source=("$pkgname::git+${url}.git#branch=main")
 sha256sums=('SKIP')
 
