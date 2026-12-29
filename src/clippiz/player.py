@@ -1188,7 +1188,17 @@ class PlayerWindow(Adw.Window):
         self._update_frame_save_ui()
         self._update_loop_ui()
         self._update_speed_ui()
+        self._update_volume_ui()
         self._update_play_controls()
+
+    def _update_volume_ui(self) -> None:
+        hint_down = self._shortcut_hint("volume_down").strip(" ()")
+        hint_up = self._shortcut_hint("volume_up").strip(" ()")
+        if hint_down or hint_up:
+            label = f"{self._volume}% ({hint_down}/{hint_up})".strip("/")
+            self._volume_scale.set_tooltip_text(f"Volume: {label}")
+        else:
+            self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
 
     def _update_frame_save_ui(self) -> None:
         self._frame_save_btn.set_tooltip_text(
@@ -1278,12 +1288,18 @@ class PlayerWindow(Adw.Window):
             return
         value = max(0, min(100, value))
         if value == self._volume:
-            self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
+            self._update_volume_ui()
             return
         self._volume = value
-        self._volume_scale.set_tooltip_text(f"Volume: {self._volume}%")
+        self._update_volume_ui()
         self._save_volume_preference(value)
         self._schedule_volume_apply()
+
+    def _change_volume(self, delta: int) -> None:
+        target = max(0, min(100, int(self._volume) + int(delta)))
+        if target == self._volume:
+            return
+        self._volume_scale.set_value(float(target))
 
     def _apply_volume_live(self) -> None:
         if self._media_error is not None:
@@ -2001,6 +2017,12 @@ class PlayerWindow(Adw.Window):
             return True
         if action == "mute":
             self._toggle_mute()
+            return True
+        if action == "volume_up":
+            self._change_volume(5)
+            return True
+        if action == "volume_down":
+            self._change_volume(-5)
             return True
         if action == "fullscreen":
             self._toggle_fullscreen()

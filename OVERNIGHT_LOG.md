@@ -22,3 +22,4 @@
 20. Expanded `clippiz clips` with `--category`, `--uncategorized`, `--search`, `--sort` (newest/oldest/name/size) and `--limit` for scriptable clip browsing.
 21. Added locked atomic `config.update_config()` merging and switched player preference writes to it, preventing concurrent volume/speed/loop saves from overwriting each other.
 22. Added configurable player shortcuts for cycling playback speed (`S`) and toggling loop (`L`), with tooltips and Settings rows.
+23. Added configurable player volume Up/Down shortcuts that adjust volume in 5% steps with tooltip hints and persisted volume.

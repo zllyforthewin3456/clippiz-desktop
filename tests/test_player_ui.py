@@ -252,6 +252,8 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertEqual(defaults["player_hotkey_save_frame"], "C")
         self.assertEqual(defaults["player_hotkey_speed_next"], "S")
         self.assertEqual(defaults["player_hotkey_loop_toggle"], "L")
+        self.assertEqual(defaults["player_hotkey_volume_up"], "Up")
+        self.assertEqual(defaults["player_hotkey_volume_down"], "Down")
         self.assertIn(
             ("save_frame", "Save current frame"),
             config.PLAYER_HOTKEY_ACTIONS,
@@ -416,6 +418,8 @@ def check_initial():
             fail("speed cycle shortcut missing from tooltip")
         if "(C)" not in (pw._frame_save_btn.get_tooltip_text() or ""):
             fail("save-frame shortcut missing from tooltip")
+        if "(Down/Up)" not in (pw._volume_scale.get_tooltip_text() or ""):
+            fail("volume shortcuts missing from tooltip")
         if pw._volume_scale.get_value() != 100:
             fail("initial volume should be 100")
         if pw._volume_scale.get_visible() or pw._mute_btn.get_visible():
@@ -451,6 +455,14 @@ def check_paused():
             fail("player_volume was not persisted")
         if "42" not in (pw._volume_scale.get_tooltip_text() or ""):
             fail("volume tooltip did not update")
+        if not pw._on_key_pressed(None, Gdk.KEY_Down, 0, Gdk.ModifierType(0)):
+            fail("volume down shortcut was not handled")
+        if pw._volume != 37:
+            fail("volume down shortcut did not step volume")
+        if not pw._on_key_pressed(None, Gdk.KEY_Up, 0, Gdk.ModifierType(0)):
+            fail("volume up shortcut was not handled")
+        if pw._volume != 42:
+            fail("volume up shortcut did not restore volume")
         # Mute persists too (temporarily allow the audio path; paused so no sound).
         original_audio = player_mod.AUDIO_ENABLED
         player_mod.AUDIO_ENABLED = True
