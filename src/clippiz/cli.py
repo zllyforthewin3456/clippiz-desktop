@@ -601,6 +601,18 @@ def _filter_sort_clip_entries(
         result.sort(
             key=lambda item: (item[1].st_size, -item[1].st_mtime, item[0].name.casefold())
         )
+    elif sort_mode == "favorite":
+        fav_keys = favorites.load_favorites()
+
+        def favorite_order(item: tuple[Path, os.stat_result]) -> tuple:
+            path, st = item
+            return (
+                0 if favorites.clip_key(path) in fav_keys else 1,
+                -st.st_mtime,
+                path.name.casefold(),
+            )
+
+        result.sort(key=favorite_order)
     elif sort_mode in ("longest", "shortest"):
         def duration_order(item: tuple[Path, os.stat_result]) -> tuple:
             seconds = duration_key(item)
@@ -2247,7 +2259,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_clips.add_argument("--search", default="", help="match clip name or category")
     p_clips.add_argument(
         "--sort",
-        choices=("newest", "oldest", "name_asc", "name_desc", "largest", "smallest", "longest", "shortest"),
+        choices=("newest", "oldest", "name_asc", "name_desc", "largest", "smallest", "longest", "shortest", "favorite"),
         default="newest",
         help="sort order (default: newest)",
     )
