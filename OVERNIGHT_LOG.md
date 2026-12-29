@@ -96,3 +96,4 @@
 94. Settings → Storage now has a “Clear player resume positions” button backed by atomic player-state clearing.
 95. Extracted ffprobe duration and ffmpeg thumbnail generation into shared `media.py`, re-exported by the gallery for existing tests/UI.
 96. Added `clippiz thumbnail CLIP [--output FILE] [--json]` using the shared ffmpeg thumbnail generator with output-path validation.
+97. Added `clippiz enable-hotkey [--json]` to write binds and auto-add the validated Clippiz include line to niri config.

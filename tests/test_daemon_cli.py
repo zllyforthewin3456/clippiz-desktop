@@ -102,6 +102,25 @@ class DaemonCliTests(unittest.TestCase):
         self.fail(f"daemon did not reach state {wanted}; last status: {last}")
 
     # --------------------------------------------------------------- tests
+    def test_enable_hotkey_cli_updates_niri_config(self) -> None:
+        cfg_dir = self.root / "xdg-config" / "niri"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        cfg = cfg_dir / "config.kdl"
+        cfg.write_text("input { }\n", encoding="utf-8")
+        old_path = self.env.get("PATH", "")
+        self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        try:
+            res = self.run_cli("enable-hotkey", "--json")
+        finally:
+            self.env["PATH"] = old_path
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertIs(payload["enabled"], True)
+        self.assertIn("Mod+Shift+S", payload["hotkey"])
+        self.assertIn("niri-binds.kdl", cfg.read_text(encoding="utf-8"))
+        status = json.loads(self.run_cli("hotkey-status", "--json").stdout)
+        self.assertIs(status["connected"], True)
+
     def test_cli_basics_without_daemon(self) -> None:
         res = self.run_cli("--version")
         self.assertEqual(res.returncode, 0, res.stderr)
