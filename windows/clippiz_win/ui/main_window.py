@@ -10,6 +10,7 @@ import urllib.parse
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QEvent,
     QEventLoop,
     QFileSystemWatcher,
     QMimeData,
@@ -273,6 +274,31 @@ class _TrimJob(QRunnable):
                 pass
 
 
+class _ImportSignals(QObject):
+    finished = Signal(object, int, list)
+
+
+class _ImportJob(QRunnable):
+    def __init__(self, sources: list[Path], category: str, clips_dir: Path) -> None:
+        super().__init__()
+        self.sources = sources
+        self.category = category
+        self.clips_dir = clips_dir
+        self.signals = _ImportSignals()
+
+    def run(self) -> None:
+        imported = 0
+        errors = []
+        for source in self.sources:
+            try:
+                library.import_clip(source, self.category, self.clips_dir)
+            except (ValueError, OSError, RuntimeError) as exc:
+                errors.append(f"{source.name}: {exc}")
+            else:
+                imported += 1
+        self.signals.finished.emit(self, imported, errors)
+
+
 _UNSET = object()
 
 
@@ -309,9 +335,7 @@ class MainWindow(QMainWindow):
         )
         self._gallery_search = str(self.cfg.get("gallery_search") or "")
         self._gallery_sort = str(self.cfg.get("gallery_sort") or "newest")
-        self._gallery_filter = str(
-            self.cfg.get("gallery_filter") or config.GALLERY_FILTER_ALL
-        )
+        self._gallery_filter = self.cfg["gallery_filter"]
 
         self._busy = False
         self._capture_state = "disconnected"
@@ -330,6 +354,8 @@ class MainWindow(QMainWindow):
         self._merge_job: _MergeJob | None = None
         self._trimming_paths: set[str] = set()
         self._trim_jobs: list[_TrimJob] = []
+        self._import_jobs: set[_ImportJob] = set()
+        self._quit_after_import = False
         self._quit_after_copy = False
         self._quit_after_merge = False
         self._saving = False
@@ -362,6 +388,8 @@ class MainWindow(QMainWindow):
         self._really_quit = False
         self._status_timer: QTimer | None = None
         self._clip_timer: QTimer | None = None
+        self._clips_watcher: QFileSystemWatcher | None = None
+        self._clips_change_timer: QTimer | None = None
         self._tile_size = (224, 126)
         self._view_mode = "grid"
         self._theme_watcher: QFileSystemWatcher | None = None
@@ -393,9 +421,16 @@ class MainWindow(QMainWindow):
             self._status_timer.timeout.connect(self._poll_status)
             self._status_timer.start()
             self._clip_timer = QTimer(self)
-            self._clip_timer.setInterval(3000)
-            self._clip_timer.timeout.connect(self._refresh_clips)
+            self._clip_timer.setInterval(10000)
+            self._clip_timer.timeout.connect(self._refresh_visible_clips)
             self._clip_timer.start()
+            self._clips_change_timer = QTimer(self)
+            self._clips_change_timer.setSingleShot(True)
+            self._clips_change_timer.setInterval(120)
+            self._clips_change_timer.timeout.connect(self._refresh_visible_clips)
+            self._clips_watcher = QFileSystemWatcher(self)
+            self._clips_watcher.directoryChanged.connect(self._schedule_clips_refresh)
+            self._sync_clips_watcher(self._known_categories)
             QTimer.singleShot(100, self._poll_status)
 
     @property
@@ -985,32 +1020,19 @@ class MainWindow(QMainWindow):
             ),
             "": sum(1 for clip in self._all_clips if not clip.category),
         }
-        category_names = library.list_categories(self.clips_dir)
+        category_names = self._known_categories
         for name in category_names:
             counts[name] = sum(1 for clip in self._all_clips if clip.category == name)
-        selected = self._gallery_filter or config.GALLERY_FILTER_ALL
+        selected = self._gallery_filter
         for index in range(self._category_combo.count()):
             data = self._category_combo.itemData(index)
             key = str(data) if isinstance(data, str) else config.GALLERY_FILTER_ALL
-            text = self._category_combo.itemText(index)
-            if key not in (
-                config.GALLERY_FILTER_ALL,
-                config.GALLERY_FILTER_RECENT,
-                config.GALLERY_FILTER_FAVORITES,
-                "",
-            ):
-                glyph = ""
-                for candidate in library.category_icons():
-                    glyph = library.category_icon_glyph(candidate[0])
-                    if glyph and text.startswith(glyph):
-                        text = text[len(glyph):].strip()
-                        break
             label = (
                 "All clips" if key == config.GALLERY_FILTER_ALL
                 else "Recent 7d" if key == config.GALLERY_FILTER_RECENT
                 else "Favorites" if key == config.GALLERY_FILTER_FAVORITES
                 else "Uncategorized" if key == ""
-                else text
+                else key
             )
             button = RailChipButton(
                 label,
@@ -1032,7 +1054,7 @@ class MainWindow(QMainWindow):
     def _sync_category_chips(self) -> None:
         if not hasattr(self, "_chip_buttons"):
             return
-        selected = self._gallery_filter or config.GALLERY_FILTER_ALL
+        selected = self._gallery_filter
         for button in self._chip_buttons:
             button.blockSignals(True)
             button.setChecked(getattr(button, "_chip_category", None) == selected)
@@ -1137,8 +1159,10 @@ class MainWindow(QMainWindow):
                 return index
         return -1
 
-    def _populate_categories(self) -> None:
-        desired = self._gallery_filter or config.GALLERY_FILTER_ALL
+    def _populate_categories(self, category_names: list[str] | None = None) -> None:
+        desired = self._gallery_filter
+        if category_names is None:
+            category_names = library.list_categories(self.clips_dir)
         self._category_combo.blockSignals(True)
         self._category_combo.clear()
         self._category_combo.addItem(
@@ -1153,7 +1177,7 @@ class MainWindow(QMainWindow):
         self._category_combo.addItem(
             theme.category_swatch_icon("orange", "star"), "★ Favorites", config.GALLERY_FILTER_FAVORITES
         )
-        for name in library.list_categories(self.clips_dir):
+        for name in category_names:
             color_key, icon_key = library.category_style(self._category_meta, name)
             glyph = library.category_icon_glyph(icon_key)
             self._category_combo.addItem(
@@ -1173,12 +1197,12 @@ class MainWindow(QMainWindow):
             self._game_filter_combo.clear()
             self._game_filter_combo.addItem("Games", config.GALLERY_FILTER_ALL)
             self._game_filter_combo.addItem("Uncategorized", "")
-            for name in library.list_categories(self.clips_dir):
+            for name in category_names:
                 self._game_filter_combo.addItem(name, name)
-            gidx = self._game_filter_combo.findData(self._gallery_filter or config.GALLERY_FILTER_ALL)
+            gidx = self._game_filter_combo.findData(self._gallery_filter)
             self._game_filter_combo.setCurrentIndex(gidx if gidx >= 0 else 0)
             self._game_filter_combo.blockSignals(False)
-        self._known_categories = tuple(library.list_categories(self.clips_dir))
+        self._known_categories = tuple(category_names)
         self._rebuild_category_chips()
         self._update_category_buttons()
 
@@ -1376,11 +1400,53 @@ class MainWindow(QMainWindow):
         self._update_storage_warning()
         return deleted
 
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().showEvent(event)
+        self._schedule_clips_refresh()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and not self.isMinimized():
+            self._schedule_clips_refresh()
+
+    def _schedule_clips_refresh(self) -> None:
+        timer = self._clips_change_timer
+        if timer is not None and self.isVisible() and not timer.isActive():
+            timer.start()
+
+    def _refresh_visible_clips(self) -> None:
+        if not self._really_quit and self.isVisible() and not self.isMinimized():
+            self._refresh_clips()
+
+    def _sync_clips_watcher(self, category_names: list[str] | tuple[str, ...]) -> None:
+        watcher = self._clips_watcher
+        if watcher is None:
+            return
+        desired = {str(self.clips_dir)}
+        desired.update(str(self.clips_dir / name) for name in category_names)
+        watched = set(watcher.directories())
+        if watched - desired:
+            watcher.removePaths(sorted(watched - desired))
+        if desired - watched:
+            watcher.addPaths(sorted(desired - watched))
+
+    def _teardown_clips_watcher(self) -> None:
+        if self._clips_change_timer is not None:
+            self._clips_change_timer.stop()
+        watcher = self._clips_watcher
+        if watcher is not None:
+            self._clips_watcher = None
+            watched = watcher.directories()
+            if watched:
+                watcher.removePaths(watched)
+            watcher.deleteLater()
+
     def _refresh_clips(self, force: bool = False) -> None:
         self._ensure_clips_dir()
         self._category_meta = library.load_category_meta(self.category_meta_path)
-        all_clips = library.scan_clips(self.clips_dir, library.ALL_CATEGORIES)
         category_names = library.list_categories(self.clips_dir)
+        self._sync_clips_watcher(category_names)
+        all_clips = library.scan_clips(self.clips_dir, library.ALL_CATEGORIES)
         try:
             pruned = library._require_categories().prune_category_meta(
                 valid_names=set(category_names),
@@ -1403,7 +1469,7 @@ class MainWindow(QMainWindow):
             self._favorites = pruned_favorites
             favorites.save_favorites(self._favorites, self.favorites_path)
 
-        filter_value = self._gallery_filter or config.GALLERY_FILTER_ALL
+        filter_value = self._gallery_filter
         if (
             filter_value
             not in (
@@ -1608,7 +1674,7 @@ class MainWindow(QMainWindow):
                 clear_label="Clear search" if query else "Show all clips",
             )
         if tuple(category_names) != tuple(getattr(self, "_known_categories", ())):
-            self._populate_categories()
+            self._populate_categories(category_names)
         else:
             self._rebuild_category_chips()
         self._sync_category_chips()
@@ -2342,9 +2408,7 @@ class MainWindow(QMainWindow):
         self.cfg = latest
         self._gallery_search = str(latest.get("gallery_search") or "")
         self._gallery_sort = str(latest.get("gallery_sort") or "newest")
-        self._gallery_filter = str(
-            latest.get("gallery_filter") or config.GALLERY_FILTER_ALL
-        )
+        self._gallery_filter = latest["gallery_filter"]
         if hasattr(self, "_search_debounce_timer"):
             self._search_debounce_timer.stop()
         self._search_edit.blockSignals(True)
@@ -3106,19 +3170,8 @@ class MainWindow(QMainWindow):
                 "That category no longer exists", 3500
             )
             return False
-        imported, failed = self._import_paths_to_clips(
-            paths, category or None
-        )
-        if imported:
-            self.statusBar().showMessage(
-                f"Imported {imported} clip{'s' if imported != 1 else ''}",
-                4000,
-            )
-        if failed:
-            self.statusBar().showMessage(
-                f"Could not import {failed} file(s)", 5000
-            )
-        return bool(imported or failed)
+        self._start_import(paths, category)
+        return True
 
     def _handle_clip_drop(self, category: str, payload: object) -> bool:
         if (
@@ -3638,9 +3691,7 @@ class MainWindow(QMainWindow):
         self.cfg = saved
         self._gallery_search = str(self.cfg.get("gallery_search") or "")
         self._gallery_sort = str(self.cfg.get("gallery_sort") or "newest")
-        self._gallery_filter = str(
-            self.cfg.get("gallery_filter") or config.GALLERY_FILTER_ALL
-        )
+        self._gallery_filter = self.cfg["gallery_filter"]
         if hasattr(self, "_search_debounce_timer"):
             self._search_debounce_timer.stop()
         self._search_edit.blockSignals(True)
@@ -3901,53 +3952,41 @@ class MainWindow(QMainWindow):
         # refresh_theme_branding also updates all open players.
         self.refresh_theme_branding()
 
-    def _import_paths_to_clips(
-        self, sources: list[Path], category: str | None = None
-    ) -> tuple[int, int]:
-        imported = 0
-        failed = 0
-        for source in sources:
-            try:
-                source_path = Path(source)
-                dest_dir = (
-                    self.clips_dir / category if category else self.clips_dir
-                )
-                dest_dir.mkdir(parents=True, exist_ok=True)
-                shared_safe_fs = library._require_safe_fs()
-                shared_safe_fs.copy_no_replace(source_path, dest_dir)
-                imported += 1
-            except Exception:
-                failed += 1
-        if imported or failed:
-            self._last_clip_signature = None
-            self._populate_categories()
-            self._refresh_clips(force=True)
-        return imported, failed
+    def _start_import(self, sources: list[Path], category: str) -> None:
+        job = _ImportJob(sources, category, self.clips_dir)
+        self._import_jobs.add(job)
+        job.signals.finished.connect(self._finish_import)
+        self.statusBar().showMessage(f"Importing {len(sources)} clip(s)…", 2500)
+        self._pool.start(job, 1)
+
+    def _finish_import(self, job: _ImportJob, imported: int, errors: list[str]) -> None:
+        self._import_jobs.discard(job)
+        if imported:
+            if job.clips_dir == self.clips_dir:
+                self._refresh_clips(force=True)
+            noun = "clip" if imported == 1 else "clips"
+            self.statusBar().showMessage(f"Imported {imported} {noun}", 4000)
+        if errors:
+            self.statusBar().showMessage(
+                f"Could not import {len(errors)} file(s): {errors[0]}", 6000
+            )
+        if self._quit_after_import and not self._import_jobs:
+            self._quit_after_import = False
+            self._quit_app()
 
     def _prompt_import_clips(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "Import video clips",
             str(Path.home()),
-            "Video clips (*.mp4 *.mkv *.mov *.webm *.avi *.ts *.m4v);;All files (*)",
+            "Video clips (*.mp4 *.mkv *.mov *.webm);;All files (*)",
         )
         if not files:
             return
-        target = None
-        if isinstance(self._gallery_filter, str) and self._gallery_filter not in (
-            config.GALLERY_FILTER_ALL,
-            config.GALLERY_FILTER_RECENT,
-            config.GALLERY_FILTER_FAVORITES,
-            "",
-        ):
-            target = self._gallery_filter
-        imported, failed = self._import_paths_to_clips(
-            [Path(name) for name in files], target
+        target = (
+            self._gallery_filter if self._gallery_filter in self._known_categories else ""
         )
-        message = f"Imported {imported} clip{'s' if imported != 1 else ''}"
-        if failed:
-            message += f" ({failed} failed)"
-        self.statusBar().showMessage(message, 5000)
+        self._start_import([Path(name) for name in files], target)
 
     def _duplicate_clip(self, clip: library.Clip) -> None:
         try:
@@ -4150,6 +4189,10 @@ class MainWindow(QMainWindow):
             self._quit_after_trim = True
             self.statusBar().showMessage("Clippiz will quit once the clip trim finishes.")
             return
+        if self._import_jobs:
+            self._quit_after_import = True
+            self.statusBar().showMessage("Clippiz will quit once clip import finishes.")
+            return
         self._really_quit = True
         for timer in (self._status_timer, self._clip_timer):
             if timer is not None:
@@ -4167,6 +4210,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self._teardown_theme_watcher()
+        self._teardown_clips_watcher()
         self._pool.clear()
         self._teardown_hotkey()
         for player in list(self._players):
@@ -4190,6 +4234,7 @@ class MainWindow(QMainWindow):
                 pass
         if self._really_quit:
             self._teardown_theme_watcher()
+            self._teardown_clips_watcher()
             event.accept()
             return
         if self._tray_available and self._tray is not None and self._tray.isVisible():

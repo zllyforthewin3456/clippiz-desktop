@@ -8,8 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QDropEvent, QKeyEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 try:
@@ -77,7 +78,7 @@ class WindowsUiParityTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication(["clippiz-parity-test"])
 
-    def _make_window(self, root: Path, cfg: dict | None = None):
+    def _make_window(self, root: Path, cfg: dict | None = None, *, start_timers=False):
         clips = root / "clips"
         clips.mkdir(exist_ok=True)
         cfg_path = root / "config.json"
@@ -89,7 +90,7 @@ class WindowsUiParityTests(unittest.TestCase):
         window = MainWindow(
             config_path=cfg_path,
             controller=controller,
-            start_timers=False,
+            start_timers=start_timers,
         )
         return window, controller, clips, cfg_path
 
@@ -98,6 +99,60 @@ class WindowsUiParityTests(unittest.TestCase):
         window.close()
         window.deleteLater()
         self.app.processEvents()
+
+    def _wait_for(self, condition) -> None:
+        deadline = time.monotonic() + 8
+        while not condition() and time.monotonic() < deadline:
+            QTest.qWait(20)
+        self.assertTrue(condition())
+
+    def test_uncategorized_chip_filters_and_persists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            category = root / "clips" / "Funny"
+            category.mkdir(parents=True)
+            (category / "Categorized.mp4").write_bytes(b"clip")
+            (category.parent / "Loose.mp4").write_bytes(b"clip")
+            window, _, _, cfg_path = self._make_window(root)
+            try:
+                chip = next(btn for btn in window._chip_buttons if btn.category_value == "")
+                chip.click()
+                self.assertEqual([clip.name for clip in window._clips], ["Loose.mp4"])
+                self.assertEqual(config.load_config(cfg_path)["gallery_filter"], "")
+            finally:
+                self._close_window(window)
+            window = MainWindow(
+                config_path=cfg_path, controller=_FakeController(), start_timers=False
+            )
+            try:
+                self.assertEqual([clip.name for clip in window._clips], ["Loose.mp4"])
+                self.assertEqual(window._game_filter_combo.currentData(), "")
+                chip = next(btn for btn in window._chip_buttons if btn.category_value == "")
+                self.assertTrue(chip.isChecked())
+            finally:
+                self._close_window(window)
+
+    def test_external_changes_refresh_visible_gallery_and_new_categories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            window, _, clips, _ = self._make_window(Path(tmp), start_timers=True)
+            try:
+                window._clip_timer.stop()
+                window.show()
+                self._wait_for(lambda: not window._clips_change_timer.isActive())
+                category = clips / "Funny"
+                category.mkdir()
+                self._wait_for(
+                    lambda: str(category) in window._clips_watcher.directories()
+                )
+                (category / "External.mp4").write_bytes(b"clip")
+                self._wait_for(lambda: window._clip_list.count() == 1)
+                window.hide()
+                (category / "Hidden.mp4").write_bytes(b"clip")
+                self.assertEqual(window._clip_list.count(), 1)
+                window.show()
+                self._wait_for(lambda: window._clip_list.count() == 2)
+            finally:
+                self._close_window(window)
 
     def test_player_inspector_wheel_click_hotkeys_and_persistence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,11 +404,19 @@ class WindowsUiParityTests(unittest.TestCase):
                     return_value=([str(external)], ""),
                 ):
                     window._import_clips_btn.click()
+                self._wait_for(lambda: not window._import_jobs)
                 imported = clips / "External.mp4"
                 self.assertTrue(imported.is_file())
                 self.assertEqual(imported.read_bytes(), b"external")
                 self.assertIn("Imported 1 clip", window.statusBar().currentMessage())
                 self.assertEqual(window._clip_list.count(), 3)
+
+                invalid = root / "Notes.txt"
+                invalid.write_text("not a video", encoding="utf-8")
+                self.assertTrue(window._handle_external_drop("", [invalid]))
+                self._wait_for(lambda: not window._import_jobs)
+                self.assertFalse((clips / invalid.name).exists())
+                self.assertIn("Only MP4, MKV, MOV and WebM", window.statusBar().currentMessage())
 
                 # Duplicate creates a collision-suffixed copy in place.
                 source_clip = next(
@@ -1616,6 +1679,7 @@ class WindowsUiParityTests(unittest.TestCase):
                 external = root / "External.mp4"
                 external.write_bytes(b"external")
                 self.assertTrue(window._handle_external_drop("Funny", [external]))
+                self._wait_for(lambda: not window._import_jobs)
                 self.assertTrue((clips / "Funny" / "External.mp4").is_file())
                 self.assertTrue(external.is_file())
 
@@ -1624,8 +1688,19 @@ class WindowsUiParityTests(unittest.TestCase):
                 external2.write_bytes(b"external2")
                 mime = QMimeData()
                 mime.setUrls([QUrl.fromLocalFile(str(external2))])
-                self.assertTrue(window._handle_qdrop("", mime))
+                uncategorized_chip = next(
+                    btn for btn in window._chip_buttons if btn.category_value == ""
+                )
+                event = QDropEvent(
+                    QPointF(), Qt.DropAction.CopyAction | Qt.DropAction.MoveAction,
+                    mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier,
+                )
+                uncategorized_chip.dropEvent(event)
+                self.assertTrue(event.isAccepted())
+                self.assertEqual(event.dropAction(), Qt.DropAction.CopyAction)
+                self._wait_for(lambda: not window._import_jobs)
                 self.assertTrue((clips / "External2.mp4").is_file())
+                self.assertTrue(external2.is_file())
 
                 # URI list helper parses local file:// URIs.
                 parsed = main_window_module.paths_from_uri_list(

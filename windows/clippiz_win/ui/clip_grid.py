@@ -36,14 +36,17 @@ ROLE_GLYPH = int(Qt.ItemDataRole.UserRole) + 7
 CLIPS_MIME = "application/x-clippiz-clips"
 
 
-def _mime_has_clips(mime) -> bool:
-    if mime is None:
-        return False
-    return bool(
-        mime.hasFormat(CLIPS_MIME)
-        or mime.hasUrls()
-        or mime.hasText()
-    )
+def _clip_drop_action(event: QDropEvent) -> Qt.DropAction:
+    mime = event.mimeData()
+    if mime.hasFormat(CLIPS_MIME):
+        action = Qt.DropAction.MoveAction
+    elif mime.hasUrls() and any(url.isLocalFile() for url in mime.urls()):
+        action = Qt.DropAction.CopyAction
+    elif mime.hasText() and not mime.hasUrls():
+        return event.proposedAction()
+    else:
+        return Qt.DropAction.IgnoreAction
+    return action if event.possibleActions() & action else Qt.DropAction.IgnoreAction
 
 
 class FlowLayout(QLayout):
@@ -226,15 +229,19 @@ class RailChipButton(QPushButton):
         theme.set_dynamic_property(self, "dropActive", bool(active))
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if _mime_has_clips(event.mimeData()):
+        action = _clip_drop_action(event)
+        if action != Qt.DropAction.IgnoreAction:
             self._set_drop_active(True)
-            event.acceptProposedAction()
+            event.setDropAction(action)
+            event.accept()
             return
         event.ignore()
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802
-        if _mime_has_clips(event.mimeData()):
-            event.acceptProposedAction()
+        action = _clip_drop_action(event)
+        if action != Qt.DropAction.IgnoreAction:
+            event.setDropAction(action)
+            event.accept()
             return
         event.ignore()
 
@@ -245,8 +252,12 @@ class RailChipButton(QPushButton):
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         self._set_drop_active(False)
         handler = getattr(self.window_ref, "_handle_qdrop", None)
-        if callable(handler) and handler(self.category_value, event.mimeData()):
-            event.acceptProposedAction()
+        action = _clip_drop_action(event)
+        if action != Qt.DropAction.IgnoreAction and callable(handler) and handler(
+            self.category_value, event.mimeData()
+        ):
+            event.setDropAction(action)
+            event.accept()
             return
         event.ignore()
 
@@ -275,15 +286,19 @@ class CategoryHeader(QFrame):
         super().mouseReleaseEvent(event)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if _mime_has_clips(event.mimeData()):
+        action = _clip_drop_action(event)
+        if action != Qt.DropAction.IgnoreAction:
             self._set_drop_active(True)
-            event.acceptProposedAction()
+            event.setDropAction(action)
+            event.accept()
             return
         event.ignore()
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802
-        if _mime_has_clips(event.mimeData()):
-            event.acceptProposedAction()
+        action = _clip_drop_action(event)
+        if action != Qt.DropAction.IgnoreAction:
+            event.setDropAction(action)
+            event.accept()
             return
         event.ignore()
 
@@ -294,8 +309,12 @@ class CategoryHeader(QFrame):
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         self._set_drop_active(False)
         handler = getattr(self.grid.window_ref, "_handle_qdrop", None)
-        if callable(handler) and handler(self.category, event.mimeData()):
-            event.acceptProposedAction()
+        action = _clip_drop_action(event)
+        if action != Qt.DropAction.IgnoreAction and callable(handler) and handler(
+            self.category, event.mimeData()
+        ):
+            event.setDropAction(action)
+            event.accept()
             return
         event.ignore()
 

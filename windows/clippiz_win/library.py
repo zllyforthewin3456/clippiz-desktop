@@ -219,6 +219,10 @@ def create_category(name: str, clips_dir: Path | None = None) -> str:
     return _require_categories().create_category(name, _clips_dir(clips_dir))
 
 
+def import_clip(source: Path, category: str, clips_dir: Path) -> Path:
+    return _require_categories().import_clip(source, category, clips_dir)
+
+
 def rename_category(
     old_name: str, new_name: str, clips_dir: Path | None = None
 ) -> str:
