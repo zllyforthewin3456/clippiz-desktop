@@ -104,3 +104,14 @@ def duration_for_path(
         size = st.st_size
     data = load_duration_cache() if cache is None else cache
     return data.get((str(source), int(mtime_ns), int(size)))
+
+
+def prune_duration_cache(valid_keys: set[tuple[str, int, int]]) -> int:
+    """Drop cached durations whose clip path/mtime/size is no longer valid."""
+    cache = load_duration_cache()
+    stale = [key for key in cache if key not in valid_keys]
+    if not stale:
+        return 0
+    for key in stale:
+        cache.pop(key, None)
+    return len(stale) if save_duration_cache(cache) else 0

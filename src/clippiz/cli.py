@@ -1004,11 +1004,22 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     pruned_categories = categories.prune_category_meta()
     clip_paths = _list_clips()
     pruned_positions = player_state.prune_missing_positions(clip_paths)
+    entry_keys = {
+        (str(path), st.st_mtime_ns, st.st_size) for path, st in _list_clip_entries()
+    }
+    pruned_durations = clip_meta.prune_duration_cache(entry_keys)
+    fav_before = favorites.load_favorites()
+    fav_after = favorites.prune_missing(fav_before)
+    pruned_favorites = sorted(fav_before - fav_after)
+    if pruned_favorites:
+        favorites.save_favorites(fav_after)
     payload = {
         "temp_files": [str(path) for path in removed_temps],
         "share_cache": [str(path) for path in removed_shares],
         "category_styles": pruned_categories,
         "player_positions": pruned_positions,
+        "duration_entries": pruned_durations,
+        "favorites": pruned_favorites,
     }
     if getattr(args, "json", False):
         print(json.dumps(payload, indent=2))
@@ -1017,6 +1028,8 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"Removed stale share cache files: {len(removed_shares)}")
     print(f"Pruned category styles: {len(pruned_categories)}")
     print(f"Pruned player positions: {len(pruned_positions)}")
+    print(f"Pruned duration cache entries: {pruned_durations}")
+    print(f"Pruned favorites: {len(pruned_favorites)}")
     return 0
 
 

@@ -57,3 +57,4 @@
 55. `clippiz stats` now reports favorite count, largest clip name/size and total known duration from the shared duration cache.
 56. `clippiz clips --json` now includes each clip’s `favorite` flag alongside its cached duration.
 57. Added `clippiz favorites` subcommands (`list`, `add CLIP`, `remove CLIP`) using the same favorite markers and pruning as the gallery.
+58. `clippiz cleanup` now also prunes stale favorite markers and duration-cache entries for deleted/renamed clips.

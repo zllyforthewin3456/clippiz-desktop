@@ -617,6 +617,11 @@ class DaemonCliTests(unittest.TestCase):
         stale_temp = clips / ".trim-old.mp4"
         stale_temp.write_bytes(b"tmp")
         os.utime(stale_temp, (stale_ts, stale_ts))
+        (config_dir / "favorites.json").write_text(json.dumps(["gone.mp4", "../escape.mp4"]), encoding="utf-8")
+        (self.root / "cache" / "clip_meta.json").write_text(
+            json.dumps([{"path": str(clips / "gone.mp4"), "mtime_ns": 1, "size": 1, "duration": 5.0}]),
+            encoding="utf-8",
+        )
         res = self.run_cli("cleanup", "--json")
         self.assertEqual(res.returncode, 0, res.stderr)
         payload = json.loads(res.stdout)
@@ -624,6 +629,8 @@ class DaemonCliTests(unittest.TestCase):
         self.assertEqual(payload["share_cache"], [str(stale_share)])
         self.assertEqual(payload["category_styles"], ["Gone"])
         self.assertEqual(len(payload["player_positions"]), 1)
+        self.assertEqual(payload["duration_entries"], 1)
+        self.assertEqual(payload["favorites"], ["gone.mp4"])
         self.assertFalse(stale_temp.exists())
         self.assertFalse(stale_share.exists())
         self.assertFalse(old_pos.read_text(encoding="utf-8").count("gone.mp4"))
