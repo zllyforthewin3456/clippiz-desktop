@@ -1750,6 +1750,39 @@ def cmd_encoders(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_logs(args: argparse.Namespace) -> int:
+    log_map = {
+        "daemon": paths.DAEMON_LOG,
+        "gui": paths.GUI_LOG,
+        "gsr": paths.GSR_LOG,
+    }
+    which = getattr(args, "which", "daemon") or "daemon"
+    selected = list(log_map) if which == "all" else [which]
+    if any(name not in log_map for name in selected):
+        print(f"Unknown log: {which}", file=sys.stderr)
+        return 2
+    lines = max(1, int(getattr(args, "lines", 40) or 40))
+    payload: dict[str, Any] = {}
+    for name in selected:
+        path = log_map[name]
+        content: list[str] = []
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            content = text.splitlines()[-lines:]
+        except OSError:
+            content = []
+        payload[name] = {"path": str(path), "lines": content}
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2))
+    else:
+        for name in selected:
+            info = payload[name]
+            print(f"== {name}: {info['path']} ==")
+            for line in info["lines"]:
+                print(line)
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     fails = 0
     warns = 0
@@ -2261,6 +2294,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dup.add_argument("--json", action="store_true", help="print JSON")
 
     sub.add_parser("encoders", help="list encoder options reported by gsr")
+    p_logs = sub.add_parser("logs", help="show recent Clippiz log lines")
+    p_logs.add_argument("--which", choices=("daemon", "gui", "gsr", "all"), default="daemon")
+    p_logs.add_argument("--lines", type=int, default=40)
+    p_logs.add_argument("--json", action="store_true", help="print JSON")
+
     p_doctor = sub.add_parser("doctor", help="check the environment and configuration")
     p_doctor.add_argument("--json", action="store_true", help="print JSON")
     return parser
@@ -2310,6 +2348,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "categories": cmd_categories,
         "duplicate": cmd_duplicate,
         "encoders": cmd_encoders,
+        "logs": cmd_logs,
         "doctor": cmd_doctor,
     }
     handler = handlers.get(args.command)

@@ -1022,6 +1022,22 @@ class DaemonCliTests(unittest.TestCase):
         bad_file.write_text("[1,2]", encoding="utf-8")
         self.assertEqual(self.run_cli("config", "import", str(bad_file)).returncode, 1)
 
+    def test_logs_cli_tails_selected_logs(self) -> None:
+        logs = self.root / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "daemon.log").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        (logs / "gsr.log").write_text("gsr-line\n", encoding="utf-8")
+        res = self.run_cli("logs", "--which", "daemon", "--lines", "2", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(payload["daemon"]["lines"], ["two", "three"])
+        all_logs = self.run_cli("logs", "--which", "all", "--json")
+        self.assertEqual(json.loads(all_logs.stdout)["gsr"]["lines"], ["gsr-line"])
+        text = self.run_cli("logs", "--which", "daemon", "--lines", "1")
+        self.assertIn("three", text.stdout)
+        bad = self.run_cli("logs", "--which", "bogus")
+        self.assertEqual(bad.returncode, 2)
+
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")
         payload = json.loads(res.stdout)
