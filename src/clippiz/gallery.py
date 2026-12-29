@@ -14,6 +14,7 @@ import json
 import logging
 import math
 import os
+import queue
 import shutil
 import signal
 import stat
@@ -23,6 +24,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -52,6 +54,12 @@ FAVORITES_CATEGORY = "__favorites__"
 RECENT_CATEGORY = "__recent__"
 RECENT_DAYS = 7
 CLIP_TILE_SIZES = ((224, 126), (176, 99))
+# Keep decoded card thumbnails bounded in RAM; cards beyond the window can be
+# reloaded from the private JPEG cache when scrolled back into view.
+TEXTURE_CACHE_LIMIT = 64
+GALLERY_POLL_ACTIVE_SECONDS = 1.0
+GALLERY_POLL_IDLE_SECONDS = 2.0
+GALLERY_TICK_SECONDS = 2.0
 SORT_OPTIONS = [
     ("newest", "Newest first"),
     ("oldest", "Oldest first"),
@@ -866,7 +874,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._duration_cache: dict[tuple[str, int, int], float] = load_duration_cache()
         self._duration_save_id = 0
         self._duration_sort_refresh_id = 0
-        self._texture_cache: dict[str, Gdk.Texture] = {}
+        self._texture_cache: OrderedDict[str, Gdk.Texture] = OrderedDict()
         self._last_thumb_gc = 0.0
         self._last_position_prune = 0.0
         self._clips_monitor = None
@@ -878,7 +886,14 @@ class GalleryWindow(Adw.ApplicationWindow):
             tuple[str, int, int], tuple[Optional[float], Optional[Path], Optional[float]]
         ] = {}
         self._pending_jobs: set[tuple[str, int, int]] = set()
-        self._thumb_sem = threading.Semaphore(2)
+        self._meta_queue: queue.Queue[
+            Optional[tuple[Clip, tuple[str, int, int]]]
+        ] = queue.Queue()
+        self._meta_worker: Optional[threading.Thread] = None
+        self._ui_active = False
+        self._active_event = threading.Event()
+        self._services_started = False
+        self._tick_id = 0
         self._poll_wake = threading.Event()
         self._settings_win = None
         self._player_win = None
@@ -890,8 +905,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._apply_status(None, None, initial=True)
 
         self.connect("close-request", self._on_close_request)
+        self.connect("map", self._on_window_map)
+        self.connect("unmap", self._on_window_unmap)
         GLib.timeout_add(200, self._bootstrap)
-        GLib.timeout_add(700, self._tick)
 
     # ------------------------------------------------------------- UI build
     def _build_ui(self) -> None:
@@ -1515,22 +1531,69 @@ class GalleryWindow(Adw.ApplicationWindow):
                 _log_gui(f"Hotkey auto-enable: {ok} {msg}")
         except Exception as exc:
             _log_gui(f"Could not write niri binds: {exc}")
-        self._refresh_hotkey_banner()
-        self._refresh_clips(force=True)
-        theme.start_theme_monitor(self._on_theme_file_changed)
-        try:
-            monitor = Gio.File.new_for_path(str(paths.CLIPS_DIR)).monitor_directory(
-                Gio.FileMonitorFlags.WATCH_MOVES, None
-            )
-            monitor.connect("changed", self._on_clips_dir_changed)
-            self._clips_monitor = monitor
-        except Exception as exc:  # noqa: BLE001 - polling fallback remains
-            _log_gui(f"Clips folder monitor unavailable: {exc!r}")
+        if self._ui_active:
+            self._refresh_hotkey_banner()
+        elif not START_MINIMIZED:
+            self._activate_ui()
         self._status_error = None
         threading.Thread(target=self._poll_loop, daemon=True, name="bm-status").start()
         return False
 
+    def _on_window_map(self, *_args: Any) -> None:
+        if not self._closed:
+            self._activate_ui()
+
+    def _on_window_unmap(self, *_args: Any) -> None:
+        if self._closed:
+            return
+        self._ui_active = False
+        self._active_event.clear()
+        self._poll_wake.set()
+        if self._tick_id:
+            try:
+                GLib.source_remove(self._tick_id)
+            except Exception:
+                pass
+            self._tick_id = 0
+
+    def _activate_ui(self) -> None:
+        if self._closed:
+            return
+        self._ui_active = True
+        self._active_event.set()
+        if not self._services_started:
+            self._services_started = True
+            theme.start_theme_monitor(self._on_theme_file_changed)
+            try:
+                monitor = Gio.File.new_for_path(str(paths.CLIPS_DIR)).monitor_directory(
+                    Gio.FileMonitorFlags.WATCH_MOVES, None
+                )
+                monitor.connect("changed", self._on_clips_dir_changed)
+                self._clips_monitor = monitor
+            except Exception as exc:  # noqa: BLE001 - polling fallback remains
+                _log_gui(f"Clips folder monitor unavailable: {exc!r}")
+        self._refresh_hotkey_banner()
+        self._refresh_clips(force=not self._clips_loaded)
+        self._schedule_tick(GALLERY_TICK_SECONDS * 1000)
+        self._poll_wake.set()
+
+    def _schedule_tick(self, delay_ms: int) -> None:
+        if self._tick_id:
+            try:
+                GLib.source_remove(self._tick_id)
+            except Exception:
+                pass
+            self._tick_id = 0
+        if not self._closed:
+            self._tick_id = GLib.timeout_add(max(100, int(delay_ms)), self._tick)
+
     def _on_close_request(self, *_args) -> bool:
+        if self._tick_id:
+            try:
+                GLib.source_remove(self._tick_id)
+            except Exception:
+                pass
+            self._tick_id = 0
         if self._state_save_id:
             try:
                 GLib.source_remove(self._state_save_id)
@@ -1552,6 +1615,10 @@ class GalleryWindow(Adw.ApplicationWindow):
                 pass
             self._duration_sort_refresh_id = 0
         self._closed = True
+        self._active_event.set()
+        self._poll_wake.set()
+        if self._meta_worker is not None and self._meta_worker.is_alive():
+            self._meta_queue.put(None)
         if self._clips_monitor is not None:
             try:
                 self._clips_monitor.cancel()
@@ -1564,7 +1631,6 @@ class GalleryWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
             self._clips_monitor_source = 0
-        self._poll_wake.set()
         if self._settings_win is not None:
             try:
                 self._settings_win.close()
@@ -1579,7 +1645,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         return False
 
     def _on_clips_dir_changed(self, *_args: Any) -> None:
-        if self._closed:
+        if self._closed or not self._ui_active:
             return
         if self._clips_monitor_source:
             return
@@ -1587,15 +1653,17 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _refresh_from_monitor(self) -> bool:
         self._clips_monitor_source = 0
-        if not self._closed:
+        if not self._closed and self._ui_active:
             self._refresh_clips(force=False)
         return GLib.SOURCE_REMOVE
 
     def _tick(self) -> bool:
-        if self._closed:
-            return False
+        self._tick_id = 0
+        if self._closed or not self._ui_active:
+            return GLib.SOURCE_REMOVE
         self._refresh_clips(force=False)
-        return True
+        self._schedule_tick(int(GALLERY_TICK_SECONDS * 1000))
+        return GLib.SOURCE_REMOVE
 
     def _post(self, callback: Callable[..., Any], *args: Any) -> None:
         def run() -> bool:
@@ -2451,57 +2519,74 @@ class GalleryWindow(Adw.ApplicationWindow):
         adjustment.set_value(max(0.0, min(float(value), max(0.0, upper - page))))
         return False
 
+    def _ensure_meta_worker(self) -> None:
+        if self._meta_worker is not None and self._meta_worker.is_alive():
+            return
+        self._meta_worker = threading.Thread(
+            target=self._meta_worker_loop, daemon=True, name="bm-meta"
+        )
+        self._meta_worker.start()
+
     def _schedule_meta_job(self, clip: Clip, key: tuple[str, int, int]) -> None:
         if key in self._pending_jobs:
             return
         self._pending_jobs.add(key)
+        self._ensure_meta_worker()
+        self._meta_queue.put((clip, key))
 
-        def worker() -> None:
+    def _meta_worker_loop(self) -> None:
+        while True:
+            job = self._meta_queue.get()
+            if job is None:
+                return
+            clip, key = job
             try:
-                with self._thumb_sem:
-                    if self._closed:
-                        return
-                    known = self._meta_cache.get(key)
-                    duration: Optional[float] = None
-                    thumb: Optional[Path] = None
-                    fps: Optional[float] = None
-                    if known is not None:
-                        duration, thumb, fps = known
-                    if duration is None:
-                        cached_duration = self._duration_cache.get(key)
-                        if cached_duration is not None:
-                            duration = float(cached_duration)
-                    thumb_path = thumbnail_cache_path(clip)
-                    if thumb is None:
-                        try:
-                            if thumb_path.exists() and thumb_path.stat().st_size > 0:
-                                thumb = thumb_path
-                        except OSError:
-                            thumb = None
-                    if thumb is None and not self._closed:
-                        # Thumbnail first so the card gets a picture immediately;
-                        # probing metadata can happen while the user already sees it.
-                        thumb = generate_thumbnail(clip.path, thumb_path, duration)
-                    if self._closed:
-                        return
-                    if thumb is not None:
-                        self._meta_cache[key] = (duration, thumb, fps)
-                        if duration is None or fps is None:
-                            self._post(self._meta_ready, key)
-                    if duration is None or fps is None:
-                        probed_duration, fps = probe_clip_timing(clip.path)
-                        if duration is None:
-                            duration = probed_duration
-                    if self._closed:
-                        return
-                    self._meta_cache[key] = (duration, thumb, fps)
-                self._post(self._meta_ready, key)
+                while not self._ui_active and not self._closed:
+                    self._active_event.wait(1.0)
+                if self._closed:
+                    continue
+                self._process_meta_job(clip, key)
             except Exception as exc:  # noqa: BLE001
                 _log_gui(f"Metadata job failed for {clip.name}: {exc!r}")
             finally:
                 self._pending_jobs.discard(key)
 
-        threading.Thread(target=worker, daemon=True, name="bm-meta").start()
+    def _process_meta_job(self, clip: Clip, key: tuple[str, int, int]) -> None:
+        known = self._meta_cache.get(key)
+        duration: Optional[float] = None
+        thumb: Optional[Path] = None
+        fps: Optional[float] = None
+        if known is not None:
+            duration, thumb, fps = known
+        if duration is None:
+            cached_duration = self._duration_cache.get(key)
+            if cached_duration is not None:
+                duration = float(cached_duration)
+        thumb_path = thumbnail_cache_path(clip)
+        if thumb is None:
+            try:
+                if thumb_path.exists() and thumb_path.stat().st_size > 0:
+                    thumb = thumb_path
+            except OSError:
+                thumb = None
+        if thumb is None and not self._closed:
+            # Thumbnail first so the card gets a picture immediately; probing
+            # metadata can happen while the user already sees it.
+            thumb = generate_thumbnail(clip.path, thumb_path, duration)
+        if self._closed:
+            return
+        if thumb is not None:
+            self._meta_cache[key] = (duration, thumb, fps)
+            if duration is None or fps is None:
+                self._post(self._meta_ready, key)
+        if duration is None or fps is None:
+            probed_duration, fps = probe_clip_timing(clip.path)
+            if duration is None:
+                duration = probed_duration
+        if self._closed:
+            return
+        self._meta_cache[key] = (duration, thumb, fps)
+        self._post(self._meta_ready, key)
 
     def _meta_ready(self, key: tuple[str, int, int]) -> None:
         meta = self._meta_cache.get(key)
@@ -2534,17 +2619,18 @@ class GalleryWindow(Adw.ApplicationWindow):
         key = str(thumb)
         cached = self._texture_cache.get(key)
         if cached is not None:
+            self._texture_cache.move_to_end(key)
             return cached
         try:
             texture = Gdk.Texture.new_from_filename(key)
         except (GLib.Error, OSError) as exc:
             _log_gui(f"Could not load thumbnail {thumb}: {exc}")
             return None
-        if len(self._texture_cache) >= 512:
+        while len(self._texture_cache) >= TEXTURE_CACHE_LIMIT:
             try:
-                self._texture_cache.pop(next(iter(self._texture_cache)))
-            except (StopIteration, KeyError):
-                pass
+                self._texture_cache.popitem(last=False)
+            except KeyError:
+                break
         self._texture_cache[key] = texture
         return texture
 
@@ -4249,7 +4335,13 @@ class GalleryWindow(Adw.ApplicationWindow):
         first = True
         boot_error: Optional[str] = None
         while not self._closed:
-            status = client.daemon_status(timeout=0.5)
+            # A minimized tray-only gallery keeps one initial status/daemon
+            # check, then parks until the window is mapped again.
+            if not first and not self._ui_active:
+                self._poll_wake.wait()
+                self._poll_wake.clear()
+                continue
+            status = client.daemon_status(timeout=0.6)
             if first:
                 first = False
                 if status is None and not NO_AUTOSTART:
@@ -4265,7 +4357,13 @@ class GalleryWindow(Adw.ApplicationWindow):
                 break
             self._post(self._apply_status, status, boot_error if status is None else None)
             boot_error = None
-            self._poll_wake.wait(0.4)
+            state = str((status or {}).get("state") or "")
+            delay = (
+                GALLERY_POLL_ACTIVE_SECONDS
+                if state in ("running", "starting")
+                else GALLERY_POLL_IDLE_SECONDS
+            )
+            self._poll_wake.wait(delay)
             self._poll_wake.clear()
 
     def _apply_status(

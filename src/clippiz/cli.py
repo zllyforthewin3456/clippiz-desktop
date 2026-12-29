@@ -113,7 +113,21 @@ def _daemon_status_or_none(timeout: float = 1.5) -> Optional[dict]:
 # ---------------------------------------------------------------- commands
 def cmd_gui(args: argparse.Namespace) -> int:
     if getattr(args, "minimized", False):
-        os.environ["CLIPPIZ_START_MINIMIZED"] = "1"
+        # The tray/daemon owns background operation, so a tray-only login does
+        # not need a hidden GTK process retaining the whole UI toolkit in RAM.
+        if os.environ.get("CLIPPIZ_NO_AUTOSTART", "").lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            return 0
+        try:
+            client.ensure_daemon(wait=10.0, start_capture=False)
+        except client.DaemonError as exc:
+            print(f"Could not start Clippiz tray service: {exc}", file=sys.stderr)
+            return 1
+        return 0
     try:
         from . import gallery
     except Exception as exc:  # pragma: no cover - shown to the user

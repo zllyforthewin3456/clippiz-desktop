@@ -119,7 +119,17 @@ def generate_thumbnail(
     else:
         seeks = [0.5, 0.0]
     for seek in seeks:
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+        cmd = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+        ]
         if seek > 0:
             cmd += ["-ss", f"{seek:.3f}"]
         cmd += [

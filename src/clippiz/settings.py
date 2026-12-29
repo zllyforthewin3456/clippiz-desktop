@@ -1669,7 +1669,7 @@ class SettingsWindow(Adw.Window):
     def _windows_timer(self) -> bool:
         if self._closed:
             return False
-        if self._window_mode() and not self._applying:
+        if self._window_mode() and not self._applying and self.get_mapped():
             self._refresh_windows(preserve=True)
         return True
 

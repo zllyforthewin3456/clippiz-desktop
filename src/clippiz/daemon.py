@@ -218,6 +218,7 @@ class CaptureDaemon:
         self._watch_thread: threading.Thread | None = None
         self._server: _ThreadingUnixServer | None = None
         self._tray: object | None = None
+        self._tray_sync_key: tuple[str, str, str] | None = None
         self._window_target: window_capture.WindowInfo | None = None
         self._window_bound_generation: int | None = None
         self._window_bind_pending_generation: int | None = None
@@ -413,6 +414,10 @@ class CaptureDaemon:
                 last_name = ""
                 if self._last_clip and self._last_clip.get("path"):
                     last_name = Path(str(self._last_clip["path"])).name
+            key = (state, message, last_name)
+            if key == self._tray_sync_key:
+                return
+            self._tray_sync_key = key
             tray.set_capture_state(state, message)
             tray.set_last_clip(last_name)
         except Exception:  # noqa: BLE001 - never break capture
@@ -421,6 +426,7 @@ class CaptureDaemon:
     def _stop_tray(self) -> None:
         tray = self._tray
         self._tray = None
+        self._tray_sync_key = None
         if tray is not None:
             try:
                 tray.stop()
@@ -1018,7 +1024,11 @@ class CaptureDaemon:
             log.warning("Could not switch app profile: %s", exc)
 
     def _watcher(self) -> None:
-        while not self._stop_event.wait(0.25):
+        while not self._stop_event.is_set():
+            with self._state_lock:
+                capture_active = self._proc is not None or self._state == "starting"
+            if self._stop_event.wait(0.25 if capture_active else 0.5):
+                break
             auto_restart = False
             auto_restart_generation: int | None = None
             start_failed: str | None = None
@@ -1451,7 +1461,7 @@ class CaptureDaemon:
         server = _ThreadingUnixServer(str(paths.DAEMON_SOCK), _RequestHandler)
         server.daemon_ref = self
         self._server = server
-        server_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2},
+        server_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.5},
                                          name="daemon-socket", daemon=True)
         server_thread.start()
         self._watch_thread = threading.Thread(target=self._watcher, name="gsr-watcher", daemon=True)
@@ -1483,7 +1493,7 @@ class CaptureDaemon:
             log.info("Capture not started automatically; waiting for Start capture")
 
         try:
-            while not self._stop_event.wait(0.5):
+            while not self._stop_event.wait(1.0):
                 pass
         except KeyboardInterrupt:
             pass

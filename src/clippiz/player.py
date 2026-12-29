@@ -52,6 +52,10 @@ FALLBACK_FPS = 30.0
 PLAYBACK_SPEEDS = config.PLAYER_SPEED_CHOICES
 DEFAULT_PLAYBACK_SPEED = config.PLAYER_DEFAULT_SPEED
 POSITION_SAVE_INTERVAL = 1.0
+PLAYER_TICK_MS = 250
+# Cap per-player ffmpeg workers so playback does not fan out across every CPU
+# core while a game/replay capture is using the machine.
+DECODE_THREADS = max(1, min(2, os.cpu_count() or 2))
 
 _CODEC_LABELS = {
     "h264": "H.264",
@@ -588,7 +592,7 @@ class PlayerWindow(Adw.Window):
         self.add_controller(key_controller)
         self.connect("close-request", self._on_close_request)
 
-        self._tick_id = GLib.timeout_add(100, self._tick)
+        self._tick_id = GLib.timeout_add(PLAYER_TICK_MS, self._tick)
         if self._media_error:
             self._show_error(self._media_error)
         else:
@@ -1463,7 +1467,9 @@ class PlayerWindow(Adw.Window):
         self._pos_at_start = self.current_pos()
         self._start_clock = None
         self._playing = False
-        self._pause_streams()
+        # Stop decoder/audio children while paused instead of leaving them
+        # resident; resume restarts cleanly from the saved position.
+        self._stop_streams()
         self._update_play_controls()
         self._update_time_label()
         self._update_progress()
@@ -1555,6 +1561,10 @@ class PlayerWindow(Adw.Window):
             "-hide_banner",
             "-loglevel",
             "error",
+            "-threads",
+            str(DECODE_THREADS),
+            "-filter_threads",
+            "1",
             "-ss",
             f"{position:.3f}",
             "-readrate",
@@ -1708,6 +1718,10 @@ class PlayerWindow(Adw.Window):
             "-hide_banner",
             "-loglevel",
             "error",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
             "-ss",
             f"{position:.3f}",
             "-i",
@@ -1897,6 +1911,9 @@ class PlayerWindow(Adw.Window):
         self._audio_gen += 1
         audio = self._audio_proc
         self._audio_proc = None
+        with self._frame_lock:
+            self._pending_frame = None
+            self._frame_scheduled = False
         for proc in (video, audio):
             if proc is not None:
                 if was_paused and proc.poll() is None:
@@ -2009,10 +2026,11 @@ class PlayerWindow(Adw.Window):
         if self._closing:
             return False
         if self._media_error is None:
-            if not self._progress.pressed:
-                if self._duration > 0:
-                    self._progress.set_fraction(self.current_pos() / self._duration)
-                self._update_time_label()
+            if self._playing or self._progress.pressed:
+                if not self._progress.pressed:
+                    if self._duration > 0:
+                        self._progress.set_fraction(self.current_pos() / self._duration)
+                    self._update_time_label()
             if (
                 self._playing
                 and time.monotonic() - self._last_position_save
