@@ -194,6 +194,32 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Funny/real.mp4", human.stdout)
         self.assertNotIn("secret-outside", human.stdout)
 
+    def test_stats_command_reports_library_summary(self) -> None:
+        clips_dir = self.root / "clips"
+        funny = clips_dir / "Funny"
+        funny.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        for path, size, mtime in (
+            (clips_dir / "a.mp4", 10, now - 86400),
+            (clips_dir / "b.mp4", 20, now - 86400 * 10),
+            (funny / "c.mp4", 30, now - 3600),
+        ):
+            path.write_bytes(b"x" * size)
+            os.utime(path, (mtime, mtime))
+        res = self.run_cli("stats", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        stats = json.loads(res.stdout)
+        self.assertEqual(stats["total_clips"], 3)
+        self.assertEqual(stats["total_size"], 60)
+        self.assertEqual(stats["recent_7d"], 2)
+        self.assertEqual(stats["uncategorized"], 2)
+        self.assertEqual(stats["categories"], {"Funny": 1})
+        self.assertIsNotNone(stats["newest_mtime"])
+        human = self.run_cli("stats")
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("Clips:       3", human.stdout)
+        self.assertIn("Funny: 1", human.stdout)
+
     def test_clips_listing_filters_sorts_and_limits(self) -> None:
         clips_dir = self.root / "clips"
         funny = clips_dir / "Funny"

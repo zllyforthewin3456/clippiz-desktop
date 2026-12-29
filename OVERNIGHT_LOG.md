@@ -25,3 +25,4 @@
 23. Added configurable player volume Up/Down shortcuts that adjust volume in 5% steps with tooltip hints and persisted volume.
 24. The Latest Capture stat card is now clickable and opens the newest clip in the built-in player.
 25. External video files can now be dragged from a file manager onto a category chip/section and are safely imported into that category.
+26. Added `clippiz stats [--json]` for total clip count/size, recent-7-day count, newest/oldest timestamps and category breakdown.

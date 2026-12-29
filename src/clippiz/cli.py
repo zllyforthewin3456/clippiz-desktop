@@ -596,6 +596,65 @@ def cmd_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def _library_stats(now: Optional[float] = None) -> dict[str, Any]:
+    entries = _list_clip_entries()
+    current = time.time() if now is None else float(now)
+    cutoff = current - 7 * 86400
+    categories: dict[str, int] = {}
+    total_size = 0
+    recent = 0
+    oldest: Optional[float] = None
+    newest: Optional[float] = None
+    uncategorized = 0
+    for path, st in entries:
+        size = int(st.st_size)
+        total_size += size
+        category = "" if path.parent == paths.CLIPS_DIR else path.parent.name
+        if category:
+            categories[category] = categories.get(category, 0) + 1
+        else:
+            uncategorized += 1
+        if st.st_mtime >= cutoff:
+            recent += 1
+        if oldest is None or st.st_mtime < oldest:
+            oldest = st.st_mtime
+        if newest is None or st.st_mtime > newest:
+            newest = st.st_mtime
+    return {
+        "root": str(paths.CLIPS_DIR),
+        "total_clips": len(entries),
+        "total_size": total_size,
+        "uncategorized": uncategorized,
+        "categories": dict(sorted(categories.items(), key=lambda item: item[0].casefold())),
+        "recent_7d": recent,
+        "oldest_mtime": oldest,
+        "newest_mtime": newest,
+    }
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    stats = _library_stats()
+    if getattr(args, "json", False):
+        print(json.dumps(stats, indent=2))
+        return 0
+    print(f"Library:     {stats['root']}")
+    print(f"Clips:       {stats['total_clips']}")
+    print(f"Total size:  {_fmt_size(int(stats['total_size']))}")
+    print(f"Last 7 days: {stats['recent_7d']}")
+    print(f"Uncategorized: {stats['uncategorized']}")
+    categories = stats["categories"]
+    if categories:
+        print("Categories:")
+        for name, count in categories.items():
+            print(f"  {name}: {count}")
+    if stats.get("newest_mtime") is not None:
+        newest = datetime.datetime.fromtimestamp(stats["newest_mtime"]).strftime("%Y-%m-%d %H:%M:%S")
+        oldest = datetime.datetime.fromtimestamp(stats["oldest_mtime"]).strftime("%Y-%m-%d %H:%M:%S")
+        print(f"Newest clip: {newest}")
+        print(f"Oldest clip: {oldest}")
+    return 0
+
+
 def _supported_gpu_codecs(info: dict) -> set[str]:
     codecs = set(info.get("video_codecs") or [])
     return codecs
@@ -890,6 +949,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_clips.add_argument("--limit", type=int, default=None, help="show at most N clips")
 
+    p_stats = sub.add_parser("stats", help="show library size/category summary")
+    p_stats.add_argument("--json", action="store_true", help="print JSON")
+
     sub.add_parser("encoders", help="list encoder options reported by gsr")
     sub.add_parser("doctor", help="check the environment and configuration")
     return parser
@@ -913,6 +975,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "include-line": cmd_include_line,
         "hotkey-status": cmd_hotkey_status,
         "clips": cmd_clips,
+        "stats": cmd_stats,
         "encoders": cmd_encoders,
         "doctor": cmd_doctor,
     }
