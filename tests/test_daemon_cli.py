@@ -223,7 +223,10 @@ class DaemonCliTests(unittest.TestCase):
         clip.write_bytes(b"x")
         listed = self.run_cli("categories", "list", "--json")
         self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertEqual(json.loads(listed.stdout), [{"name": "Funny", "clips": 1}])
+        self.assertEqual(
+            json.loads(listed.stdout),
+            [{"name": "Funny", "clips": 1, "size": 1, "color": "blue", "icon": "folder"}],
+        )
         (self.root / "config").mkdir(parents=True, exist_ok=True)
         (self.root / "config" / "favorites.json").write_text(json.dumps(["Funny/clip.mp4"]), encoding="utf-8")
         (self.root / "config" / "player_positions.json").write_text(json.dumps({str(clip): 8.0}), encoding="utf-8")

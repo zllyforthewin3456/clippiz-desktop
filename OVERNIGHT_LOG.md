@@ -102,3 +102,4 @@
 100. Settings → Storage now has a Trash section showing clip count/size with Open folder and Restore all actions; restored the external-drop URI parser after the shared filename refactor.
 101. Added `clippiz logs [--which daemon|gui|gsr|all] [--lines N] [--json]` to inspect recent app logs without opening files manually.
 102. Added `clippiz export-clips DEST CLIP... [--json]` to copy selected clips to a destination folder with a JSON metadata manifest.
+103. `clippiz categories list` now includes per-category total size plus persisted color/icon style in text and JSON output.

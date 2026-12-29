@@ -927,21 +927,35 @@ def cmd_categories(args: argparse.Namespace) -> int:
     if action == "list":
         names = categories.list_categories()
         counts: dict[str, int] = {name: 0 for name in names}
-        for path, _st in _list_clip_entries():
+        sizes: dict[str, int] = {name: 0 for name in names}
+        for path, st in _list_clip_entries():
             if path.parent != paths.CLIPS_DIR and path.parent.name in counts:
                 counts[path.parent.name] += 1
+                sizes[path.parent.name] += int(st.st_size)
+        meta = categories.load_category_meta()
         if as_json:
-            print(
-                json.dumps(
-                    [{"name": name, "clips": counts[name]} for name in names],
-                    indent=2,
+            rows = []
+            for name in names:
+                color, icon = categories.category_style(meta, name)
+                rows.append(
+                    {
+                        "name": name,
+                        "clips": counts[name],
+                        "size": sizes[name],
+                        "color": color,
+                        "icon": icon,
+                    }
                 )
-            )
+            print(json.dumps(rows, indent=2))
         elif not names:
             print("No categories")
         else:
             for name in names:
-                print(f"{name}: {counts[name]}")
+                color, icon = categories.category_style(meta, name)
+                print(
+                    f"{name}: {counts[name]} clip(s), {_fmt_size(sizes[name])} "
+                    f"[{color}/{icon}]"
+                )
         return 0
     if action == "create":
         try:
