@@ -3339,6 +3339,23 @@ class MainWindow(QMainWindow):
         except Exception:
             self._theme_watcher = None
 
+    def _teardown_theme_watcher(self) -> None:
+        if self._theme_reload_timer is not None:
+            self._theme_reload_timer.stop()
+        watcher = self._theme_watcher
+        self._theme_watcher = None
+        if watcher is not None:
+            try:
+                folders = watcher.directories()
+                if folders:
+                    watcher.removePaths(folders)
+            except Exception:
+                pass
+            try:
+                watcher.deleteLater()
+            except Exception:
+                pass
+
     def _reload_theme_from_watcher(self) -> None:
         try:
             theme.reload_theme(QApplication.instance())
@@ -3604,6 +3621,7 @@ class MainWindow(QMainWindow):
                 self._persist_gallery_state()
             except Exception:
                 pass
+        self._teardown_theme_watcher()
         self._pool.clear()
         self._teardown_hotkey()
         for player in list(self._players):
@@ -3626,6 +3644,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         if self._really_quit:
+            self._teardown_theme_watcher()
             event.accept()
             return
         if self._tray_available and self._tray is not None and self._tray.isVisible():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -269,9 +270,10 @@ class ConsoleTests(unittest.TestCase):
         self.assertFalse(changed)
 
         # Native helper fallbacks on non-Windows return False.
-        self.assertFalse(console._attach_parent_process())
-        self.assertFalse(console._console_available())
-        self.assertFalse(console._open_redirected_stream("stdout") is not None)
+        if os.name != "nt":
+            self.assertFalse(console._attach_parent_process())
+            self.assertFalse(console._console_available())
+            self.assertIsNone(console._open_redirected_stream("stdout"))
 
     def test_native_console_helpers_with_mocked_windows_apis(self) -> None:
         import builtins

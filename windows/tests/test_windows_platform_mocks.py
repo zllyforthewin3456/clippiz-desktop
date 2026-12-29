@@ -300,6 +300,7 @@ class SoundPlaybackTests(unittest.TestCase):
         self.assertFalse(sounds.play_save_sound("off"))
 
 
+@unittest.skipIf(os.name == "nt", "Windows mutex is exercised for real on Windows")
 class InstanceWindowsMutexTests(unittest.TestCase):
     def test_acquire_and_release_startup_mutex_paths(self) -> None:
         kernel32 = FakeDLL()
@@ -643,6 +644,7 @@ class WinutilNativeMockTests(unittest.TestCase):
         fake_windll = SimpleNamespace(user32=user32, kernel32=kernel32)
         return ctypes, wintypes, fake_windll, state
 
+    @unittest.skipIf(os.name == "nt", "Real Windows window APIs are tested on Windows")
     def test_native_window_helpers_with_mocked_win32(self) -> None:
         import ctypes
 

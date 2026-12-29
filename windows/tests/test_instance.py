@@ -324,7 +324,8 @@ class InstanceTests(unittest.TestCase):
         self.data.mkdir(parents=True, exist_ok=True)
         instance._load_or_create_key(self.data.resolve())
         socket_path = Path(instance.instance_address(self.data))
-        socket_path.write_bytes(b"stale")
+        if os.name != "nt":
+            socket_path.write_bytes(b"stale")
         return socket_path
 
     def test_request_existing_maps_client_failures(self) -> None:
@@ -544,24 +545,24 @@ class InstanceTests(unittest.TestCase):
         server.stop()
 
     def test_server_oversized_handler_response_and_socket_cleanup(self) -> None:
-        with mock.patch.object(
-            instance, "_family", return_value="AF_UNIX"
-        ):
-            self.data.mkdir(parents=True, exist_ok=True)
-            self._prepare_client_probe()
-            # Existing stale plain file gets cleaned on start.
-            server = self.start_server()
-            self.assertEqual(
-                instance.request_existing(
-                    {"cmd": "ping"}, timeout=2.0, data_dir=self.data
-                ),
-                {"ok": True},
+        self.data.mkdir(parents=True, exist_ok=True)
+        self._prepare_client_probe()
+        # Existing stale plain file gets cleaned on start.
+        server = self.start_server()
+        self.assertEqual(
+            instance.request_existing(
+                {"cmd": "ping"}, timeout=2.0, data_dir=self.data
+            ),
+            {"ok": True},
+        )
+        # Calling start again is harmless.
+        server.start()
+        server.stop()
+        self.servers.remove(server)
+        if os.name != "nt":
+            self.assertFalse(
+                Path(instance.instance_address(self.data)).exists()
             )
-            # Calling start again is harmless.
-            server.start()
-            server.stop()
-            self.servers.remove(server)
-            self.assertFalse(Path(instance.instance_address(self.data)).exists())
 
         handler = mock.Mock(
             return_value={"ok": True, "blob": "x" * (instance._MAX_MESSAGE_BYTES + 1)}
