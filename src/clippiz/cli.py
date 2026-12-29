@@ -1648,30 +1648,39 @@ def cmd_export_clips(args: argparse.Namespace) -> int:
 
 
 def cmd_share(args: argparse.Namespace) -> int:
-    try:
-        source = _resolve_play_target(getattr(args, "clip", None))
-    except FileNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    try:
-        prepared = share.prepare_mp4_for_paste(source)
-    except share.ShareError as exc:
-        print(f"Could not prepare clip for sharing: {exc}", file=sys.stderr)
-        return 1
-    if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "source": str(source),
-                    "path": str(prepared),
-                    "converted": prepared != source,
-                },
-                indent=2,
-            )
+    raw_clips = getattr(args, "clips", None) or []
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    for raw in raw_clips:
+        try:
+            source = _resolve_play_target(raw)
+            prepared = share.prepare_mp4_for_paste(source)
+        except FileNotFoundError as exc:
+            errors.append({"source": str(raw), "error": str(exc)})
+            continue
+        except share.ShareError as exc:
+            errors.append({"source": str(raw), "error": str(exc)})
+            continue
+        results.append(
+            {
+                "source": str(source),
+                "path": str(prepared),
+                "converted": prepared != source,
+            }
         )
+    if getattr(args, "json", False):
+        if len(raw_clips) == 1 and len(results) == 1:
+            print(json.dumps(results[0], indent=2))
+        elif len(raw_clips) == 1 and errors:
+            print(json.dumps({"error": errors[0]["error"]}, indent=2))
+        else:
+            print(json.dumps({"items": results, "errors": errors}, indent=2))
     else:
-        print(str(prepared))
-    return 0
+        for item in results:
+            print(item["path"])
+        for item in errors:
+            print(f"Could not prepare {item['source']}: {item['error']}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 def cmd_trash(args: argparse.Namespace) -> int:
@@ -2450,8 +2459,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_dups = sub.add_parser("duplicates", help="find byte-identical duplicate clips")
     p_dups.add_argument("--json", action="store_true", help="print JSON")
 
-    p_share = sub.add_parser("share", help="prepare a clip as shareable MP4")
-    p_share.add_argument("clip", help="clip path or filename")
+    p_share = sub.add_parser("share", help="prepare clip(s) as shareable MP4")
+    p_share.add_argument("clips", nargs="+", help="clip path or filename")
     p_share.add_argument("--json", action="store_true", help="print JSON")
 
     p_trash = sub.add_parser("trash", help="list/restore/empty the clip trash")

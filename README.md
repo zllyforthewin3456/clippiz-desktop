@@ -528,7 +528,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz cleanup [--json]` | Remove stale temp/share caches, orphan category styles and player positions |
 | `./clippiz retention [--apply] [--json]` | Dry-run or apply configured clip retention/max-count rules |
 | `./clippiz trash [list|restore ID|empty --yes|prune --days N --yes] [--json]` | Manage reversibly deleted clips |
-| `./clippiz share CLIP [--json]` | Prepare a shareable MP4 path (converting non-MP4 into cache) |
+| `./clippiz share CLIP... [--json]` | Prepare shareable MP4 path(s) (converting non-MP4 into cache) |
 | `./clippiz export-catalog [FILE]` | Export a JSON catalog of clips, durations, favorites, stats and category styles |
 | `./clippiz export-clips DEST CLIP... [--json]` | Copy clips to a folder with `clippiz-export.json` metadata manifest |
 | `./clippiz duplicates [--json]` | Find byte-identical duplicate clips by size + SHA-256 |
