@@ -33,7 +33,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trim  # noqa: E402
+from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trash, trim  # noqa: E402
 from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache  # noqa: E402
 from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
 
@@ -4301,7 +4301,7 @@ class GalleryWindow(Adw.ApplicationWindow):
     def _confirm_delete(self, clip: Clip) -> None:
         dialog = Gtk.AlertDialog()
         dialog.set_message("Delete clip?")
-        dialog.set_detail(f"{clip.name} will be permanently deleted.")
+        dialog.set_detail(f"{clip.name} will be moved to Trash (restorable).")
         dialog.set_buttons(["Cancel", "Delete"])
         dialog.set_cancel_button(0)
         dialog.set_default_button(0)
@@ -4321,16 +4321,14 @@ class GalleryWindow(Adw.ApplicationWindow):
         if response != 1:
             return
         fav_key = favorites.clip_key(clip.path)
-        try:
-            if clip.path.exists():
-                delete_clip_file(clip.path)
-        except (OSError, ValueError) as exc:
-            self._toast(f"Could not delete {clip.name}: {exc}", 5000)
-            return
+        if clip.path.exists():
+            if trash.move_clip_to_trash(clip.path) is None:
+                self._toast(f"Could not move {clip.name} to Trash", 5000)
+                return
         self._remove_favorite_key(fav_key)
         player_state.clear_position(clip.path)
         self._remove_cached_files(clip)
-        self._toast(f"Deleted {clip.name}")
+        self._toast(f"Moved {clip.name} to Trash")
         self._selected_paths.discard(str(clip.path))
         self._update_selection_ui()
         self._refresh_clips(force=True)
@@ -4347,7 +4345,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         detail = ", ".join(names)
         if len(clips) > 5:
             detail += f" and {len(clips) - 5} more"
-        dialog.set_detail(f"{detail} will be permanently deleted.")
+        dialog.set_detail(f"{detail} will be moved to Trash (restorable).")
         dialog.set_buttons(["Cancel", "Delete"])
         dialog.set_cancel_button(0)
         dialog.set_default_button(0)
@@ -4376,11 +4374,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         failed = 0
         for raw in clip_paths:
             candidate = Path(raw)
-            try:
-                delete_clip_file(candidate)
-            except (ValueError, FileNotFoundError):
+            if not candidate.exists():
                 continue
-            except OSError:
+            if trash.move_clip_to_trash(candidate) is None:
                 failed += 1
                 continue
             self._remove_favorite_key(favorites.clip_key(candidate))
@@ -4392,7 +4388,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selected_paths.clear()
         self._update_selection_ui()
         if deleted:
-            self._toast(f"Deleted {deleted} clip{'s' if deleted != 1 else ''}", 4000)
+            self._toast(
+                f"Moved {deleted} clip{'s' if deleted != 1 else ''} to Trash", 4000
+            )
         if failed:
             self._toast(f"Could not delete {failed} clip{'s' if failed != 1 else ''}", 5000)
         self._refresh_clips(force=True)
