@@ -13,3 +13,4 @@
 11. Gallery now garbage-collects orphaned thumbnail cache files for deleted/renamed/modified clips while skipping symlinks and in-progress temp files.
 12. Stale player resume positions for deleted/moved-away clips are pruned periodically during gallery scans, preventing unbounded state growth.
 13. Daemon housekeeping now removes old abandoned `.trim-*`/`.merge-*`/`.frame-*` temp files from clips and category folders after crashes.
+14. Daemon housekeeping now prunes old/extra converted MP4 files from the share clipboard cache to keep cache storage bounded.

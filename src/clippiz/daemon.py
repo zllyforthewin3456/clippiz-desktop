@@ -28,6 +28,7 @@ from . import (
     maintenance,
     niri,
     paths,
+    share,
     sounds,
     window_capture,
 )
@@ -338,6 +339,16 @@ class CaptureDaemon:
                 )
         except Exception:  # noqa: BLE001 - cleanup must never break capture
             log.debug("Stale temp cleanup failed (%s)", reason, exc_info=True)
+        try:
+            old_shares = share.prune_share_cache()
+            if old_shares:
+                log.info(
+                    "Housekeeping (%s) removed %d stale share cache file(s)",
+                    reason,
+                    len(old_shares),
+                )
+        except Exception:  # noqa: BLE001 - cleanup must never break capture
+            log.debug("Share cache cleanup failed (%s)", reason, exc_info=True)
         warning = maintenance.disk_space_warning(self.cfg)
         if warning:
             log.warning("Storage (%s): %s", reason, warning)

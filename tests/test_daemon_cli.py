@@ -215,6 +215,31 @@ class DaemonCliTests(unittest.TestCase):
         status = self._status_json()
         self.assertEqual(status.get("state"), "running", status)
 
+    def test_daemon_startup_prunes_stale_share_cache(self) -> None:
+        self._install_fake_gsr()
+        share_dir = self.root / "cache" / "share"
+        share_dir.mkdir(parents=True, exist_ok=True)
+        old_share = share_dir / "old-conversion.mp4"
+        old_share.write_bytes(b"old")
+        old_stamp = time.time() - 10 * 86400
+        os.utime(old_share, (old_stamp, old_stamp))
+        fresh_share = share_dir / "fresh-conversion.mp4"
+        fresh_share.write_bytes(b"fresh")
+        cfg_dir = self.root / "config"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "config.json").write_text(
+            json.dumps({"auto_categorize": False, "app_profiles_enabled": False}),
+            encoding="utf-8",
+        )
+        start = self.run_cli("start-daemon", "--json", timeout=20.0)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self._wait_state(("running",), timeout=10.0)
+        deadline = time.monotonic() + 5.0
+        while old_share.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(old_share.exists(), "stale share cache was not pruned")
+        self.assertTrue(fresh_share.exists(), "fresh share cache should be kept")
+
     def test_direct_monitor_without_capability_does_not_spawn_gsr(self) -> None:
         self._install_fake_gsr()
         config_dir = self.root / "config"
