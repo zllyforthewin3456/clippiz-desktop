@@ -567,6 +567,24 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("config.kdl", checks["Hotkey conflict"]["detail"])
         self.assertGreaterEqual(payload["warnings"], 1)
 
+    def test_config_get_set_cli(self) -> None:
+        got = self.run_cli("config", "get", "player_volume", "--json")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(json.loads(got.stdout), {"key": "player_volume", "value": 100})
+        set_res = self.run_cli("config", "set", "player_volume", "55", "--json")
+        self.assertEqual(set_res.returncode, 0, set_res.stderr)
+        self.assertEqual(json.loads(set_res.stdout)["value"], 55)
+        self.assertEqual(
+            json.loads((self.root / "config" / "config.json").read_text())["player_volume"],
+            55,
+        )
+        muted = self.run_cli("config", "set", "player_muted", "true", "--json")
+        self.assertIs(json.loads(muted.stdout)["value"], True)
+        unknown = self.run_cli("config", "get", "not_a_key")
+        self.assertEqual(unknown.returncode, 1)
+        unknown_set = self.run_cli("config", "set", "not_a_key", "1")
+        self.assertEqual(unknown_set.returncode, 1)
+
     def test_doctor_json_reports_structured_checks(self) -> None:
         res = self.run_cli("doctor", "--json")
         payload = json.loads(res.stdout)

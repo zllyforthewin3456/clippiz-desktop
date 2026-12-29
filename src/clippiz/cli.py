@@ -611,6 +611,57 @@ def cmd_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_config_value(raw: str) -> Any:
+    text = raw.strip()
+    for parser in (json.loads,):
+        try:
+            return parser(text)
+        except (ValueError, TypeError):
+            pass
+    lowered = text.casefold()
+    if lowered in ("true", "yes", "on"):
+        return True
+    if lowered in ("false", "no", "off"):
+        return False
+    return raw
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    action = getattr(args, "settings_action", None) or "get"
+    cfg = config.load_config()
+    if action == "get":
+        key = args.key
+        if key not in config.DEFAULTS:
+            print(f"Unknown config key: {key}", file=sys.stderr)
+            return 1
+        value = cfg.get(key)
+        if getattr(args, "json", False):
+            print(json.dumps({"key": key, "value": value}, indent=2))
+        elif isinstance(value, (dict, list)):
+            print(json.dumps(value))
+        else:
+            print(value)
+        return 0
+    if action == "set":
+        key = args.key
+        if key not in config.DEFAULTS:
+            print(f"Unknown config key: {key}", file=sys.stderr)
+            return 1
+        value = _parse_config_value(args.value)
+        try:
+            updated = config.update_config(**{key: value})
+        except Exception as exc:
+            print(f"Could not update config: {exc}", file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps({"key": key, "value": updated.get(key)}, indent=2))
+        else:
+            print(f"{key}={updated.get(key)}")
+        return 0
+    print(f"Unknown config action: {action}", file=sys.stderr)
+    return 2
+
+
 def cmd_categories(args: argparse.Namespace) -> int:
     action = getattr(args, "categories_action", None) or "list"
     as_json = bool(getattr(args, "json", False))
@@ -1354,6 +1405,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore_cfg = sub.add_parser("restore-config", help="restore config.json.bak")
     p_restore_cfg.add_argument("--json", action="store_true", help="print JSON")
 
+    p_cfg = sub.add_parser("config", help="get or set one config value")
+    cfg_sub = p_cfg.add_subparsers(dest="settings_action")
+    cfg_get = cfg_sub.add_parser("get", help="print one config value")
+    cfg_get.add_argument("key")
+    cfg_get.add_argument("--json", action="store_true", help="print JSON")
+    cfg_set = cfg_sub.add_parser("set", help="validate and save one config value")
+    cfg_set.add_argument("key")
+    cfg_set.add_argument("value")
+    cfg_set.add_argument("--json", action="store_true", help="print JSON")
+
     p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
     p_play.add_argument("--json", action="store_true", help="print JSON")
@@ -1433,6 +1494,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "import": cmd_import,
         "cleanup": cmd_cleanup,
         "restore-config": cmd_restore_config,
+        "config": cmd_config,
         "play": cmd_play,
         "rename": cmd_rename,
         "move": cmd_move,
