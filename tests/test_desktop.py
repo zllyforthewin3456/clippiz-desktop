@@ -1,0 +1,63 @@
+"""Tests for desktop integration helpers."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PROJECT = Path(__file__).resolve().parent.parent
+if str(PROJECT / "src") not in sys.path:
+    sys.path.insert(0, str(PROJECT / "src"))
+
+from clippiz import desktop  # noqa: E402
+
+
+class DesktopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="desktop_", dir=PROJECT / "tests" / "tmp"))
+
+    def tearDown(self) -> None:
+        import shutil
+
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_file_manager_show_command_builds_uri_payload(self) -> None:
+        clip = self.root / "my clip.mp4"
+        clip.write_bytes(b"video")
+        command = desktop.file_manager_show_command(clip, gdbus="/usr/bin/gdbus")
+        self.assertIsNotNone(command)
+        assert command is not None
+        self.assertEqual(command[:2], ["/usr/bin/gdbus", "call"])
+        self.assertIn("org.freedesktop.FileManager1.ShowItems", command)
+        payload = json.loads(command[-2])
+        self.assertEqual(len(payload), 1)
+        self.assertTrue(payload[0].startswith("file://"))
+        self.assertIn("my%20clip.mp4", payload[0])
+        self.assertIsNone(desktop.file_manager_show_command(clip, gdbus=""))
+
+    def test_reveal_returns_false_without_gdbus_or_on_spawn_error(self) -> None:
+        clip = self.root / "clip.mp4"
+        clip.write_bytes(b"x")
+        with mock.patch.object(desktop, "file_manager_show_command", return_value=None):
+            self.assertFalse(desktop.reveal_file_in_file_manager(clip))
+        with mock.patch.object(
+            desktop,
+            "file_manager_show_command",
+            return_value=["gdbus", "call"],
+        ), mock.patch.object(desktop.subprocess, "Popen", side_effect=OSError("no bus")):
+            self.assertFalse(desktop.reveal_file_in_file_manager(clip))
+        proc = object()
+        with mock.patch.object(
+            desktop,
+            "file_manager_show_command",
+            return_value=["gdbus", "call"],
+        ), mock.patch.object(desktop.subprocess, "Popen", return_value=proc) as popen:
+            self.assertTrue(desktop.reveal_file_in_file_manager(clip))
+            popen.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

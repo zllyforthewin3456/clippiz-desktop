@@ -33,7 +33,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import __version__, categories, client, config, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trim  # noqa: E402
+from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trim  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
 
@@ -3766,6 +3766,8 @@ class GalleryWindow(Adw.ApplicationWindow):
         popover.popup()
 
     def _open_clip_location(self, clip: Clip) -> None:
+        if clip.path.is_file() and desktop.reveal_file_in_file_manager(clip.path):
+            return
         try:
             paths.CLIPS_DIR.mkdir(parents=True, exist_ok=True)
             folder = clip.path.parent if clip.path.parent.is_dir() else paths.CLIPS_DIR
