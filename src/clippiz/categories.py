@@ -304,6 +304,28 @@ def rename_category(
     return new_clean
 
 
+def prune_empty_categories(clips_dir: Optional[Path] = None) -> list[str]:
+    """Remove empty top-level category folders (never symlinks/hidden dirs)."""
+    root = clips_root(clips_dir)
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return []
+    removed: list[str] = []
+    for entry in entries:
+        try:
+            if entry.is_symlink() or not entry.is_dir() or entry.name.startswith("."):
+                continue
+            validate_category_name(entry.name)
+            if any(entry.iterdir()):
+                continue
+            entry.rmdir()
+            removed.append(entry.name)
+        except (OSError, ValueError):
+            continue
+    return sorted(removed, key=str.casefold)
+
+
 def delete_category_with_map(
     name: str, clips_dir: Optional[Path] = None
 ) -> dict[Path, Path]:

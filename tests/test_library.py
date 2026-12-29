@@ -177,6 +177,19 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual((self.clips / "clip.mp4").read_bytes(), b"existing-root")
         self.assertEqual(categories.list_categories(self.clips), [])
 
+    def test_prune_empty_categories(self) -> None:
+        categories.create_category("Empty", self.clips)
+        categories.create_category("Keep", self.clips)
+        (self.clips / "Keep" / "clip.mp4").write_bytes(b"x")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.clips / "Linked").symlink_to(outside, target_is_directory=True)
+        removed = categories.prune_empty_categories(self.clips)
+        self.assertEqual(removed, ["Empty"])
+        self.assertFalse((self.clips / "Empty").exists())
+        self.assertTrue((self.clips / "Keep").is_dir())
+        self.assertTrue((self.clips / "Linked").is_symlink())
+
     def test_prune_stale_category_meta(self) -> None:
         meta_path = self.root / "config" / "category_meta.json"
         categories.create_category("Keep", self.clips)

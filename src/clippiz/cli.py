@@ -1042,6 +1042,9 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     removed_temps = maintenance.cleanup_stale_temp_files()
     removed_shares = share.prune_share_cache()
     pruned_categories = categories.prune_category_meta()
+    removed_empty = categories.prune_empty_categories()
+    if removed_empty:
+        categories.prune_category_meta()
     clip_paths = _list_clips()
     pruned_positions = player_state.prune_missing_positions(clip_paths)
     entry_keys = {
@@ -1057,6 +1060,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         "temp_files": [str(path) for path in removed_temps],
         "share_cache": [str(path) for path in removed_shares],
         "category_styles": pruned_categories,
+        "empty_categories": removed_empty,
         "player_positions": pruned_positions,
         "duration_entries": pruned_durations,
         "favorites": pruned_favorites,
@@ -1067,6 +1071,7 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     print(f"Removed stale temp files: {len(removed_temps)}")
     print(f"Removed stale share cache files: {len(removed_shares)}")
     print(f"Pruned category styles: {len(pruned_categories)}")
+    print(f"Removed empty categories: {len(removed_empty)}")
     print(f"Pruned player positions: {len(pruned_positions)}")
     print(f"Pruned duration cache entries: {pruned_durations}")
     print(f"Pruned favorites: {len(pruned_favorites)}")
