@@ -1391,53 +1391,19 @@ def cmd_retention(args: argparse.Namespace) -> int:
 
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """Run safe housekeeping: stale temp files, share cache, metadata, positions."""
-    removed_temps = maintenance.cleanup_stale_temp_files()
-    removed_shares = share.prune_share_cache()
-    removed_trash = trash.prune_trash()
-    pruned_categories = categories.prune_category_meta()
-    removed_empty = categories.prune_empty_categories()
-    if removed_empty:
-        categories.prune_category_meta()
-    clip_paths = _list_clips()
-    pruned_positions = player_state.prune_missing_positions(clip_paths)
-    clip_entries = _list_clip_entries()
-    entry_keys = {
-        (str(path), st.st_mtime_ns, st.st_size) for path, st in clip_entries
-    }
-    valid_thumb_names = {
-        clip_meta.thumbnail_cache_name(path, st.st_mtime_ns, st.st_size)
-        for path, st in clip_entries
-    }
-    pruned_thumbnails = clip_meta.prune_thumbnail_cache(valid_thumb_names)
-    pruned_durations = clip_meta.prune_duration_cache(entry_keys)
-    fav_before = favorites.load_favorites()
-    fav_after = favorites.prune_missing(fav_before)
-    pruned_favorites = sorted(fav_before - fav_after)
-    if pruned_favorites:
-        favorites.save_favorites(fav_after)
-    payload = {
-        "temp_files": [str(path) for path in removed_temps],
-        "share_cache": [str(path) for path in removed_shares],
-        "trash_expired": removed_trash,
-        "category_styles": pruned_categories,
-        "empty_categories": removed_empty,
-        "player_positions": pruned_positions,
-        "duration_entries": pruned_durations,
-        "thumbnails": pruned_thumbnails,
-        "favorites": pruned_favorites,
-    }
+    payload = maintenance.safe_cleanup()
     if getattr(args, "json", False):
         print(json.dumps(payload, indent=2))
         return 0
-    print(f"Removed stale temp files: {len(removed_temps)}")
-    print(f"Removed stale share cache files: {len(removed_shares)}")
-    print(f"Pruned expired trash clips: {removed_trash}")
-    print(f"Pruned category styles: {len(pruned_categories)}")
-    print(f"Removed empty categories: {len(removed_empty)}")
-    print(f"Pruned player positions: {len(pruned_positions)}")
-    print(f"Pruned duration cache entries: {pruned_durations}")
-    print(f"Pruned orphan thumbnails: {pruned_thumbnails}")
-    print(f"Pruned favorites: {len(pruned_favorites)}")
+    print(f"Removed stale temp files: {len(payload['temp_files'])}")
+    print(f"Removed stale share cache files: {len(payload['share_cache'])}")
+    print(f"Pruned expired trash clips: {payload['trash_expired']}")
+    print(f"Pruned category styles: {len(payload['category_styles'])}")
+    print(f"Removed empty categories: {len(payload['empty_categories'])}")
+    print(f"Pruned player positions: {len(payload['player_positions'])}")
+    print(f"Pruned duration cache entries: {payload['duration_entries']}")
+    print(f"Pruned orphan thumbnails: {payload['thumbnails']}")
+    print(f"Pruned favorites: {len(payload['favorites'])}")
     return 0
 
 

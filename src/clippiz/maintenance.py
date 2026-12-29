@@ -229,3 +229,68 @@ def disk_space_warning(
             f"(warning below {threshold_gb} GB)"
         )
     return None
+
+
+def safe_cleanup(
+    *, clips_dir: Optional[Path] = None, trash_days: float = 30.0
+) -> dict[str, object]:
+    """Run all safe housekeeping tasks and return removed-item summary."""
+    from . import categories, clip_meta, favorites, player_state, share, trash
+
+    root = Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
+    removed_temps = cleanup_stale_temp_files(root)
+    removed_shares = share.prune_share_cache()
+    removed_trash = trash.prune_trash(trash_days, clips_dir=root)
+    pruned_categories = categories.prune_category_meta(clips_dir=root)
+    removed_empty = categories.prune_empty_categories(root)
+    if removed_empty:
+        extra_styles = categories.prune_category_meta(clips_dir=root)
+        pruned_categories = sorted(set(pruned_categories) | set(extra_styles))
+    entries: list[tuple[Path, os.stat_result]] = []
+    try:
+        for entry in root.iterdir():
+            try:
+                st = os.lstat(entry)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                entries.append((entry, st))
+            elif stat.S_ISDIR(st.st_mode) and not entry.name.startswith("."):
+                try:
+                    children = list(entry.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    try:
+                        cst = os.lstat(child)
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(cst.st_mode):
+                        entries.append((child, cst))
+    except OSError:
+        entries = []
+    clip_paths = [path for path, _st in entries]
+    pruned_positions = player_state.prune_missing_positions(clip_paths)
+    entry_keys = {(str(path), st.st_mtime_ns, st.st_size) for path, st in entries}
+    valid_thumbs = {
+        clip_meta.thumbnail_cache_name(path, st.st_mtime_ns, st.st_size)
+        for path, st in entries
+    }
+    pruned_thumbnails = clip_meta.prune_thumbnail_cache(valid_thumbs, paths.THUMB_DIR)
+    pruned_durations = clip_meta.prune_duration_cache(entry_keys)
+    fav_before = favorites.load_favorites()
+    fav_after = favorites.prune_missing(fav_before, root)
+    pruned_favorites = sorted(fav_before - fav_after)
+    if pruned_favorites:
+        favorites.save_favorites(fav_after)
+    return {
+        "temp_files": [str(path) for path in removed_temps],
+        "share_cache": [str(path) for path in removed_shares],
+        "trash_expired": removed_trash,
+        "category_styles": pruned_categories,
+        "empty_categories": removed_empty,
+        "player_positions": pruned_positions,
+        "thumbnails": pruned_thumbnails,
+        "duration_entries": pruned_durations,
+        "favorites": pruned_favorites,
+    }
