@@ -8,6 +8,8 @@ on:
       - windows-mvp
     paths:
       - "windows/**"
+      - "install-windows.ps1"
+      - "install-windows.cmd"
       - "src/clippiz/categories.py"
       - "src/clippiz/paths.py"
       - "src/clippiz/assets/**"
@@ -15,6 +17,8 @@ on:
   pull_request:
     paths:
       - "windows/**"
+      - "install-windows.ps1"
+      - "install-windows.cmd"
       - "src/clippiz/categories.py"
       - "src/clippiz/paths.py"
       - "src/clippiz/assets/**"
@@ -64,9 +68,17 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File windows/build_windows.ps1
 
+      - name: Build Windows one-step installer
+        shell: powershell
+        run: .\windows\build_installer.ps1
+
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
           name: clippiz-windows
-          path: dist/windows/Clippiz.exe
+          path: |
+            dist/windows/Clippiz.exe
+            dist/windows/ClippizInstaller.exe
+            dist/windows/ClippizInstaller.ps1
+            dist/windows/ClippizInstaller.cmd
           if-no-files-found: error

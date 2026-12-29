@@ -113,6 +113,16 @@ try {
     $ps2exe = Get-Module -ListAvailable -Name ps2exe | Select-Object -First 1
     if (-not $ps2exe) {
         Write-Host "Installing ps2exe module for current user..."
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        } catch {
+        }
+        if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
+        }
+        if (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue) {
+            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+        }
         Install-Module -Name ps2exe -Scope CurrentUser -Force -AllowClobber
     }
     Import-Module ps2exe -Force

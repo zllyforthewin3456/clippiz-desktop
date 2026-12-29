@@ -7,21 +7,33 @@ and clip management, while its built-in capture uses **FFmpeg `gdigrab`** to
 record the desktop into a rolling segment replay buffer. **OBS Studio is no
 longer required** and is only an optional legacy backend.
 
-> Status: source MVP. The built-in capture backend and installer still need
-> live Windows verification before a packaged Windows release is published.
+## One-step install (recommended)
+
+Install the latest published release from PowerShell with one command:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install-windows.ps1 | iex"
+```
+
+The bootstrap downloads the self-contained installer and
+`SHA256SUMS-windows.txt`, verifies the SHA-256 checksum, installs any missing
+per-user Python 3.12 and FFmpeg, installs Clippiz under
+`%LOCALAPPDATA%\Programs\Clippiz`, creates shortcuts, and launches Clippiz.
+It needs internet access but no OBS, winget, or admin password.
+
+If you prefer clicking, download and double-click **`ClippizInstaller.exe`**
+from the GitHub release. If you downloaded the source folder, double-click
+`install-windows.cmd` (repo root) or `windows\install.cmd` instead.
 
 ## Standalone exe (everything bundled)
 
-`dist\windows\Clippiz.exe` is a single-file portable app that already contains
-Python, PySide6, websocket-client, FFmpeg (`ffmpeg.exe`, `ffprobe.exe`,
-`ffplay.exe`), and Clippiz assets. Copy that one `.exe` to any Windows 10/11
-x64 PC and double-click it — no installer, Python, FFmpeg, OBS, or internet
-connection is needed. Clips still go to `Videos\Clippiz` and settings live in
+`Clippiz.exe` from the release (or `dist\windows\Clippiz.exe` after building)
+is a single-file portable app that already contains Python, PySide6,
+websocket-client, FFmpeg (`ffmpeg.exe`, `ffprobe.exe`, `ffplay.exe`), and
+Clippiz assets. Copy that one `.exe` to any Windows 10/11 x64 PC and
+double-click it — no installer, Python, FFmpeg, OBS, or internet connection is
+needed. Clips still go to `Videos\Clippiz` and settings live in
 `%LOCALAPPDATA%\Clippiz`.
-
-The one-step installer (`install.cmd` / `ClippizInstaller.exe`) below remains
-available if you prefer Start Menu/Desktop shortcuts and automatic updates of
-prerequisites.
 
 ## Requirements
 
@@ -90,15 +102,10 @@ Clippiz can start OBS automatically (with `--minimize-to-tray`) if it is not
 running and `auto_launch_obs` is enabled. It searches common install paths or
 the optional OBS executable path in Settings.
 
-## One-step installer (recommended)
+## Installer details
 
-On Windows, copy the Clippiz folder there and double-click:
-
-```text
-windows\install.cmd
-```
-
-It runs `windows\install.ps1`, which:
+The one-step installer (`install-windows.ps1`, `ClippizInstaller.exe`, or
+`windows\install.cmd` from source) runs `windows\install.ps1`, which:
 
 1. Downloads and installs missing **Python 3.12** (python.org) and **FFmpeg**
    (gyan.dev, SHA-256 verified) directly. Python is installed per-user.
@@ -116,15 +123,24 @@ It runs `windows\install.ps1`, which:
    checksum is enforced fail-closed (a failed/invalid checksum fetch aborts
    instead of installing unverified binaries).
 
-Options when running from PowerShell:
+Options when running the bootstrap or local installer from PowerShell:
 
 ```powershell
+# From a source checkout:
 powershell -ExecutionPolicy Bypass -File windows\install.ps1
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -InstallObs
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoFfmpeg
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -StartWithWindows
 powershell -ExecutionPolicy Bypass -File windows\install.ps1 -NoLaunch -NoDesktopShortcut
+
+# From the downloaded one-command bootstrap:
+Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install-windows.ps1" -OutFile install-windows.ps1
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -StartWithWindows
 ```
+
+The bootstrap also supports `-Version`, `-Repo`, `-BaseUrl`, `-LocalSource`,
+and `-GitHubToken` (or `CLIPPIZ_GITHUB_TOKEN`/`GITHUB_TOKEN`/`GH_TOKEN` for a
+private repository).
 
 It needs internet access for the official Python/FFmpeg downloads (and OBS if
 `-InstallObs` is used) and PyPI packages, but does **not** require winget or

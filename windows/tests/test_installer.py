@@ -204,6 +204,94 @@ class WindowsInstallerTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, build)
 
+    def test_windows_one_command_bootstrap_and_launcher(self) -> None:
+        bootstrap = (ROOT / "install-windows.ps1").read_text(encoding="utf-8")
+        bootstrap.encode("ascii")
+        for needle in (
+            "zllyforthewin3456/clippiz-desktop",
+            "ClippizInstaller.ps1",
+            "SHA256SUMS-windows.txt",
+            "Get-FileHash",
+            "SHA256",
+            "Checksum mismatch",
+            "Refusing to run an unverified installer",
+            "Invoke-WebRequest",
+            "api.github.com",
+            "releases/latest",
+            "releases/download",
+            "windows\\install.ps1",
+            "-LocalSource",
+            "-Version",
+            "-Repo",
+            "-BaseUrl",
+            "-GitHubToken",
+            "-InstallDir",
+            "-InstallObs",
+            "-NoFfmpeg",
+            "-NoDesktopShortcut",
+            "-NoStartMenuShortcut",
+            "-NoLaunch",
+            "-StartWithWindows",
+            "windows\\clippiz_win",
+            "powershell.exe",
+            "Remove-Item -LiteralPath $temp -Recurse -Force",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, bootstrap)
+        self.assertIn("Invoke-PS2EXE", (WINDOWS_DIR / "build_installer.ps1").read_text(encoding="utf-8"))
+
+        cmd = (ROOT / "install-windows.cmd").read_text(encoding="utf-8")
+        cmd.encode("ascii")
+        self.assertIn('%~dp0install-windows.ps1', cmd)
+        self.assertIn("ExecutionPolicy Bypass", cmd)
+        self.assertIn("install-windows.ps1", cmd)
+        self.assertIn("pause", cmd)
+        self.assertIn("releases/latest/download/install-windows.ps1", cmd)
+
+    def test_windows_release_workflow_publishes_one_step_installers(self) -> None:
+        release = (ROOT / ".github" / "workflows" / "release.yml").read_text(
+            encoding="utf-8"
+        )
+        for needle in (
+            "windows-latest",
+            "windows/build_windows.ps1",
+            "windows\\build_installer.ps1",
+            "SHA256SUMS-windows.txt",
+            "Get-FileHash",
+            "ClippizInstaller.exe",
+            "ClippizInstaller.ps1",
+            "ClippizInstaller.cmd",
+            "install-windows.ps1",
+            "install-windows.cmd",
+            "dist/windows-release/Clippiz.exe",
+            "dist/windows-release/ClippizInstaller.exe",
+            "dist/windows-release/ClippizInstaller.ps1",
+            "dist/windows-release/install-windows.ps1",
+            "dist/windows-release/SHA256SUMS-windows.txt",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, release)
+        windows_workflow = (
+            ROOT / ".github" / "workflows" / "windows.yml"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "install-windows.ps1",
+            "install-windows.cmd",
+            "build_installer.ps1",
+            "ClippizInstaller.exe",
+            "ClippizInstaller.ps1",
+            "ClippizInstaller.cmd",
+        ):
+            with self.subTest(windows_needle=needle):
+                self.assertIn(needle, windows_workflow)
+
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("releases/latest/download/install-windows.ps1", readme)
+        self.assertIn("ClippizInstaller.exe", readme)
+        win_readme = (WINDOWS_DIR / "README.md").read_text(encoding="utf-8")
+        self.assertIn("releases/latest/download/install-windows.ps1", win_readme)
+        self.assertIn("ClippizInstaller.exe", win_readme)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,38 @@ If this repository is private, authenticate the download with `GH_TOKEN` or
 downloading `install.sh` with `gh`), or use the manual/download helper options
 below.
 
+### Windows (one-step install)
+
+On Windows 10/11 x64, install the latest release with one PowerShell command:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install-windows.ps1 | iex"
+```
+
+That bootstrap downloads the self-contained Clippiz installer and its
+`SHA256SUMS-windows.txt` manifest, verifies the SHA-256 checksum, installs
+missing per-user Python 3.12 and FFmpeg (fail-closed verified download),
+installs Clippiz under `%LOCALAPPDATA%\Programs\Clippiz`, creates Desktop and
+Start Menu shortcuts, and launches Clippiz. No OBS, winget, or admin password
+is required; built-in FFmpeg capture works out of the box.
+
+Prefer clicking instead of a command? Download and double-click
+`ClippizInstaller.exe` from the latest release, or use the single-file portable
+`Clippiz.exe` without installing anything. To pass installer options such as
+Start with Windows:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install-windows.ps1" -OutFile install-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -StartWithWindows
+```
+
+Supported pass-through options include `-InstallDir`, `-InstallObs`,
+`-NoFfmpeg`, `-NoDesktopShortcut`, `-NoStartMenuShortcut`, `-NoLaunch`, and
+`-StartWithWindows`. From a source checkout, double-click `install-windows.cmd`
+or `windows\install.cmd` to install the local source instead. If the
+repository is private, set `CLIPPIZ_GITHUB_TOKEN`, `GITHUB_TOKEN`, or `GH_TOKEN`
+so the bootstrap can read release assets via the GitHub API.
+
 ## Showcase
 
 ### Library: find and filter clips
@@ -63,10 +95,13 @@ The showcase recordings use generated placeholder gameplay clips in an isolated
 library; no personal clips or app data are shown. Details are in
 [`docs/showcase/README.md`](docs/showcase/README.md).
 
-> **Windows (experimental source MVP):** the native Windows app lives under
-> [`windows/`](windows/README.md). It uses built-in FFmpeg `gdigrab` capture
-> with a rolling replay buffer by default (OBS Studio is optional legacy
-> only), and provides the gallery with search/sort/favorites/multi-select,
+> **Windows (built-in FFmpeg capture):** the native Windows app lives under
+> [`windows/`](windows/README.md) and installs in one step with the PowerShell
+> command above, `ClippizInstaller.exe`, the portable `Clippiz.exe`, or
+> `windows\install.cmd` from a source checkout. It uses built-in FFmpeg
+> `gdigrab` capture with a rolling replay buffer by default (OBS Studio is
+> optional legacy only), and provides the gallery with
+> search/sort/favorites/multi-select,
 > category styles, trimming, merging clips, storage retention, tray save-last
 > extras, hotkey, full-desktop or specific-window capture source, a rich player
 > with Save frame/resume/hotkeys, tabbed settings, per-app profiles/clip name
@@ -639,6 +674,8 @@ Everything lives under the extracted bundle or source-checkout root:
 clippiz                   executable Python entrypoint (also niri hotkey target)
 bin/clippiz               thin wrapper around ./clippiz
 download.sh               verified release downloader (verifies SHA256SUMS)
+install-windows.ps1       one-command Windows GitHub installer bootstrap
+install-windows.cmd       double-click launcher for the Windows bootstrap
 LICENSE                   GPL-3.0-only project license
 THIRD_PARTY_NOTICES.md    bundled GPU Screen Recorder notice
 dist/                     built .run installer, .tar.gz archive, download.sh, checksums
