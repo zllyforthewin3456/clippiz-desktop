@@ -34,6 +34,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trim  # noqa: E402
+from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache  # noqa: E402
 from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
@@ -59,83 +60,6 @@ SORT_OPTIONS = [
     ("longest", "Longest first"),
     ("shortest", "Shortest first"),
 ]
-
-DURATION_CACHE_NAME = "clip_meta.json"
-DURATION_CACHE_MAX = 3000
-
-
-def _duration_cache_file() -> Path:
-    return paths.CACHE_DIR / DURATION_CACHE_NAME
-
-
-def load_duration_cache() -> dict[tuple[str, int, int], float]:
-    """Load cached clip durations (best-effort, never raises)."""
-    path = _duration_cache_file()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, json.JSONDecodeError):
-        return {}
-    if not isinstance(raw, list):
-        return {}
-    result: dict[tuple[str, int, int], float] = {}
-    for entry in raw[-DURATION_CACHE_MAX:]:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            clip_path = str(entry["path"])
-            mtime_ns = int(entry["mtime_ns"])
-            size = int(entry["size"])
-            duration = float(entry["duration"])
-        except (KeyError, TypeError, ValueError, OverflowError):
-            continue
-        if (
-            not clip_path
-            or mtime_ns <= 0
-            or size <= 0
-            or not math.isfinite(duration)
-            or duration <= 0
-        ):
-            continue
-        result[(clip_path, mtime_ns, size)] = duration
-    return result
-
-
-def save_duration_cache(cache: dict[tuple[str, int, int], float]) -> bool:
-    """Persist cached durations atomically as a private cache file."""
-    entries = []
-    for (clip_path, mtime_ns, size), duration in list(cache.items())[-DURATION_CACHE_MAX:]:
-        if not math.isfinite(duration) or duration <= 0:
-            continue
-        entries.append(
-            {
-                "path": clip_path,
-                "mtime_ns": int(mtime_ns),
-                "size": int(size),
-                "duration": round(float(duration), 3),
-            }
-        )
-    path = _duration_cache_file()
-    tmp_name = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=".clip-meta-", suffix=".tmp", dir=str(path.parent)
-        )
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(entries, fh, separators=(",", ":"))
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.chmod(tmp_name, 0o600)
-        os.replace(tmp_name, path)
-        return True
-    except OSError:
-        try:
-            if tmp_name is not None:
-                os.unlink(tmp_name)
-        except OSError:
-            pass
-        return False
-
 
 def filter_sort_clips(
     clips: list[Clip],
