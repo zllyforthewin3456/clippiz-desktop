@@ -320,6 +320,21 @@ class DaemonCliTests(unittest.TestCase):
         none_res = self.run_cli("clips", "--recent", "0.000001", "--json")
         self.assertEqual(json.loads(none_res.stdout), [])
 
+    def test_favorites_cli_add_list_remove(self) -> None:
+        clips = self.root / "clips"
+        clips.mkdir(parents=True, exist_ok=True)
+        clip = clips / "clip.mp4"
+        clip.write_bytes(b"x")
+        added = self.run_cli("favorites", "add", str(clip), "--json")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertIs(json.loads(added.stdout)["favorite"], True)
+        listed = self.run_cli("favorites", "list", "--json")
+        self.assertEqual(json.loads(listed.stdout), [str(clip)])
+        removed = self.run_cli("favorites", "remove", str(clip), "--json")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertIs(json.loads(removed.stdout)["favorite"], False)
+        self.assertEqual(json.loads(self.run_cli("favorites", "list", "--json").stdout), [])
+
     def test_clips_listing_favorites_filter(self) -> None:
         clips_dir = self.root / "clips"
         (clips_dir / "Funny").mkdir(parents=True, exist_ok=True)

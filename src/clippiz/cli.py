@@ -654,6 +654,47 @@ def _parse_config_value(raw: str) -> Any:
     return raw
 
 
+def cmd_favorites(args: argparse.Namespace) -> int:
+    action = getattr(args, "favorites_action", None) or "list"
+    keys = favorites.load_favorites()
+    if action == "list":
+        pruned = favorites.prune_missing(keys)
+        if pruned != keys:
+            favorites.save_favorites(pruned)
+            keys = pruned
+        ordered = sorted(keys, key=str.casefold)
+        if getattr(args, "json", False):
+            print(json.dumps([str(paths.CLIPS_DIR / key) for key in ordered], indent=2))
+        elif not ordered:
+            print("No favorite clips")
+        else:
+            for key in ordered:
+                print(str(paths.CLIPS_DIR / key))
+        return 0
+    if action in ("add", "remove"):
+        try:
+            target = _resolve_play_target(getattr(args, "clip", None))
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        key = favorites.clip_key(target)
+        if action == "add":
+            keys.add(key)
+        else:
+            keys.discard(key)
+        if not favorites.save_favorites(keys):
+            print("Could not save favorites", file=sys.stderr)
+            return 1
+        state = action == "add"
+        if getattr(args, "json", False):
+            print(json.dumps({"path": str(target), "favorite": state}, indent=2))
+        else:
+            print(f"{'Added' if state else 'Removed'} favorite: {target}")
+        return 0
+    print(f"Unknown favorites action: {action}", file=sys.stderr)
+    return 2
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     action = getattr(args, "settings_action", None) or "get"
     cfg = config.load_config()
@@ -1478,6 +1519,15 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_set.add_argument("value")
     cfg_set.add_argument("--json", action="store_true", help="print JSON")
 
+    p_fav = sub.add_parser("favorites", help="list/add/remove favorite clips")
+    fav_sub = p_fav.add_subparsers(dest="favorites_action")
+    f_list = fav_sub.add_parser("list", help="list favorites")
+    f_list.add_argument("--json", action="store_true", help="print JSON")
+    for fav_action in ("add", "remove"):
+        f_cmd = fav_sub.add_parser(fav_action, help=f"{fav_action} a favorite clip")
+        f_cmd.add_argument("clip")
+        f_cmd.add_argument("--json", action="store_true", help="print JSON")
+
     p_play = sub.add_parser("play", help="play a clip (latest by default) externally")
     p_play.add_argument("clip", nargs="?", default=None, help="clip path or filename")
     p_play.add_argument("--json", action="store_true", help="print JSON")
@@ -1558,6 +1608,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "cleanup": cmd_cleanup,
         "restore-config": cmd_restore_config,
         "config": cmd_config,
+        "favorites": cmd_favorites,
         "play": cmd_play,
         "rename": cmd_rename,
         "move": cmd_move,
