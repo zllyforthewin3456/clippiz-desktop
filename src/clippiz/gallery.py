@@ -1980,6 +1980,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             _log_gui(f"Could not write niri binds: {exc}")
         self._refresh_hotkey_banner()
         self._refresh_clips(force=True)
+        theme.start_theme_monitor(self._on_theme_file_changed)
         self._status_error = None
         threading.Thread(target=self._poll_loop, daemon=True, name="bm-status").start()
         return False
@@ -4850,6 +4851,15 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._settings_win = None
             _log_gui(f"Could not build settings window: {exc!r}")
             self._toast(f"Could not open settings: {exc}", 6000)
+
+    def _on_theme_file_changed(self, _palette: dict) -> None:
+        self.refresh_theme_branding()
+        sw = self._settings_win
+        if sw is not None:
+            try:
+                sw.refresh_theme_branding_from_disk()
+            except Exception as exc:  # noqa: BLE001
+                _log_gui(f"Settings theme refresh failed: {exc!r}")
 
     def refresh_theme_branding(self) -> None:
         try:

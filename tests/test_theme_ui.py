@@ -105,7 +105,30 @@ def after_boot():
                 fail("theme row subtitle not refreshed")
             if win._header_title_label.get_label() != "Green Clips":
                 fail("gallery header not refreshed after reload")
-            sw.close()
+            # Now modify the theme file again and rely on the file monitor.
+            data["name"] = "Midnight"
+            data["app_name"] = "Night Clips"
+            data["accent"] = "#7c3aed"
+            theme_file.write_text(json.dumps(data), encoding="utf-8")
+            GLib.timeout_add(800, check_auto_reload, win, sw)
+            return False
+        if not failed:
+            print("THEME_UI_OK", flush=True)
+    except Exception:
+        traceback.print_exc()
+        failed.append("exception")
+    app.quit()
+    return False
+
+def check_auto_reload(win, sw):
+    try:
+        if theme.active_theme()["accent"] != "#7c3aed":
+            fail("theme monitor did not reload accent automatically")
+        if win.get_title() != "Night Clips":
+            fail("gallery title did not update from theme monitor: %r" % win.get_title())
+        if "Midnight" not in (sw._theme_row.get_subtitle() or ""):
+            fail("settings theme row did not update from theme monitor")
+        sw.close()
         if not failed:
             print("THEME_UI_OK", flush=True)
     except Exception:

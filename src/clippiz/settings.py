@@ -829,12 +829,11 @@ class SettingsWindow(Adw.Window):
             except Exception:
                 pass
 
-    def _reload_theme(self) -> None:
-        palette = theme.reload_theme()
+    def _apply_theme_branding(self, palette: dict) -> None:
         name = str(palette.get("name") or "Default")
         try:
             self._theme_row.set_subtitle(
-                f"Theme: {name} — edit theme.json or add custom icon/background, then Reload"
+                f"Theme: {name} — edits apply live; add custom icon/background in the theme folder"
             )
             self.set_title(f"{palette.get('app_name') or 'Clippiz'} Settings")
             child = self._settings_logo_slot.get_first_child()
@@ -849,6 +848,15 @@ class SettingsWindow(Adw.Window):
                 parent.refresh_theme_branding()
             except Exception:
                 pass
+
+    def refresh_theme_branding_from_disk(self) -> None:
+        """Apply already-reloaded theme palette to open Settings widgets."""
+        self._apply_theme_branding(theme.active_theme())
+
+    def _reload_theme(self) -> None:
+        palette = theme.reload_theme()
+        name = str(palette.get("name") or "Default")
+        self._apply_theme_branding(palette)
         try:
             toast = Adw.Toast.new(f"Theme reloaded: {name}")
             toast.set_timeout(3500)

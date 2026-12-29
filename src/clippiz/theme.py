@@ -17,7 +17,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "4.0")
 
-from gi.repository import Adw, Gdk, GdkPixbuf, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 from . import paths, theme_config  # noqa: E402
 
@@ -307,6 +307,9 @@ tooltip {
 _theme_installed = False
 _dynamic_provider: Any = None
 _palette: dict[str, Any] | None = None
+_theme_monitor: Any = None
+_theme_monitor_callback: Any = None
+_theme_monitor_source = 0
 
 
 def ensure_theme_folder() -> None:
@@ -703,6 +706,54 @@ def _install_dynamic_provider() -> None:
         _dynamic_provider = provider
     except Exception:  # noqa: BLE001 - theme is cosmetic
         pass
+
+
+def start_theme_monitor(callback: Any = None) -> None:
+    """Watch the theme folder and reload CSS/branding after file edits."""
+    global _theme_monitor, _theme_monitor_callback, _theme_monitor_source
+    if _theme_monitor is not None:
+        if callback is not None:
+            _theme_monitor_callback = callback
+        return
+    ensure_theme_folder()
+    try:
+        monitor = Gio.File.new_for_path(str(paths.THEME_DIR)).monitor_directory(
+            Gio.FileMonitorFlags.WATCH_MOVES, None
+        )
+    except Exception as exc:  # noqa: BLE001 - live reload is optional
+        try:
+            paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+            with open(paths.GUI_LOG, "a", encoding="utf-8") as fh:
+                fh.write(f"Theme monitor unavailable: {exc!r}\n")
+        except OSError:
+            pass
+        return
+    _theme_monitor_callback = callback
+
+    def schedule(*_args: Any) -> None:
+        global _theme_monitor_source
+        if _theme_monitor_source:
+            try:
+                GLib.source_remove(_theme_monitor_source)
+            except Exception:  # noqa: BLE001
+                pass
+        _theme_monitor_source = GLib.timeout_add(250, _fire_theme_reload)
+
+    monitor.connect("changed", schedule)
+    _theme_monitor = monitor
+
+
+def _fire_theme_reload() -> bool:
+    global _theme_monitor_source
+    _theme_monitor_source = 0
+    palette = reload_theme()
+    callback = _theme_monitor_callback
+    if callback is not None:
+        try:
+            callback(palette)
+        except Exception:  # noqa: BLE001 - callback must not break monitoring
+            pass
+    return GLib.SOURCE_REMOVE
 
 
 def install_theme() -> None:
