@@ -1439,6 +1439,67 @@ def cmd_clip_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_clips(args: argparse.Namespace) -> int:
+    dest = Path(args.destination).expanduser()
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        print("Destination must be a regular directory", file=sys.stderr)
+        return 2
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"Could not create destination: {exc}", file=sys.stderr)
+        return 1
+    durations = clip_meta.load_duration_cache()
+    fav_keys = favorites.load_favorites()
+    exported: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    for raw in args.clips:
+        try:
+            source = _resolve_play_target(raw)
+            target = safe_fs.copy_no_replace(source, dest)
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            errors.append({"source": str(raw), "error": str(exc)})
+            continue
+        try:
+            st = source.stat()
+        except OSError:
+            st = None
+        category = "" if source.parent == paths.CLIPS_DIR else source.parent.name
+        exported.append(
+            {
+                "source": str(source),
+                "destination": str(target),
+                "category": category,
+                "size": target.stat().st_size,
+                "mtime": st.st_mtime if st is not None else 0.0,
+                "duration": durations.get(
+                    (str(source), st.st_mtime_ns, st.st_size)
+                ) if st is not None else None,
+                "favorite": favorites.clip_key(source) in fav_keys,
+            }
+        )
+    manifest = {
+        "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "clips": exported,
+        "errors": errors,
+    }
+    manifest_path = dest / "clippiz-export.json"
+    try:
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"Could not write export manifest: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps(manifest, indent=2))
+    else:
+        for item in exported:
+            print(f"Exported: {item['source']} -> {item['destination']}")
+        for item in errors:
+            print(f"Failed {item['source']}: {item['error']}", file=sys.stderr)
+        print(f"Manifest: {manifest_path}")
+    return 1 if errors else 0
+
+
 def cmd_share(args: argparse.Namespace) -> int:
     try:
         source = _resolve_play_target(getattr(args, "clip", None))
@@ -2165,6 +2226,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_catalog = sub.add_parser("export-catalog", help="export a JSON clip library catalog")
     p_catalog.add_argument("file", nargs="?", default=None, help="destination JSON (default stdout)")
 
+    p_exp = sub.add_parser("export-clips", help="copy clips plus a JSON manifest to a folder")
+    p_exp.add_argument("destination")
+    p_exp.add_argument("clips", nargs="+")
+    p_exp.add_argument("--json", action="store_true", help="print JSON")
+
     p_share = sub.add_parser("share", help="prepare a clip as shareable MP4")
     p_share.add_argument("clip", help="clip path or filename")
     p_share.add_argument("--json", action="store_true", help="print JSON")
@@ -2330,6 +2396,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "positions": cmd_positions,
         "autostart": cmd_autostart,
         "export-catalog": cmd_export_catalog,
+        "export-clips": cmd_export_clips,
         "share": cmd_share,
         "trash": cmd_trash,
         "restore-config": cmd_restore_config,

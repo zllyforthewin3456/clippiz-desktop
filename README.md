@@ -529,6 +529,7 @@ Run via `./clippiz` (root Python entrypoint) or `./bin/clippiz`
 | `./clippiz trash [list|restore ID|empty --yes|prune --days N --yes] [--json]` | Manage reversibly deleted clips |
 | `./clippiz share CLIP [--json]` | Prepare a shareable MP4 path (converting non-MP4 into cache) |
 | `./clippiz export-catalog [FILE]` | Export a JSON catalog of clips, durations, favorites, stats and category styles |
+| `./clippiz export-clips DEST CLIP... [--json]` | Copy clips to a folder with `clippiz-export.json` metadata manifest |
 | `./clippiz autostart [status|on|off] [--json]` | Inspect or toggle the XDG login autostart entry |
 | `./clippiz positions [list|clear CLIP|clear --all --yes] [--json]` | Inspect or clear saved player resume positions |
 | `./clippiz restore-config [--json]` | Restore settings from `config/config.json.bak` |

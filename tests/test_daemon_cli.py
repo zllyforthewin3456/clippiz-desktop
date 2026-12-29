@@ -278,6 +278,27 @@ class DaemonCliTests(unittest.TestCase):
         self.assertIn("Favorites:   1", human.stdout)
         self.assertIn("Largest clip: b.mp4 (20 B)", human.stdout)
 
+    def test_export_clips_command_copies_and_writes_manifest(self) -> None:
+        clips = self.root / "clips" / "Funny"
+        clips.mkdir(parents=True, exist_ok=True)
+        a = clips / "a.mp4"
+        b = clips / "b.mp4"
+        a.write_bytes(b"aaaa")
+        b.write_bytes(b"bb")
+        dest = self.root / "backup"
+        res = self.run_cli("export-clips", str(dest), str(a), str(b), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(len(payload["clips"]), 2)
+        self.assertEqual(payload["errors"], [])
+        self.assertEqual((dest / "a.mp4").read_bytes(), b"aaaa")
+        manifest = json.loads((dest / "clippiz-export.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["clips"][0]["category"], "Funny")
+        self.assertEqual(manifest["clips"][0]["size"], 4)
+        bad_dest = dest / "file.txt"
+        bad_dest.write_text("x", encoding="utf-8")
+        self.assertEqual(self.run_cli("export-clips", str(bad_dest), str(a)).returncode, 2)
+
     def test_export_catalog_command_writes_json(self) -> None:
         clips = self.root / "clips"
         (clips / "Funny").mkdir(parents=True, exist_ok=True)
