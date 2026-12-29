@@ -642,12 +642,15 @@ class DaemonCliTests(unittest.TestCase):
             self.skipTest("ffmpeg/libx264 not available")
         old_path = self.env.get("PATH", "")
         self.env["PATH"] = str(self.stub_bin) + os.pathsep + os.environ.get("PATH", "")
+        out_dir = self.root / "trim-out"
+        out_dir.mkdir()
         try:
-            res = self.run_cli("trim", str(clip), "0.1", "0.5", "--json")
+            res = self.run_cli("trim", str(clip), "0.1", "0.5", "--output-dir", str(out_dir), "--json")
         finally:
             self.env["PATH"] = old_path
         self.assertEqual(res.returncode, 0, res.stderr)
         output = Path(json.loads(res.stdout)["path"])
+        self.assertEqual(output.parent, out_dir)
         self.assertEqual(output.name, "source-trimmed.mp4")
         self.assertTrue(output.is_file())
         self.assertTrue(clip.is_file())

@@ -90,3 +90,4 @@
 88. Added `clippiz cleanup --trash-days DAYS` to control how aggressively expired trash entries are pruned.
 89. CLI category rename/delete now remaps favorite markers and saved player resume positions along with moved clips.
 90. `clippiz frame` now accepts `--output-dir DIR` (with symlink validation) for extracting stills outside the clip folder.
+91. Added `--output-dir DIR` to `clippiz trim` (and `trim_clip`) with symlink-safe destination validation.

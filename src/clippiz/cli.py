@@ -1026,7 +1026,12 @@ def cmd_trim(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     try:
-        result = trim.trim_clip(source, start=float(args.start), end=float(args.end))
+        result = trim.trim_clip(
+            source,
+            start=float(args.start),
+            end=float(args.end),
+            output_dir=getattr(args, "output_dir", None),
+        )
     except (ValueError, trim.TrimError) as exc:
         print(f"Could not trim clip: {exc}", file=sys.stderr)
         return 1
@@ -2098,6 +2103,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_trim.add_argument("clip", help="clip path or filename")
     p_trim.add_argument("start", type=float, help="start seconds")
     p_trim.add_argument("end", type=float, help="end seconds")
+    p_trim.add_argument("--output-dir", default=None, help="destination folder (default: beside clip)")
     p_trim.add_argument("--json", action="store_true", help="print JSON")
 
     p_merge = sub.add_parser("merge", help="merge two or more clips into one MP4")
