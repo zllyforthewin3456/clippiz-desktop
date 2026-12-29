@@ -999,6 +999,7 @@ class SettingsWindow(Adw.Window):
             except Exception:
                 self._upgrades_dialog = None
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Clippiz Upgrades")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -1016,10 +1017,10 @@ class SettingsWindow(Adw.Window):
         label.set_yalign(0.0)
         label.set_wrap(True)
         label.set_selectable(True)
-        label.set_margin_top(18)
-        label.set_margin_bottom(18)
-        label.set_margin_start(20)
-        label.set_margin_end(20)
+        label.set_margin_top(16)
+        label.set_margin_bottom(16)
+        label.set_margin_start(16)
+        label.set_margin_end(16)
         scroller.set_child(label)
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
@@ -1266,6 +1267,7 @@ class SettingsWindow(Adw.Window):
         profile = dict(self._profiles[index]) if editing else {}
 
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
         dialog.set_title(
@@ -2208,6 +2210,7 @@ class SettingsWindow(Adw.Window):
             except Exception:
                 self._hotkey_dialog = None
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Record save shortcut")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -2222,10 +2225,10 @@ class SettingsWindow(Adw.Window):
         body.set_valign(Gtk.Align.CENTER)
         body.set_hexpand(True)
         body.set_vexpand(True)
-        body.set_margin_top(24)
-        body.set_margin_bottom(24)
-        body.set_margin_start(24)
-        body.set_margin_end(24)
+        body.set_margin_top(16)
+        body.set_margin_bottom(16)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
         key_icon = Gtk.Image.new_from_icon_name("input-keyboard-symbolic")
         key_icon.set_pixel_size(42)
         body.append(key_icon)

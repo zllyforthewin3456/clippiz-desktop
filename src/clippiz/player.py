@@ -78,62 +78,67 @@ _PLAYER_CSS = b"""
     background-color: transparent;
 }
 .player-title {
-    font-weight: 600;
+    font-weight: 650;
     font-size: 0.94em;
-    color: #edf1f6;
+    color: #eef2f7;
 }
 .player-stage {
     background-color: #05070a;
-    border: 1px solid #262e3a;
-    border-radius: 3px;
+    border: 1px solid #222a35;
+    border-radius: 8px;
     box-shadow: none;
 }
 .player-picture {
-    border-radius: 2px;
+    border-radius: 7px;
     background-color: #000000;
 }
 .player-center-button {
-    background-color: rgba(12, 16, 22, 0.88);
-    border: 1px solid #384454;
-    color: #ffffff;
-    border-radius: 2px;
+    background-color: rgba(13, 18, 25, 0.90);
+    border: 1px solid #3a485a;
+    color: #f2f6fb;
+    border-radius: 8px;
     padding: 10px;
     box-shadow: none;
-    transition: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 .player-center-button:hover {
     background-color: #2f69ad;
-    border-color: #5a94d2;
+    border-color: #6d9fd3;
 }
 .player-controls {
-    background-color: #12161d;
+    background-color: #10141b;
     background-image: none;
-    border: 1px solid #252c37;
-    border-radius: 3px;
-    padding: 4px 8px 6px 8px;
+    border: 1px solid #222a35;
+    border-radius: 8px;
+    padding: 8px 12px 10px 12px;
     box-shadow: none;
 }
 .player-control-button {
     background-color: transparent;
     border: 1px solid transparent;
     color: #dce3ec;
-    border-radius: 2px;
+    border-radius: 4px;
     min-width: 30px;
     min-height: 30px;
     padding: 4px;
-    transition: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out;
 }
 .player-control-button:hover {
-    background-color: #1e2734;
+    background-color: #1c2430;
     border-color: #354357;
+    color: #ffffff;
+}
+.player-control-button:checked {
+    background-color: #1b2a3c;
+    border-color: #4b84bf;
     color: #ffffff;
 }
 .player-play-button {
     background-color: #2f69ad;
     background-image: none;
-    border: 1px solid #3f7bc0;
+    border: 1px solid #4b84bf;
     color: #ffffff;
-    border-radius: 2px;
+    border-radius: 5px;
     min-width: 34px;
     min-height: 34px;
     padding: 6px;
@@ -141,13 +146,12 @@ _PLAYER_CSS = b"""
 }
 .player-play-button:hover {
     background-color: #3a79c0;
-    border-color: #5f9ad8;
+    border-color: #6da4dd;
 }
 .player-skip-label {
     color: #cfd8e4;
     font-size: 0.68em;
     font-weight: 600;
-    font-family: monospace;
 }
 .player-frame-button {
     min-width: 26px;
@@ -155,62 +159,64 @@ _PLAYER_CSS = b"""
     padding: 3px;
 }
 .player-speed-button {
-    background-color: #161c25;
+    background-color: #151b24;
     border: 1px solid #2a3442;
-    border-radius: 2px;
-    color: #e7eef8;
-    font-weight: 600;
+    border-radius: 4px;
+    color: #e8edf4;
+    font-weight: 650;
     font-size: 0.78em;
-    font-family: monospace;
     min-width: 42px;
-    padding-left: 5px;
-    padding-right: 5px;
+    padding-left: 6px;
+    padding-right: 6px;
 }
 .player-speed-button:hover {
-    background-color: #1c2532;
+    background-color: #1c2430;
     border-color: #3d5878;
 }
 .player-time {
-    color: #d6deea;
+    color: #d8e0ec;
     font-size: 0.80em;
-    font-weight: 500;
-    font-family: monospace;
+    font-weight: 550;
 }
 .player-volume-scale {
-    padding: 0 2px;
+    padding: 0 4px;
 }
 .player-volume-scale trough {
     min-height: 3px;
     background-color: #2a323e;
-    border-radius: 1px;
+    border-radius: 2px;
 }
 .player-volume-scale highlight {
     background-color: #2f69ad;
-    border-radius: 1px;
+    border-radius: 2px;
 }
 .player-volume-scale slider {
     background-color: #e8edf4;
-    border-radius: 1px;
+    border-radius: 2px;
     min-width: 10px;
     min-height: 10px;
     box-shadow: none;
 }
 .player-info {
-    color: #7f8997;
+    color: #7f8b9a;
     font-size: 0.70em;
-    font-family: monospace;
     margin-left: 2px;
-    margin-top: 1px;
+    margin-top: 2px;
 }
 .player-loading-label {
-    color: #aab4c2;
+    color: #b4c0ce;
+    font-weight: 600;
+}
+.player-loading-detail {
+    color: #7f8b9a;
+    font-size: 0.74em;
 }
 .player-error {
     color: #ffb4ab;
-    background-color: rgba(8, 10, 14, 0.88);
-    border: 1px solid rgba(255, 180, 171, 0.24);
-    padding: 8px 10px;
-    border-radius: 2px;
+    background-color: rgba(13, 18, 25, 0.92);
+    border: 1px solid rgba(255, 180, 171, 0.28);
+    padding: 8px 12px;
+    border-radius: 6px;
 }
 """
 
@@ -726,12 +732,12 @@ class PlayerWindow(Adw.Window):
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(header)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.add_css_class("player-root")
-        root.set_margin_top(8)
-        root.set_margin_bottom(8)
-        root.set_margin_start(10)
-        root.set_margin_end(10)
+        root.set_margin_top(12)
+        root.set_margin_bottom(12)
+        root.set_margin_start(12)
+        root.set_margin_end(12)
         root.set_hexpand(True)
         root.set_vexpand(True)
 
@@ -764,16 +770,22 @@ class PlayerWindow(Adw.Window):
             pass
         self._overlay.set_child(self._picture)
 
-        self._loading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self._loading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self._loading.set_halign(Gtk.Align.CENTER)
         self._loading.set_valign(Gtk.Align.CENTER)
         self._loading.set_can_target(False)
         self._spinner = Gtk.Spinner()
-        self._spinner.set_size_request(42, 42)
+        self._spinner.set_size_request(32, 32)
         loading_label = Gtk.Label(label="Loading clip…")
         loading_label.add_css_class("player-loading-label")
+        loading_detail = Gtk.Label(label=self._info_text or self.clip_name)
+        loading_detail.add_css_class("player-loading-detail")
+        loading_detail.add_css_class("mono")
+        loading_detail.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        loading_detail.set_max_width_chars(48)
         self._loading.append(self._spinner)
         self._loading.append(loading_label)
+        self._loading.append(loading_detail)
         self._loading.set_visible(bool(self._media_error is None))
         if self._media_error is None:
             self._spinner.start()
@@ -795,7 +807,7 @@ class PlayerWindow(Adw.Window):
         self._center_btn.set_valign(Gtk.Align.CENTER)
         self._center_btn.set_tooltip_text("Play (Space)")
         self._center_icon = Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
-        self._center_icon.set_pixel_size(46)
+        self._center_icon.set_pixel_size(32)
         self._center_btn.set_child(self._center_icon)
         self._center_btn.connect("clicked", lambda *_: self._toggle_play())
         self._overlay.add_overlay(self._center_btn)
@@ -826,7 +838,7 @@ class PlayerWindow(Adw.Window):
         self._play_btn.add_css_class("player-play-button")
         self._play_btn.set_tooltip_text("Pause (Space)")
         self._play_icon = Gtk.Image.new_from_icon_name("media-playback-pause-symbolic")
-        self._play_icon.set_pixel_size(20)
+        self._play_icon.set_pixel_size(18)
         self._play_btn.set_child(self._play_icon)
         self._play_btn.connect("clicked", lambda *_: self._toggle_play())
         row.append(self._play_btn)
@@ -883,7 +895,7 @@ class PlayerWindow(Adw.Window):
         self._mute_icon = Gtk.Image.new_from_icon_name(
             "audio-volume-muted-symbolic" if self._muted else "audio-volume-high-symbolic"
         )
-        self._mute_icon.set_pixel_size(20)
+        self._mute_icon.set_pixel_size(18)
         self._mute_btn.set_child(self._mute_icon)
         self._mute_btn.connect("clicked", lambda *_: self._toggle_mute())
         self._mute_btn.set_visible(audio_available)
@@ -895,7 +907,7 @@ class PlayerWindow(Adw.Window):
         self._frame_save_icon = Gtk.Image.new_from_icon_name(
             "camera-photo-symbolic"
         )
-        self._frame_save_icon.set_pixel_size(20)
+        self._frame_save_icon.set_pixel_size(18)
         self._frame_save_btn.set_child(self._frame_save_icon)
         self._frame_save_btn.connect("clicked", lambda *_: self._save_frame())
         row.append(self._frame_save_btn)
@@ -903,7 +915,7 @@ class PlayerWindow(Adw.Window):
         self._loop_btn = Gtk.ToggleButton()
         self._loop_btn.add_css_class("player-control-button")
         self._loop_icon = Gtk.Image.new_from_icon_name("media-playlist-repeat-symbolic")
-        self._loop_icon.set_pixel_size(20)
+        self._loop_icon.set_pixel_size(18)
         self._loop_btn.set_child(self._loop_icon)
         self._loop_btn.set_active(self._loop)
         self._loop_btn.connect("toggled", self._on_loop_toggled)
@@ -914,7 +926,7 @@ class PlayerWindow(Adw.Window):
         self._fullscreen_btn.add_css_class("player-control-button")
         self._fullscreen_btn.set_tooltip_text("Fullscreen (F / F11)")
         self._fullscreen_icon = Gtk.Image.new_from_icon_name("view-fullscreen-symbolic")
-        self._fullscreen_icon.set_pixel_size(20)
+        self._fullscreen_icon.set_pixel_size(18)
         self._fullscreen_btn.set_child(self._fullscreen_icon)
         self._fullscreen_btn.connect("clicked", lambda *_: self._toggle_fullscreen())
         row.append(self._fullscreen_btn)

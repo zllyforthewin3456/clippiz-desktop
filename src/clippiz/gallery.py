@@ -35,7 +35,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from . import __version__, categories, client, config, desktop, favorites, maintenance, merge, niri, paths, player_state, safe_fs, share, theme, trash, trim  # noqa: E402
 from .clip_meta import DURATION_CACHE_MAX, DURATION_CACHE_NAME, load_duration_cache, save_duration_cache, thumbnail_cache_name  # noqa: E402
-from .media import generate_thumbnail, probe_duration  # noqa: E402
+from .media import generate_thumbnail, probe_clip_info, probe_duration  # noqa: E402
 from .clip_names import CLIP_EXTENSIONS, normalize_clip_filename  # noqa: E402
 
 log = logging.getLogger("clippiz.gallery")
@@ -159,6 +159,38 @@ def format_size(num: int) -> str:
         value /= 1024
     return f"{num} B"
 
+
+def format_frame_rate_short(fps: Any) -> str:
+    """Compact fps label for cards: 60 instead of 60.0, 59.94 when needed."""
+    try:
+        value = float(fps)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    if not math.isfinite(value) or value <= 0:
+        return ""
+    rounded = round(value)
+    if abs(value - rounded) < 0.05:
+        return str(int(rounded))
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
+    return text
+
+
+def format_video_badge(info: Optional[dict[str, Any]]) -> str:
+    """Return a compact ``1920×1080 · 60fps`` metadata pill label."""
+    if not isinstance(info, dict):
+        return ""
+    try:
+        width = int(info.get("width") or 0)
+        height = int(info.get("height") or 0)
+    except (TypeError, ValueError):
+        width = height = 0
+    parts: list[str] = []
+    if width > 0 and height > 0:
+        parts.append(f"{width}×{height}")
+    fps = format_frame_rate_short(info.get("fps"))
+    if fps:
+        parts.append(f"{fps}fps")
+    return " · ".join(parts)
 
 def format_when(mtime: float) -> str:
     try:
@@ -379,46 +411,48 @@ _CSS = b"""
     background-color: transparent;
 }
 .app-title {
-    font-weight: 600;
+    font-weight: 650;
 }
 .icon-button {
-    border-radius: 2px;
+    border-radius: 4px;
     min-width: 28px;
     min-height: 28px;
-    padding: 3px;
+    padding: 4px;
 }
 .save-primary {
-    border-radius: 2px;
-    padding: 4px 10px;
-    font-weight: 600;
+    border-radius: 5px;
+    padding: 4px 12px;
+    font-weight: 650;
 }
 .status-bar {
-    background-color: #12161d;
+    background-color: #10141b;
     background-image: none;
-    border: 1px solid #252c37;
-    border-radius: 2px;
-    padding: 4px 8px;
+    border: 1px solid #222a35;
+    border-radius: 6px;
+    padding: 6px 10px;
     box-shadow: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .status-bar.running {
-    background-color: #11201b;
-    border-color: #2c5a45;
+    background-color: #10201b;
+    border-color: #2b5843;
 }
 .status-bar.starting {
     background-color: #201c11;
-    border-color: #5a4a25;
+    border-color: #564722;
 }
 .status-bar.error {
-    background-color: #211315;
-    border-color: #5c2c31;
+    background-color: #201416;
+    border-color: #592b31;
 }
 .status-bar.stopped,
 .status-bar.offline {
-    background-color: #10141a;
-    border-color: #222933;
+    background-color: #10141b;
+    border-color: #222a35;
 }
 .status-dot {
     font-size: 10px;
+    transition: color 120ms ease-out;
 }
 .status-dot.running { color: #43c98a; }
 .status-dot.starting { color: #d8a840; }
@@ -426,45 +460,45 @@ _CSS = b"""
 .status-dot.stopped { color: #8a94a2; }
 .status-dot.offline { color: #68727f; }
 .status-message {
-    font-weight: 500;
+    font-weight: 550;
     font-size: 0.86em;
-    color: #e4e8ee;
+    color: #e4e9f0;
 }
 .status-bar button {
-    border-radius: 2px;
-    padding: 2px 8px;
-    font-weight: 500;
-    background-color: #171c25;
-    border: 1px solid #2b3442;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-weight: 550;
+    font-size: 0.80em;
+    background-color: #151b24;
+    border: 1px solid #2a3442;
     box-shadow: none;
 }
 .status-bar button:hover {
-    background-color: #202836;
-    border-color: #3b4a60;
+    background-color: #1c2430;
+    border-color: #3a4a5f;
 }
 .hotkey-hint {
-    background-color: #141a23;
-    color: #cfd7e3;
-    border: 1px solid #2b3543;
-    border-radius: 2px;
+    background-color: #151b24;
+    color: #cdd6e2;
+    border: 1px solid #2a3442;
+    border-radius: 4px;
     padding: 2px 6px;
-    font-size: 0.74em;
+    font-size: 0.72em;
     font-weight: 600;
-    font-family: monospace;
 }
 .hotkey-banner {
     background-color: #1b1811;
     background-image: none;
-    border: 1px solid #4a3c1f;
-    border-radius: 2px;
-    padding: 6px 8px;
+    border: 1px solid #463a20;
+    border-radius: 6px;
+    padding: 8px 12px;
     box-shadow: none;
 }
 .hotkey-banner image {
     color: #d8a840;
 }
 .hotkey-banner-title {
-    font-weight: 600;
+    font-weight: 650;
     font-size: 0.88em;
 }
 .hotkey-banner-detail {
@@ -472,39 +506,39 @@ _CSS = b"""
     font-size: 0.78em;
 }
 .hotkey-banner button {
-    border-radius: 2px;
-    font-weight: 500;
-    padding: 2px 8px;
+    border-radius: 5px;
+    font-weight: 550;
+    padding: 4px 8px;
 }
 .library-heading {
-    padding: 8px 14px 4px;
+    padding: 12px 16px 8px;
 }
 .library-title {
-    font-size: 1.05em;
-    font-weight: 650;
-    color: #eef1f5;
+    font-size: 1.16em;
+    font-weight: 700;
+    color: #f1f5fa;
+    letter-spacing: -0.2px;
 }
 .library-subtitle {
-    color: #7f8896;
-    font-size: 0.72em;
+    color: #748090;
+    font-size: 0.70em;
     font-family: monospace;
 }
 .library-count {
-    background-color: #171c25;
+    background-color: #10141b;
     background-image: none;
-    border: 1px solid #2b3442;
-    border-radius: 2px;
-    padding: 2px 7px;
+    border: 1px solid #222a35;
+    border-radius: 4px;
+    padding: 3px 8px;
     font-weight: 600;
-    font-size: 0.74em;
-    color: #cdd5e0;
-    font-family: monospace;
+    font-size: 0.72em;
+    color: #cbd4e0;
     box-shadow: none;
 }
 .heading-action {
-    border-radius: 2px;
-    padding: 3px 7px;
-    font-weight: 500;
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-weight: 550;
     font-size: 0.80em;
     color: #c7d0dc;
 }
@@ -515,50 +549,54 @@ _CSS = b"""
     background-color: transparent;
 }
 .category-section-header {
-    padding: 2px 0 1px 0;
+    padding: 4px 0 2px 0;
 }
 .category-section-title {
-    color: #dfe4eb;
-    border-radius: 2px;
+    color: #dfe5ed;
+    border-radius: 4px;
     padding: 0;
-    font-weight: 600;
+    font-weight: 650;
     font-size: 0.78em;
 }
 .category-section-count {
-    color: #7c8694;
+    color: #748090;
     font-size: 0.70em;
-    font-weight: 500;
-    font-family: monospace;
+    font-weight: 550;
 }
 .category-section-drop .category-section-title {
     color: #77a9dc;
 }
 .filter-bar {
-    background-color: #12161d;
-    border: 1px solid #252c37;
-    border-radius: 2px;
-    padding: 4px 6px;
+    background-color: #10141b;
+    border: 1px solid #222a35;
+    border-radius: 6px;
+    padding: 8px;
     box-shadow: none;
 }
 .filter-bar searchentry,
 .filter-bar .search-entry {
-    background-color: #0c1016;
-    border: 1px solid #28313e;
-    border-radius: 2px;
-    min-height: 26px;
+    background-color: #0b0e13;
+    border: 1px solid #252e3a;
+    border-radius: 4px;
+    min-height: 28px;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.filter-bar searchentry:focus-within,
+.filter-bar .search-entry:focus-within {
+    border-color: #5a93cc;
 }
 .filter-label {
-    color: #7f8896;
-    font-size: 0.70em;
-    font-weight: 600;
-    margin-left: 2px;
+    color: #748090;
+    font-size: 0.68em;
+    font-weight: 650;
+    margin-left: 4px;
 }
 .filter-bar dropdown > button {
-    border-radius: 2px;
-    background-color: #171c25;
-    border: 1px solid #2b3442;
-    padding: 3px 7px;
-    font-size: 0.82em;
+    border-radius: 4px;
+    background-color: #151b24;
+    border: 1px solid #2a3442;
+    padding: 4px 8px;
+    font-size: 0.80em;
 }
 flowboxchild.clip-flow-child {
     padding: 0;
@@ -566,122 +604,160 @@ flowboxchild.clip-flow-child {
     background: transparent;
 }
 .clip-card {
-    border-radius: 3px;
-    background-color: #141920;
+    border-radius: 8px;
+    background-color: #151b24;
     background-image: none;
-    border: 1px solid #262e3a;
+    border: 1px solid #252e3a;
     box-shadow: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, opacity 120ms ease-out;
 }
 .clip-card:hover {
-    border-color: #3f6f9f;
+    background-color: #1a222d;
+    border-color: #3a4d65;
 }
 .clip-card-selected {
-    border-color: #4b84bf;
-    background-color: #172230;
+    border-color: #6d9fd3;
+    background-color: #172536;
+}
+.clip-card-selected .clip-name {
+    color: #f5f8fc;
 }
 .clip-select-check {
-    background-color: rgba(8, 10, 14, 0.86);
-    border: 1px solid #364150;
-    border-radius: 2px;
+    background-color: rgba(8, 11, 16, 0.84);
+    border: 1px solid #364354;
+    border-radius: 4px;
     padding: 2px;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.clip-select-check:hover {
+    background-color: #1a2431;
+    border-color: #4a5d74;
 }
 .clip-select-check check {
     min-width: 14px;
     min-height: 14px;
-    border-radius: 2px;
+    border-radius: 3px;
+}
+.clip-thumb-frame {
+    background-color: transparent;
+    border-radius: 7px 7px 0 0;
 }
 .clip-thumb-button {
     padding: 0;
-    border-radius: 2px 2px 0 0;
-    min-height: 128px;
+    border-radius: 7px 7px 0 0;
+    min-height: 126px;
     background-color: #0b0e13;
     border: none;
+    transition: opacity 120ms ease-out;
 }
 .thumb-placeholder {
-    background-color: #11161d;
+    background-color: #10161f;
     background-image: none;
-    border-radius: 2px 2px 0 0;
-    min-height: 128px;
+    border-radius: 7px 7px 0 0;
+    min-height: 126px;
+}
+.thumb-placeholder image {
+    color: #566579;
+    opacity: 0.75;
+}
+.thumb-scrim {
+    background-image: linear-gradient(to top, rgba(5, 8, 12, 0.88) 0%, rgba(5, 8, 12, 0.48) 26%, rgba(5, 8, 12, 0.0) 58%);
+    border-radius: 7px 7px 0 0;
+    min-height: 126px;
 }
 .clip-badge {
-    background-color: rgba(8, 10, 14, 0.86);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #e8edf3;
-    border-radius: 2px;
-    padding: 1px 5px;
-    font-size: 0.70em;
-    font-weight: 600;
-    font-family: monospace;
+    background-color: rgba(7, 10, 15, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #eef2f7;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 0.66em;
+    font-weight: 650;
 }
 .clip-category-badge {
-    background-color: rgba(8, 10, 14, 0.86);
-    color: #dfe6ef;
-    border-radius: 2px;
-    padding: 1px 5px;
-    font-size: 0.68em;
-    font-weight: 600;
-    border: 1px solid #394454;
+    background-color: rgba(7, 10, 15, 0.86);
+    color: #e2e8f1;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 0.66em;
+    font-weight: 650;
+    border: 1px solid #3b4858;
     box-shadow: none;
 }
 .play-badge {
-    background-color: rgba(8, 10, 14, 0.82);
-    border: 1px solid #3b4758;
-    color: #eef2f7;
-    border-radius: 2px;
+    background-color: rgba(10, 15, 22, 0.84);
+    border: 1px solid #3e4c5f;
+    color: #f2f6fb;
+    border-radius: 6px;
     padding: 8px;
     opacity: 0;
+    transition: opacity 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .clip-thumb-button:hover .play-badge,
 .clip-thumb-button:focus .play-badge {
     opacity: 1;
     background-color: #2f69ad;
-    border-color: #5a94d2;
+    border-color: #5f96cf;
 }
 .clip-body {
     background-color: transparent;
 }
 .clip-name {
-    font-weight: 550;
+    font-weight: 600;
     font-size: 0.88em;
-    color: #e9edf3;
+    color: #e9eef5;
+}
+.clip-meta-row {
+    min-height: 18px;
+}
+.clip-tech-pill {
+    background-color: #0f141c;
+    border: 1px solid #252e3a;
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 0.62em;
+    font-weight: 600;
+    color: #aeb9c8;
 }
 .clip-meta {
-    color: #7d8795;
-    font-size: 0.70em;
-    font-family: monospace;
+    color: #748090;
+    font-size: 0.66em;
 }
 .clip-actions {
     background-color: transparent;
-    border: 1px solid #222a35;
-    border-radius: 2px;
-    padding: 1px;
+    border: none;
+    border-top: 1px solid #222a35;
+    border-radius: 0;
+    padding: 6px 0 0 0;
 }
 .clip-actions button {
     background-color: transparent;
     border: 1px solid transparent;
-    border-radius: 2px;
-    min-width: 16px;
+    border-radius: 4px;
+    min-width: 18px;
     min-height: 22px;
-    padding: 1px;
-    color: #a9b4c2;
+    padding: 0;
+    color: #8f9cad;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 .clip-actions button:hover {
     background-color: #202a38;
     border-color: #34455b;
-    color: #eef2f7;
+    color: #f0f4f9;
 }
 .clip-actions button.clip-play-btn {
     background-color: #2f69ad;
     background-image: none;
-    border: 1px solid #3f7bc0;
+    border: 1px solid #4b84bf;
     color: #ffffff;
-    padding: 1px 6px;
-    font-weight: 600;
-    min-width: 38px;
+    padding: 0 4px;
+    font-weight: 650;
+    font-size: 0.72em;
+    min-width: 30px;
 }
 .clip-actions button.clip-play-btn:hover {
     background-color: #3a79c0;
-    border-color: #5f9ad8;
+    border-color: #6da4dd;
 }
 .clip-actions button.favorite-star {
     color: #d8b45a;
@@ -690,25 +766,26 @@ flowboxchild.clip-flow-child {
     color: #7c8795;
 }
 .selection-bar {
-    background-color: #172331;
-    border: 1px solid #35506e;
-    border-radius: 2px;
-    padding: 4px 7px;
+    background-color: #172333;
+    border: 1px solid #35516e;
+    border-radius: 6px;
+    padding: 6px 10px;
     box-shadow: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .selection-count {
-    font-weight: 600;
-    color: #e5ebf2;
+    font-weight: 650;
+    color: #e8eef6;
     font-size: 0.84em;
 }
 .selection-bar button.selection-action {
-    border-radius: 2px;
-    padding: 2px 8px;
+    border-radius: 4px;
+    padding: 3px 8px;
     background-color: #1b2430;
     border: 1px solid #2e3c4f;
     color: #dde5ee;
-    font-weight: 500;
-    font-size: 0.80em;
+    font-weight: 550;
+    font-size: 0.78em;
 }
 .selection-bar button.selection-action:hover {
     background-color: #243244;
@@ -722,107 +799,136 @@ flowboxchild.clip-flow-child {
     color: #d8a840;
     background-color: #1c1810;
     border: 1px solid #4a3b1d;
-    border-radius: 2px;
-    padding: 4px 8px;
-    font-weight: 500;
-    font-size: 0.82em;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-weight: 550;
+    font-size: 0.80em;
 }
 .category-chip {
-    background-color: #141920;
+    background-color: #10141b;
     color: #cbd3de;
-    border: 1px solid #28313e;
-    border-radius: 2px;
-    padding: 3px 8px;
-    font-weight: 500;
-    font-size: 0.80em;
+    border: 1px solid #222a35;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-weight: 550;
+    font-size: 0.78em;
     box-shadow: none;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 .category-chip:hover {
-    background-color: #1a222d;
-    border-color: #3d536d;
+    background-color: #18202b;
+    border-color: #3a4d65;
+    color: #eef2f7;
 }
 .category-chip-active {
     background-color: #2f69ad;
     background-image: none;
-    border-color: #3f7bc0;
+    border-color: #4b84bf;
     color: #ffffff;
     box-shadow: none;
-    font-weight: 600;
+    font-weight: 650;
 }
 .category-chip-active image {
     color: #ffffff;
 }
 .category-chip-drop {
     background-color: #1d2f44;
-    border-color: #5a94d2;
+    border-color: #6d9fd3;
 }
 .stats-strip {
+    background-color: #10141b;
+    border: 1px solid #222a35;
+    border-radius: 8px;
     margin-top: 0;
-}
-.stat-card {
-    background-color: #12161d;
-    background-image: none;
-    border: 1px solid #252c37;
-    border-radius: 2px;
-    padding: 5px 8px;
     box-shadow: none;
 }
+.stat-card {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 0;
+    padding: 8px 12px;
+    box-shadow: none;
+    transition: background-color 120ms ease-out;
+}
+.stat-card-divided {
+    border-left: 1px solid #222a35;
+}
 .stat-caption {
-    color: #7f8896;
+    color: #8591a1;
     font-size: 0.64em;
-    font-weight: 600;
+    font-weight: 650;
     letter-spacing: 0.5px;
 }
 .stat-value {
-    color: #e9edf3;
+    color: #eaf0f6;
     font-size: 0.88em;
-    font-weight: 600;
-    font-family: monospace;
+    font-weight: 650;
 }
 .stat-detail {
-    color: #737d8b;
+    color: #6f7b8a;
     font-size: 0.68em;
 }
 .stat-card-action:hover {
-    border-color: #3f6f9f;
-    background-color: #161d27;
+    background-color: #18212c;
 }
 .clip-card-recent {
-    border-color: #2f5b48;
+    border-color: #2f5545;
 }
 .clip-new-badge {
     background-color: #2e9e5b;
     color: #06130c;
-    border-radius: 2px;
-    padding: 1px 4px;
+    border-radius: 4px;
+    padding: 2px 5px;
     font-size: 0.60em;
-    font-weight: 700;
+    font-weight: 750;
     letter-spacing: 0.4px;
     box-shadow: none;
 }
-.empty-state {
-    padding: 22px;
+.empty-state,
+.loading-state {
+    background-color: #10141b;
+    border: 1px solid #222a35;
+    border-radius: 8px;
+    margin: 16px;
+    padding: 24px;
 }
-.empty-state image {
-    color: #4e6f93;
+.empty-state image,
+.loading-state image {
+    color: #5d8ebd;
     opacity: 0.9;
 }
-.empty-state .title {
-    font-size: 1.05em;
-    font-weight: 600;
+.empty-state .title,
+.loading-state .title {
+    font-size: 1.08em;
+    font-weight: 650;
+    color: #e8edf4;
+}
+.empty-state .description,
+.loading-state .description {
+    font-size: 0.84em;
+    color: #8995a5;
+}
+.empty-hint {
+    color: #748090;
+    font-size: 0.70em;
+    margin-top: 4px;
+}
+.loading-state spinner {
+    color: #6d9fd3;
 }
 .dialog-error {
     color: #e79097;
 }
 .dim {
-    color: #7f8896;
-    opacity: 0.85;
+    color: #7f8b9a;
+    opacity: 0.88;
 }
 """
 _CSS += "".join(
     f"""
 .cat-fg-{key} {{ color: {hex_color}; }}
-.cat-bg-{key} {{ background-color: rgba(8, 10, 14, 0.86); color: {hex_color}; border-color: {hex_color}; }}
+.cat-bg-{key} {{ background-color: rgba(7, 10, 15, 0.88); color: {hex_color}; border-color: {hex_color}; }}
 """
     for key, _label, hex_color in categories.CATEGORY_COLORS
 ).encode("utf-8")
@@ -865,7 +971,7 @@ def _fade_in(widget: Gtk.Widget, duration_ms: int = 0) -> None:
 class _ThumbPicture(Gtk.Picture):
     """Cover picture whose size request is not inflated by thumbnail texture."""
 
-    def __init__(self, width: int = 220, height: int = 128) -> None:
+    def __init__(self, width: int = 224, height: int = 126) -> None:
         super().__init__()
         self._measure_w = width
         self._measure_h = height
@@ -886,19 +992,23 @@ class _ClipCard:
         self.picture: Optional[Gtk.Picture] = None
         self.category_badge: Optional[Gtk.Label] = None
         self._base_meta = f"{format_size(clip.size)} · {format_when(clip.mtime)}"
+        self._date_text = format_when(clip.mtime)
+        self._tech_info: Optional[dict[str, Any]] = None
 
         self.child = Gtk.FlowBoxChild()
         self.child.add_css_class("clip-flow-child")
         self.child.set_can_focus(False)
         self.child.set_valign(Gtk.Align.START)
-        self.child.set_halign(Gtk.Align.FILL)
-        self.child.set_hexpand(True)
+        self.child.set_halign(Gtk.Align.START)
+        self.child.set_hexpand(False)
+        self.child.set_hexpand_set(True)
 
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         card.add_css_class("clip-card")
-        card.set_size_request(220, -1)
-        card.set_hexpand(True)
-        card.set_halign(Gtk.Align.FILL)
+        card.set_size_request(224, -1)
+        card.set_hexpand(False)
+        card.set_hexpand_set(True)
+        card.set_halign(Gtk.Align.START)
         self.is_recent = 0 <= (time.time() - clip.mtime) <= 300
         if self.is_recent:
             card.add_css_class("clip-card-recent")
@@ -908,7 +1018,7 @@ class _ClipCard:
         self.thumb_overlay = Gtk.Overlay()
         self.thumb_overlay.set_hexpand(True)
         self.thumb_overlay.set_vexpand(True)
-        self.thumb_overlay.set_size_request(220, 128)
+        self.thumb_overlay.set_size_request(224, 126)
         self._set_placeholder()
 
         thumb_btn = Gtk.Button()
@@ -926,7 +1036,24 @@ class _ClipCard:
             lambda _source, _x, _y, c=clip: window._clip_drag_prepare(c),
         )
         thumb_btn.add_controller(drag_source)
-        card.append(thumb_btn)
+        thumb_frame = Gtk.AspectFrame()
+        thumb_frame.set_xalign(0.5)
+        thumb_frame.set_yalign(0.5)
+        thumb_frame.set_ratio(16.0 / 9.0)
+        thumb_frame.set_obey_child(False)
+        thumb_frame.add_css_class("clip-thumb-frame")
+        thumb_frame.set_hexpand(False)
+        thumb_frame.set_child(thumb_btn)
+        card.append(thumb_frame)
+
+        scrim = Gtk.Box()
+        scrim.add_css_class("thumb-scrim")
+        scrim.set_halign(Gtk.Align.FILL)
+        scrim.set_valign(Gtk.Align.FILL)
+        scrim.set_hexpand(True)
+        scrim.set_vexpand(True)
+        scrim.set_can_target(False)
+        self.thumb_overlay.add_overlay(scrim)
 
         play_box = Gtk.Box()
         play_box.add_css_class("play-badge")
@@ -934,7 +1061,7 @@ class _ClipCard:
         play_box.set_valign(Gtk.Align.CENTER)
         play_box.set_can_target(False)
         play_icon = Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
-        play_icon.set_pixel_size(28)
+        play_icon.set_pixel_size(20)
         play_box.append(play_icon)
         self.thumb_overlay.add_overlay(play_box)
 
@@ -949,8 +1076,8 @@ class _ClipCard:
             category_badge.add_css_class(f"cat-bg-{color_key}")
             category_badge.set_halign(Gtk.Align.START)
             category_badge.set_valign(Gtk.Align.END)
-            category_badge.set_margin_start(6)
-            category_badge.set_margin_bottom(6)
+            category_badge.set_margin_start(8)
+            category_badge.set_margin_bottom(8)
             category_badge.set_can_target(False)
             category_badge.set_tooltip_text(f"Category: {clip.category}")
             self.category_badge = category_badge
@@ -960,8 +1087,8 @@ class _ClipCard:
         self.badge.add_css_class("clip-badge")
         self.badge.set_halign(Gtk.Align.END)
         self.badge.set_valign(Gtk.Align.END)
-        self.badge.set_margin_end(6)
-        self.badge.set_margin_bottom(6)
+        self.badge.set_margin_end(8)
+        self.badge.set_margin_bottom(8)
         self.badge.set_can_target(False)
         self.badge.set_visible(False)
         self.thumb_overlay.add_overlay(self.badge)
@@ -971,8 +1098,8 @@ class _ClipCard:
             recent_badge.add_css_class("clip-new-badge")
             recent_badge.set_halign(Gtk.Align.START)
             recent_badge.set_valign(Gtk.Align.START)
-            recent_badge.set_margin_start(6)
-            recent_badge.set_margin_top(6)
+            recent_badge.set_margin_start(8)
+            recent_badge.set_margin_top(8)
             recent_badge.set_can_target(False)
             recent_badge.set_tooltip_text("Saved in the last 5 minutes")
             self.thumb_overlay.add_overlay(recent_badge)
@@ -982,8 +1109,8 @@ class _ClipCard:
         self.select_check.add_css_class("clip-select-check")
         self.select_check.set_halign(Gtk.Align.END)
         self.select_check.set_valign(Gtk.Align.START)
-        self.select_check.set_margin_end(6)
-        self.select_check.set_margin_top(6)
+        self.select_check.set_margin_end(8)
+        self.select_check.set_margin_top(8)
         self.select_check.set_tooltip_text("Select clip for batch move/delete")
         self.select_check.set_active(selected)
         if selected:
@@ -991,11 +1118,11 @@ class _ClipCard:
         self.select_check.connect("toggled", self._on_select_toggled)
         self.thumb_overlay.add_overlay(self.select_check)
 
-        # Info body.
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        # Info body: title + aligned technical pill and date row.
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         body.add_css_class("clip-body")
-        body.set_margin_top(6)
-        body.set_margin_bottom(6)
+        body.set_margin_top(8)
+        body.set_margin_bottom(8)
         body.set_margin_start(8)
         body.set_margin_end(8)
 
@@ -1003,17 +1130,35 @@ class _ClipCard:
         name_label.add_css_class("clip-name")
         name_label.set_xalign(0.0)
         name_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        name_label.set_max_width_chars(16)
+        name_label.set_max_width_chars(18)
         name_label.set_tooltip_text(clip.name)
         body.append(name_label)
 
-        self.meta_label = Gtk.Label(label=self._base_meta)
-        self.meta_label.add_css_class("clip-meta")
-        self.meta_label.set_xalign(0.0)
-        self.meta_label.set_ellipsize(Pango.EllipsizeMode.END)
-        body.append(self.meta_label)
+        meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        meta_row.add_css_class("clip-meta-row")
+        self.tech_label = Gtk.Label(label="")
+        self.tech_label.add_css_class("clip-tech-pill")
+        self.tech_label.add_css_class("mono")
+        self.tech_label.set_xalign(0.0)
+        self.tech_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.tech_label.set_max_width_chars(16)
+        self.tech_label.set_tooltip_text("Resolution and frame rate")
+        self.tech_label.set_visible(False)
+        meta_row.append(self.tech_label)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        meta_spacer = Gtk.Box()
+        meta_spacer.set_hexpand(True)
+        meta_row.append(meta_spacer)
+
+        self.meta_label = Gtk.Label(label=self._date_text)
+        self.meta_label.add_css_class("clip-meta")
+        self.meta_label.set_xalign(1.0)
+        self.meta_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.meta_label.set_tooltip_text(self._base_meta)
+        meta_row.append(self.meta_label)
+        body.append(meta_row)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         actions.add_css_class("clip-actions")
         actions.set_margin_top(4)
 
@@ -1101,8 +1246,9 @@ class _ClipCard:
         self.revealer.set_transition_type(Gtk.RevealerTransitionType.NONE)
         self.revealer.set_transition_duration(220)
         self.revealer.set_reveal_child(False)
-        self.revealer.set_hexpand(True)
-        self.revealer.set_halign(Gtk.Align.FILL)
+        self.revealer.set_hexpand(False)
+        self.revealer.set_hexpand_set(True)
+        self.revealer.set_halign(Gtk.Align.START)
         self.revealer.set_child(card)
         self.child.set_child(self.revealer)
 
@@ -1138,16 +1284,30 @@ class _ClipCard:
         placeholder.append(icon)
         self.thumb_overlay.set_child(placeholder)
 
-    def set_meta(self, duration: Optional[float], thumb: Optional[Path]) -> None:
+    def set_meta(
+        self,
+        duration: Optional[float],
+        thumb: Optional[Path],
+        tech: Optional[dict[str, Any]] = None,
+    ) -> None:
         self.duration = duration
-        parts: list[str] = []
-        if duration is not None:
-            parts.append(format_duration(duration))
-        parts.append(self._base_meta)
-        self.meta_label.set_label(" · ".join(parts))
+        self.meta_label.set_label(self._date_text)
+        self.meta_label.set_tooltip_text(self._base_meta)
+        if tech is not None:
+            self._tech_info = tech
+        badge_text = format_video_badge(self._tech_info)
+        if badge_text:
+            self.tech_label.set_label(badge_text)
+            self.tech_label.set_visible(True)
+        else:
+            self.tech_label.set_visible(False)
         if duration is not None:
             self.badge.set_label(format_duration(duration))
             self.badge.set_visible(True)
+            self.card.set_tooltip_text(
+                f"{self.clip.name}\n"
+                f"Duration {format_duration(duration)} · {self._base_meta}"
+            )
         if thumb is not None:
             texture = self.window._texture_for(thumb)
             if texture is None:
@@ -1161,7 +1321,7 @@ class _ClipCard:
             picture.set_vexpand(True)
             picture.set_halign(Gtk.Align.FILL)
             picture.set_valign(Gtk.Align.FILL)
-            picture.set_size_request(220, 128)
+            picture.set_size_request(224, 126)
             self.picture = picture
             self.thumb_overlay.set_child(picture)
             _fade_in(picture)
@@ -1226,6 +1386,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._last_clips_dir_sig: Any = None
         self._last_clip_marker: tuple[str, float] | None = None
         self._meta_cache: dict[tuple[str, int, int], tuple[Optional[float], Optional[Path]]] = {}
+        self._video_meta_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._pending_jobs: set[tuple[str, int, int]] = set()
         self._thumb_sem = threading.Semaphore(2)
         self._poll_wake = threading.Event()
@@ -1249,7 +1410,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         # The app name lives in the left start box; avoid a duplicate centered title.
         header.set_title_widget(Gtk.Box())
 
-        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         title_box.set_valign(Gtk.Align.CENTER)
         self._logo_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self._logo_slot.append(theme.make_app_logo(28))
@@ -1283,8 +1444,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._save_btn = Gtk.Button()
         self._save_btn.add_css_class("suggested-action")
         self._save_btn.add_css_class("save-primary")
-        save_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        save_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         save_icon = Gtk.Image.new_from_icon_name("media-record-symbolic")
+        save_icon.set_pixel_size(16)
         self._save_label = Gtk.Label(label="Save Clip")
         save_box.append(save_icon)
         save_box.append(self._save_label)
@@ -1293,12 +1455,12 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_end(self._save_btn)
 
         # Status bar.
-        status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         status_bar.add_css_class("status-bar")
-        status_bar.set_margin_top(3)
-        status_bar.set_margin_bottom(3)
-        status_bar.set_margin_start(10)
-        status_bar.set_margin_end(10)
+        status_bar.set_margin_top(4)
+        status_bar.set_margin_bottom(4)
+        status_bar.set_margin_start(12)
+        status_bar.set_margin_end(12)
         self._status_bar = status_bar
 
         self._dot = Gtk.Label(label="●")
@@ -1345,11 +1507,11 @@ class GalleryWindow(Adw.ApplicationWindow):
         banner_box.add_css_class("hotkey-banner")
         banner_box.set_margin_top(4)
         banner_box.set_margin_bottom(4)
-        banner_box.set_margin_start(10)
-        banner_box.set_margin_end(10)
+        banner_box.set_margin_start(12)
+        banner_box.set_margin_end(12)
         warn_icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
         banner_box.append(warn_icon)
-        banner_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        banner_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         banner_text.set_hexpand(True)
         self._hotkey_banner_label = Gtk.Label(label="")
         self._hotkey_banner_label.add_css_class("hotkey-banner-title")
@@ -1408,9 +1570,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._import_clips_btn = Gtk.Button()
         self._import_clips_btn.add_css_class("flat")
         self._import_clips_btn.add_css_class("heading-action")
-        import_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        import_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         import_icon = Gtk.Image.new_from_icon_name("document-import-symbolic")
-        import_icon.set_pixel_size(14)
+        import_icon.set_pixel_size(16)
         import_box.append(import_icon)
         import_box.append(Gtk.Label(label="Import"))
         self._import_clips_btn.set_child(import_box)
@@ -1425,9 +1587,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._new_category_btn = Gtk.Button()
         self._new_category_btn.add_css_class("flat")
         self._new_category_btn.add_css_class("heading-action")
-        new_cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        new_cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         new_cat_icon = Gtk.Image.new_from_icon_name("list-add-symbolic")
-        new_cat_icon.set_pixel_size(14)
+        new_cat_icon.set_pixel_size(16)
         new_cat_box.append(new_cat_icon)
         new_cat_box.append(Gtk.Label(label="New category"))
         self._new_category_btn.set_child(new_cat_box)
@@ -1481,15 +1643,20 @@ class GalleryWindow(Adw.ApplicationWindow):
         library_heading.append(self._clip_count_label)
 
         # Compact metrics strip: buffer, latest clip, shortcut, library.
-        self._stats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._stats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self._stats_row.add_css_class("stats-strip")
-        self._stats_row.set_margin_start(14)
-        self._stats_row.set_margin_end(14)
-        self._stats_row.set_margin_bottom(6)
+        self._stats_row.set_margin_start(16)
+        self._stats_row.set_margin_end(16)
+        self._stats_row.set_margin_bottom(8)
+        stat_index = 0
 
         def make_stat_card(caption: str) -> tuple[Gtk.Box, Gtk.Label, Gtk.Label]:
+            nonlocal stat_index
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             box.add_css_class("stat-card")
+            if stat_index > 0:
+                box.add_css_class("stat-card-divided")
+            stat_index += 1
             box.set_hexpand(True)
             label = Gtk.Label(label=caption)
             label.add_css_class("stat-caption")
@@ -1535,25 +1702,25 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._storage_warning_label.add_css_class("storage-warning")
         self._storage_warning_label.set_xalign(0.0)
         self._storage_warning_label.set_wrap(True)
-        self._storage_warning_label.set_margin_start(14)
-        self._storage_warning_label.set_margin_end(14)
-        self._storage_warning_label.set_margin_bottom(4)
+        self._storage_warning_label.set_margin_start(16)
+        self._storage_warning_label.set_margin_end(16)
+        self._storage_warning_label.set_margin_bottom(8)
         self._storage_warning_label.set_visible(False)
 
         # Category filter chips row.
-        category_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        category_wrap.set_margin_start(14)
-        category_wrap.set_margin_end(14)
-        category_wrap.set_margin_bottom(4)
+        category_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        category_wrap.set_margin_start(16)
+        category_wrap.set_margin_end(16)
+        category_wrap.set_margin_bottom(8)
         self._category_chips = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
         )
         category_scroller = Gtk.ScrolledWindow()
         category_scroller.set_policy(
             Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER
         )
         category_scroller.set_propagate_natural_height(True)
-        category_scroller.set_min_content_height(28)
+        category_scroller.set_min_content_height(32)
         category_scroller.set_max_content_height(36)
         category_scroller.set_hexpand(True)
         category_scroller.set_child(self._category_chips)
@@ -1562,9 +1729,9 @@ class GalleryWindow(Adw.ApplicationWindow):
         # Search and sort row.
         filter_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         filter_wrap.add_css_class("filter-bar")
-        filter_wrap.set_margin_start(14)
-        filter_wrap.set_margin_end(14)
-        filter_wrap.set_margin_bottom(4)
+        filter_wrap.set_margin_start(16)
+        filter_wrap.set_margin_end(16)
+        filter_wrap.set_margin_bottom(8)
         self._search_entry = Gtk.SearchEntry()
         self._search_entry.set_placeholder_text("Search clips by name or category")
         self._search_entry.set_hexpand(True)
@@ -1590,11 +1757,11 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._selection_bar.set_transition_type(Gtk.RevealerTransitionType.NONE)
         self._selection_bar.set_transition_duration(0)
         self._selection_bar.set_reveal_child(False)
-        selection_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        selection_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         selection_box.add_css_class("selection-bar")
-        selection_box.set_margin_start(14)
-        selection_box.set_margin_end(14)
-        selection_box.set_margin_bottom(4)
+        selection_box.set_margin_start(16)
+        selection_box.set_margin_end(16)
+        selection_box.set_margin_bottom(8)
         self._selection_label = Gtk.Label(label="0 selected")
         self._selection_label.add_css_class("selection-count")
         self._selection_label.set_xalign(0.0)
@@ -1663,21 +1830,52 @@ class GalleryWindow(Adw.ApplicationWindow):
         self._empty_page.set_icon_name("folder-videos-symbolic")
         self._empty_page.set_title("No clips yet")
         self._empty_page.set_description("Save a clip to see it here.")
+        empty_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        empty_content.set_halign(Gtk.Align.CENTER)
         empty_btn = Gtk.Button(label="Save Clip")
         empty_btn.add_css_class("suggested-action")
         empty_btn.set_halign(Gtk.Align.CENTER)
         empty_btn.connect("clicked", lambda *_: self._on_save())
-        self._empty_page.set_child(empty_btn)
+        empty_content.append(empty_btn)
+        empty_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        empty_actions.set_halign(Gtk.Align.CENTER)
+        empty_folder_btn = Gtk.Button(label="Open clips folder")
+        empty_folder_btn.add_css_class("flat")
+        empty_folder_btn.connect("clicked", lambda *_: self._open_clips_folder())
+        empty_actions.append(empty_folder_btn)
+        empty_settings_btn = Gtk.Button(label="Capture settings")
+        empty_settings_btn.add_css_class("flat")
+        empty_settings_btn.connect("clicked", lambda *_: self._open_settings())
+        empty_actions.append(empty_settings_btn)
+        empty_content.append(empty_actions)
+        self._empty_hint = Gtk.Label(label="Ctrl+S saves a clip from this window")
+        self._empty_hint.add_css_class("empty-hint")
+        self._empty_hint.add_css_class("mono")
+        self._empty_hint.set_halign(Gtk.Align.CENTER)
+        empty_content.append(self._empty_hint)
+        self._empty_page.set_child(empty_content)
         self._stack.add_named(self._empty_page, "empty")
 
+        self._loading_page = Adw.StatusPage()
+        self._loading_page.add_css_class("loading-state")
+        self._loading_page.set_title("Scanning clips")
+        self._loading_page.set_description(str(paths.CLIPS_DIR))
+        self._loading_spinner = Gtk.Spinner()
+        self._loading_spinner.set_size_request(32, 32)
+        self._loading_spinner.set_halign(Gtk.Align.CENTER)
+        self._loading_spinner.start()
+        self._loading_page.set_child(self._loading_spinner)
+        self._stack.add_named(self._loading_page, "loading")
+        self._stack.set_visible_child_name("loading")
+
         self._sections_box = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=10
+            orientation=Gtk.Orientation.VERTICAL, spacing=12
         )
         self._sections_box.add_css_class("category-sections")
         self._sections_box.set_margin_top(4)
-        self._sections_box.set_margin_bottom(12)
-        self._sections_box.set_margin_start(14)
-        self._sections_box.set_margin_end(14)
+        self._sections_box.set_margin_bottom(16)
+        self._sections_box.set_margin_start(16)
+        self._sections_box.set_margin_end(16)
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1917,6 +2115,10 @@ class GalleryWindow(Adw.ApplicationWindow):
             f"Press {hotkey} or click Save Clip during a game to save the last "
             f"{buffer_seconds} seconds. Saved clips show up here."
         )
+        if hasattr(self, "_empty_hint"):
+            self._empty_hint.set_label(
+                f"Hotkey {hotkey} · Ctrl+S saves a clip from this window"
+            )
         self._refresh_stats()
         self._update_storage_warning()
 
@@ -2206,9 +2408,9 @@ class GalleryWindow(Adw.ApplicationWindow):
             button.add_css_class("category-chip")
             if value == self._active_category:
                 button.add_css_class("category-chip-active")
-            chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            chip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             icon = Gtk.Image.new_from_icon_name(icon_name)
-            icon.set_pixel_size(14)
+            icon.set_pixel_size(16)
             if color_key:
                 icon.add_css_class(f"cat-fg-{color_key}")
             chip_label = Gtk.Label(label=f"{label}  {count}")
@@ -2466,13 +2668,13 @@ class GalleryWindow(Adw.ApplicationWindow):
     def _make_clip_flow(self) -> Gtk.FlowBox:
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        flow.set_homogeneous(True)
+        flow.set_homogeneous(False)
         flow.set_min_children_per_line(1)
-        flow.set_max_children_per_line(6)
+        flow.set_max_children_per_line(8)
         flow.set_valign(Gtk.Align.START)
         flow.set_halign(Gtk.Align.FILL)
-        flow.set_row_spacing(6)
-        flow.set_column_spacing(6)
+        flow.set_row_spacing(8)
+        flow.set_column_spacing(8)
         return flow
 
     def _rebuild_cards(self, preserve_scroll: bool = False) -> None:
@@ -2520,8 +2722,16 @@ class GalleryWindow(Adw.ApplicationWindow):
                 self._empty_page.set_description(
                     "Use Move on a clip to put it in this category."
                 )
+            try:
+                self._loading_spinner.stop()
+            except Exception:
+                pass
             self._stack.set_visible_child_name("empty")
             return
+        try:
+            self._loading_spinner.stop()
+        except Exception:
+            pass
         self._stack.set_visible_child_name("clips")
 
         groups: dict[str, list[Clip]] = {}
@@ -2537,7 +2747,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         for category in ordered:
             group_clips = groups[category]
             section = Gtk.Box(
-                orientation=Gtk.Orientation.VERTICAL, spacing=4
+                orientation=Gtk.Orientation.VERTICAL, spacing=8
             )
             section.add_css_class("category-section")
             header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -2550,7 +2760,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             else:
                 color_key, icon_name = "gray", "folder-symbolic"
             icon = Gtk.Image.new_from_icon_name(icon_name)
-            icon.set_pixel_size(13)
+            icon.set_pixel_size(16)
             if color_key:
                 icon.add_css_class(f"cat-fg-{color_key}")
             title = Gtk.Label(label=category or "Uncategorized")
@@ -2618,12 +2828,13 @@ class GalleryWindow(Adw.ApplicationWindow):
                         cached = (known_duration, thumb)
                         self._meta_cache[key] = cached
                 is_reused = reused is not None
+                tech = self._video_meta_cache.get(key)
                 if cached is not None:
-                    if not is_reused or card.picture is None:
-                        card.set_meta(cached[0], cached[1])
-                    if cached[0] is None or cached[1] is None:
+                    if not is_reused or card.picture is None or tech is not None:
+                        card.set_meta(cached[0], cached[1], tech)
+                    if cached[0] is None or cached[1] is None or tech is None:
                         self._schedule_meta_job(clip, key)
-                elif not is_reused or card.picture is None:
+                elif not is_reused or card.picture is None or tech is None:
                     self._schedule_meta_job(clip, key)
                 flow.insert(card.child, -1)
                 card.reveal()
@@ -2682,7 +2893,7 @@ class GalleryWindow(Adw.ApplicationWindow):
                             thumb = None
                     if thumb is None and not self._closed:
                         # Thumbnail first so the card gets a picture immediately;
-                        # probing duration can happen while the user already sees it.
+                        # probing metadata can happen while the user already sees it.
                         thumb = generate_thumbnail(clip.path, thumb_path, duration)
                     if self._closed:
                         return
@@ -2690,8 +2901,19 @@ class GalleryWindow(Adw.ApplicationWindow):
                         self._meta_cache[key] = (duration, thumb)
                         if duration is None:
                             self._post(self._meta_ready, key)
-                    if duration is None:
-                        duration = probe_duration(clip.path)
+                    tech = self._video_meta_cache.get(key)
+                    if duration is None or tech is None:
+                        info = probe_clip_info(clip.path)
+                        if duration is None:
+                            duration = info.get("duration")
+                            if duration is not None:
+                                try:
+                                    duration = float(duration)
+                                except (TypeError, ValueError):
+                                    duration = None
+                        if tech is None:
+                            tech = info
+                            self._video_meta_cache[key] = tech
                     if self._closed:
                         return
                     self._meta_cache[key] = (duration, thumb)
@@ -2715,7 +2937,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         card = self._cards_by_key.get(key)
         if meta is None or card is None:
             return
-        card.set_meta(meta[0], meta[1])
+        card.set_meta(meta[0], meta[1], self._video_meta_cache.get(key))
 
     def _schedule_duration_sort_refresh(self) -> None:
         if self._duration_sort_refresh_id or self._closed:
@@ -2774,6 +2996,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         stale = [k for k in self._meta_cache if k[0] == str(clip.path)]
         for key in stale:
             self._meta_cache.pop(key, None)
+            self._video_meta_cache.pop(key, None)
             self._duration_cache.pop(key, None)
         if stale:
             self._schedule_duration_save()
@@ -2797,6 +3020,7 @@ class GalleryWindow(Adw.ApplicationWindow):
 
     def _prompt_new_category(self, then_move_clip: Optional[Clip] = None) -> None:
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("New category")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -2812,10 +3036,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_end(create_btn)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
         entry_list = Gtk.ListBox()
         entry_list.add_css_class("boxed-list")
         entry_list.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -2913,6 +3137,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         for key in list(self._meta_cache):
             if key[0].startswith(prefix):
                 self._meta_cache.pop(key, None)
+                self._video_meta_cache.pop(key, None)
         duration_pruned = False
         for key in list(self._duration_cache):
             if key[0].startswith(prefix):
@@ -2950,6 +3175,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._category_meta, name
         )
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Category style")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -2965,10 +3191,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_end(save_btn)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
         row_list = Gtk.ListBox()
         row_list.add_css_class("boxed-list")
         row_list.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -3047,6 +3273,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast("Select a category first to rename it", 3000)
             return
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Rename category")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -3062,10 +3289,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_end(rename_btn)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
         entry_list = Gtk.ListBox()
         entry_list.add_css_class("boxed-list")
         entry_list.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -3215,6 +3442,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._refresh_clips(force=True)
             return
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Move clip")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -3313,6 +3541,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._toast("Select one or more clips first", 3000)
             return
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Move selected clips")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -3646,6 +3875,7 @@ class GalleryWindow(Adw.ApplicationWindow):
         duration = float(duration)
 
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Trim clip")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -3661,10 +3891,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_end(trim_btn)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
 
         intro = Gtk.Label(
             label=f"{clip.name} · {format_duration(duration)}"
@@ -4000,6 +4230,7 @@ class GalleryWindow(Adw.ApplicationWindow):
             self._refresh_clips(force=True)
             return
         dialog = Adw.Window()
+        dialog.add_css_class("app-window")
         dialog.set_title("Rename clip")
         dialog.set_transient_for(self)
         dialog.set_modal(True)
@@ -4015,10 +4246,10 @@ class GalleryWindow(Adw.ApplicationWindow):
         header.pack_end(rename_btn)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
         entry_list = Gtk.ListBox()
         entry_list.add_css_class("boxed-list")
         entry_list.set_selection_mode(Gtk.SelectionMode.NONE)
