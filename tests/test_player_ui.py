@@ -235,6 +235,11 @@ class PlayerProbeTests(unittest.TestCase):
         self.assertTrue(defaults["player_hotkeys_enabled"])
         for action, expected in config.PLAYER_HOTKEY_DEFAULTS.items():
             self.assertEqual(defaults[f"player_hotkey_{action}"], expected)
+        self.assertEqual(defaults["player_hotkey_save_frame"], "C")
+        self.assertIn(
+            ("save_frame", "Save current frame"),
+            config.PLAYER_HOTKEY_ACTIONS,
+        )
         self.assertEqual(config.validate_player_hotkey("space"), "Space")
         self.assertEqual(config.validate_player_hotkey("left"), "Left")
         self.assertEqual(config.validate_player_hotkey("p"), "P")
@@ -387,6 +392,8 @@ def check_initial():
             fail("loop should start off")
         if "Loop" not in (pw._loop_btn.get_tooltip_text() or ""):
             fail("loop tooltip missing")
+        if "(C)" not in (pw._frame_save_btn.get_tooltip_text() or ""):
+            fail("save-frame shortcut missing from tooltip")
         if pw._volume_scale.get_value() != 100:
             fail("initial volume should be 100")
         if pw._volume_scale.get_visible() or pw._mute_btn.get_visible():

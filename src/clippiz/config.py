@@ -30,6 +30,7 @@ PLAYER_HOTKEY_ACTIONS = [
     ("skip_forward", "Skip forward 10 seconds"),
     ("mute", "Mute / Unmute"),
     ("fullscreen", "Fullscreen"),
+    ("save_frame", "Save current frame"),
     ("jump_start", "Jump to start"),
     ("jump_end", "Jump to end"),
 ]
@@ -39,6 +40,7 @@ PLAYER_HOTKEY_DEFAULTS = {
     "skip_forward": "Right",
     "mute": "M",
     "fullscreen": "F",
+    "save_frame": "C",
     "jump_start": "Home",
     "jump_end": "End",
 }

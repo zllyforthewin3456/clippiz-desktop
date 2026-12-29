@@ -1190,7 +1190,13 @@ class PlayerWindow(Adw.Window):
         )
         self._update_fullscreen_ui()
         self._update_mute_ui()
+        self._update_frame_save_ui()
         self._update_play_controls()
+
+    def _update_frame_save_ui(self) -> None:
+        self._frame_save_btn.set_tooltip_text(
+            "Save current frame as JPEG" + self._shortcut_hint("save_frame")
+        )
 
     def _update_speed_ui(self) -> None:
         label = format_playback_speed(self._speed)
@@ -1997,6 +2003,9 @@ class PlayerWindow(Adw.Window):
             return True
         if action == "fullscreen":
             self._toggle_fullscreen()
+            return True
+        if action == "save_frame":
+            self._save_frame()
             return True
         if action == "jump_start":
             self._seek_to(0.0)
