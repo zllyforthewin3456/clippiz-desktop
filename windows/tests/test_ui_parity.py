@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QDropEvent, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
@@ -636,8 +637,11 @@ class WindowsUiParityTests(unittest.TestCase):
                     payload[0]["deleted_at"] = time.time() - 40 * 86400
                     asset.write_text(json.dumps(payload), encoding="utf-8")
                     dialog._storage_cleanup_btn.click()
+                    self._wait_for(dialog._storage_cleanup_btn.isEnabled)
                     self.assertFalse(stale.exists())
                     self.assertEqual(trash.list_trash(clips), [])
+                    self.assertEqual(dialog._trash_summary_label.text(), "Trash is empty")
+                    self.assertIn("removed 2 stale items", dialog._storage_cleanup_status.text())
                     self.assertIn("Cleaned 1 temp", dialog._storage_cleanup_btn.toolTip())
                 finally:
                     dialog.close()
@@ -645,6 +649,60 @@ class WindowsUiParityTests(unittest.TestCase):
                     self.app.processEvents()
             finally:
                 self._close_window(window)
+
+    def test_storage_cleanup_responsive_during_failure_and_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            clips = Path(tmp)
+            dialog = SettingsDialog(config.normalize_config({"clips_dir": str(clips)}))
+            started = threading.Event()
+            release = threading.Event()
+            main_thread = threading.get_ident()
+            worker_threads = []
+
+            def fail_cleanup(*_args, **_kwargs):
+                worker_threads.append(threading.get_ident())
+                started.set()
+                release.wait(5)
+                raise OSError("cannot read storage")
+
+            try:
+                dialog.show()
+                with mock.patch.object(
+                    settings_module.maintenance, "safe_cleanup", side_effect=fail_cleanup
+                ) as cleanup:
+                    try:
+                        dialog._storage_cleanup_btn.click()
+                        self._wait_for(started.is_set)
+                        self.assertNotEqual(worker_threads[0], main_thread)
+                        self.assertFalse(dialog._storage_cleanup_btn.isEnabled())
+                        self.assertEqual(dialog._storage_cleanup_status.text(), "Cleaning up…")
+                        dialog._run_storage_cleanup()
+                        cleanup.assert_called_once()
+                        dialog.reject()
+                        self.assertTrue(dialog.isVisible())
+
+                        # A UI timer can run before the worker finishes.
+                        QTimer.singleShot(0, lambda: dialog._tabs.setCurrentIndex(7))
+                        self._wait_for(lambda: dialog._tabs.currentIndex() == 7)
+                    finally:
+                        release.set()
+                    self._wait_for(dialog._storage_cleanup_btn.isEnabled)
+                    self.assertEqual(
+                        dialog._storage_cleanup_status.text(),
+                        "Storage cleanup failed: cannot read storage",
+                    )
+                with mock.patch.object(
+                    settings_module.maintenance, "safe_cleanup", return_value={}
+                ):
+                    dialog._storage_cleanup_btn.click()
+                    self._wait_for(dialog._storage_cleanup_btn.isEnabled)
+                self.assertIn("removed 0 stale items", dialog._storage_cleanup_status.text())
+                dialog.reject()
+                self.assertFalse(dialog.isVisible())
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+                self.app.processEvents()
 
     def test_settings_hotkey_recorder_validation_browse_and_reset(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

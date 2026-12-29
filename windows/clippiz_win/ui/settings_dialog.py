@@ -7,7 +7,7 @@ import sys
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QRunnable, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -50,6 +50,59 @@ ENGINE_LABELS = [
 ]
 
 
+def _library_usage_text(clips_dir: Path) -> str:
+    try:
+        usage = maintenance.library_usage(clips_dir)
+    except Exception:
+        return "Unavailable"
+    total = library.format_size(int(usage.get("total_size") or 0))
+    free = int(usage.get("free_bytes", -1))
+    free_text = library.format_size(free) if free >= 0 else "unavailable"
+    count = int(usage.get("clips") or 0)
+    return f"{count} clip{'s' if count != 1 else ''} · {total} · {free_text} free"
+
+
+def _trash_summary(clips_dir: Path) -> tuple[str, bool]:
+    try:
+        entries = trash.list_trash(clips_dir)
+    except Exception:
+        entries = []
+    count = len(entries)
+    if not count:
+        return "Trash is empty", False
+    size = sum(int(item.get("size") or 0) for item in entries)
+    summary = f"{count} clip{'s' if count != 1 else ''} · {library.format_size(size)} · restorable"
+    return summary, True
+
+
+class _StorageCleanupSignals(QObject):
+    finished = Signal(dict, str, str, str, bool)
+
+
+class _StorageCleanupJob(QRunnable):
+    def __init__(self, clips_dir: Path, **metadata_paths: Path | None) -> None:
+        super().__init__()
+        self.clips_dir = clips_dir
+        self.metadata_paths = metadata_paths
+        self.signals = _StorageCleanupSignals()
+
+    def run(self) -> None:
+        counts = {}
+        error = ""
+        try:
+            counts = maintenance.safe_cleanup(
+                self.clips_dir,
+                **self.metadata_paths,
+                share_dir=paths.cache_dir() / "share",
+                thumbs_dir=paths.thumbs_dir(),
+            )
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+        usage = _library_usage_text(self.clips_dir)
+        trash_text, can_restore = _trash_summary(self.clips_dir)
+        self.signals.finished.emit(counts, error, usage, trash_text, can_restore)
+
+
 class SettingsDialog(QDialog):
     def __init__(self, cfg: dict, parent=None, initial_tab: str | None = None) -> None:
         super().__init__(parent)
@@ -65,6 +118,7 @@ class SettingsDialog(QDialog):
         self._profile_dialog: QDialog | None = None
         self._upgrades_dialog: QDialog | None = None
         self._applying = False
+        self._storage_cleanup_job: _StorageCleanupJob | None = None
         self._window_choices: list = [None]
         self._missing_window_titles: set[str] = set()
         self._saved_window_id = int(cfg.get("capture_window_id") or 0)
@@ -88,10 +142,10 @@ class SettingsDialog(QDialog):
         logo.setPixmap(theme.logo_pixmap(24))
         logo.setFixedSize(24, 24)
         hl.addWidget(logo)
-        cancel_btn = QPushButton("Cancel", header)
-        cancel_btn.setObjectName("flatButton")
-        cancel_btn.clicked.connect(self.reject)
-        hl.addWidget(cancel_btn)
+        self._cancel_btn = QPushButton("Cancel", header)
+        self._cancel_btn.setObjectName("flatButton")
+        self._cancel_btn.clicked.connect(self.reject)
+        hl.addWidget(self._cancel_btn)
         hl.addStretch(1)
         self._heading = QLabel("Settings", header)
         self._heading.setObjectName("appHeaderTitle")
@@ -732,12 +786,19 @@ class SettingsDialog(QDialog):
         )
         self._storage_cleanup_btn = QPushButton("Clean up", self)
         self._storage_cleanup_btn.clicked.connect(self._run_storage_cleanup)
-        self._storage_cleanup_row = self._add_row(
+        cleanup_row = self._add_row(
             rows=storage_rows,
             title="Clean up storage now",
-            subtitle="Remove stale temp files, expired trash and orphan cache entries.",
+            subtitle="",
             controls=self._storage_cleanup_btn,
         )
+        self._storage_cleanup_status = self._paragraph_label(
+            "Remove stale temp files, expired trash and orphan cache entries.",
+            "rowSubtitle",
+            cleanup_row,
+        )
+        self._storage_cleanup_status.setTextFormat(Qt.TextFormat.PlainText)
+        cleanup_row.layout().itemAt(0).layout().addWidget(self._storage_cleanup_status)
         self._clear_positions_btn = QPushButton("Clear", self)
         self._clear_positions_btn.clicked.connect(self._clear_player_positions)
         self._clear_positions_row = self._add_row(
@@ -1445,38 +1506,18 @@ class SettingsDialog(QDialog):
         theme.repolish(self)
         self.update()
 
-    def _library_usage_text(self) -> str:
-        try:
-            usage = maintenance.library_usage(self._clips_path())
-        except Exception:
-            return "Unavailable"
-        total = library.format_size(int(usage.get("total_size") or 0))
-        free = int(usage.get("free_bytes") or -1)
-        free_text = library.format_size(free) if free >= 0 else "unavailable"
-        count = int(usage.get("clips") or 0)
-        return f"{count} clip{'s' if count != 1 else ''} · {total} · {free_text} free"
-
     def _refresh_library_usage(self) -> None:
         if hasattr(self, "_library_usage_label"):
-            self._library_usage_label.setText(self._library_usage_text())
+            self._library_usage_label.setText(_library_usage_text(self._clips_path()))
 
     def _refresh_trash_row(self) -> None:
         if not hasattr(self, "_trash_summary_label"):
             return
-        try:
-            entries = trash.list_trash(self._clips_path())
-        except Exception:
-            entries = []
-        count = len(entries)
-        if count:
-            size = sum(int(item.get("size") or 0) for item in entries)
-            self._trash_summary_label.setText(
-                f"{count} clip{'s' if count != 1 else ''} · {library.format_size(size)} · restorable"
-            )
-        else:
-            self._trash_summary_label.setText("Trash is empty")
-        if hasattr(self, "_restore_trash_btn"):
-            self._restore_trash_btn.setEnabled(count > 0)
+        summary, can_restore = _trash_summary(self._clips_path())
+        self._trash_summary_label.setText(summary)
+        self._restore_trash_btn.setEnabled(
+            can_restore and self._storage_cleanup_job is None
+        )
 
     def _open_trash_folder(self) -> None:
         try:
@@ -1514,20 +1555,60 @@ class SettingsDialog(QDialog):
         )
 
     def _run_storage_cleanup(self) -> None:
-        try:
-            counts = maintenance.safe_cleanup(
-                self._clips_path(),
-                positions_path=self._positions_path,
-                category_meta_path=self._category_meta_path,
-                favorites_path=self._favorites_path,
-                share_dir=paths.cache_dir() / "share",
-                thumbs_dir=paths.thumbs_dir(),
-            )
-        except Exception as exc:
-            self._storage_cleanup_btn.setToolTip(f"Cleanup failed: {exc}")
+        if self._storage_cleanup_job is not None:
             return
-        self._refresh_library_usage()
-        self._refresh_trash_row()
+        job = _StorageCleanupJob(
+            self._clips_path(),
+            positions_path=self._positions_path,
+            category_meta_path=self._category_meta_path,
+            favorites_path=self._favorites_path,
+        )
+        self._storage_cleanup_job = job
+        self._storage_cleanup_status.setText("Cleaning up…")
+        self._storage_cleanup_btn.setToolTip("")
+        for button in (
+            self._storage_cleanup_btn,
+            self._restore_trash_btn,
+            self._clear_positions_btn,
+            self._apply_btn,
+            self._cancel_btn,
+        ):
+            button.setEnabled(False)
+        job.signals.finished.connect(self._storage_cleanup_done)
+        QThreadPool.globalInstance().start(job)
+
+    @Slot(dict, str, str, str, bool)
+    def _storage_cleanup_done(
+        self,
+        counts: dict[str, int],
+        error: str,
+        usage: str,
+        trash_text: str,
+        can_restore: bool,
+    ) -> None:
+        job = self._storage_cleanup_job
+        self._storage_cleanup_job = None
+        for button in (
+            self._storage_cleanup_btn,
+            self._clear_positions_btn,
+            self._apply_btn,
+            self._cancel_btn,
+        ):
+            button.setEnabled(True)
+        if job.clips_dir == self._clips_path():
+            self._library_usage_label.setText(usage)
+            self._trash_summary_label.setText(trash_text)
+            self._restore_trash_btn.setEnabled(can_restore)
+        else:
+            self._refresh_trash_row()
+        if error:
+            self._storage_cleanup_status.setText(f"Storage cleanup failed: {error}")
+            return
+        total = sum(counts.values())
+        noun = "item" if total == 1 else "items"
+        self._storage_cleanup_status.setText(
+            f"Storage cleanup finished — removed {total} stale {noun}"
+        )
         self._storage_cleanup_btn.setToolTip(
             f"Cleaned {counts.get('temp_files', 0)} temp file(s), "
             f"{counts.get('trash', 0)} expired Trash item(s), "
@@ -1694,7 +1775,7 @@ class SettingsDialog(QDialog):
         self._error_banner.setVisible(bool(message))
 
     def _on_accept(self) -> None:
-        if self._applying:
+        if self._applying or self._storage_cleanup_job is not None:
             return
         sound = str(self._sound.currentData() or "chime")
         sound_file = self._sound_file.text().strip()
@@ -1805,6 +1886,10 @@ class SettingsDialog(QDialog):
             self._show_error("Invalid hotkey.")
             return
         self.accept()
+
+    def done(self, result: int) -> None:
+        if self._storage_cleanup_job is None:
+            super().done(result)
 
     def result_config(self) -> dict:
         return deepcopy(self._result)
