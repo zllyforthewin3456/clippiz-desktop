@@ -186,7 +186,9 @@ def run_selftest(report_path: str = "") -> int:
             warnings.append(f"{title}: {message}")
             return 0
 
-        for name in ("warning", "critical", "information"):
+        for name in ("warning", "question", "information"):
+            if not hasattr(main_window_module.QMessageBox, name):
+                continue
             patcher = mock.patch.object(
                 main_window_module.QMessageBox, name, side_effect=capture_warning
             )
