@@ -199,6 +199,14 @@ class UiWidgetParityTests(unittest.TestCase):
                     copy_path.assert_called_once()
                     delete.assert_called_once()
 
+                # The card trash action always goes through the confirmation
+                # path instead of deleting immediately.
+                with mock.patch.object(
+                    window, "_delete_clip_with_confirm"
+                ) as confirm_delete:
+                    grid._delete(item)
+                    confirm_delete.assert_called_once_with(item.clip)
+
                 # Hover actions switch the footer between date and actions.
                 card.enterEvent(
                     QEnterEvent(QPointF(0, 0), QPointF(0, 0), QPointF(0, 0))

@@ -872,7 +872,7 @@ class ClipGrid(QScrollArea):
         self.window_ref._copy_clip_path(item.clip)
 
     def _delete(self, item: ClipItem) -> None:
-        self.window_ref._delete_clip_ui(item.clip)
+        self.window_ref._delete_clip_with_confirm(item.clip)
 
     def _toggle_favorite(self, item: ClipItem) -> None:
         self.window_ref._toggle_favorite(item.clip)
