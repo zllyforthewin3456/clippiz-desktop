@@ -75,7 +75,7 @@ Useful installer options:
 ```
 
 Re-running the installer updates the app code and keeps your config, clips,
-logs, cache, portal token, and niri binds inside the install folder.
+logs, cache, portal token, and integration files inside the install folder.
 `--uninstall` keeps a timestamped backup of `config/` and `clips/`; use
 `--uninstall --purge` to delete everything.
 
@@ -92,9 +92,9 @@ for your desktop (see the [desktop setup table](../../README.md#quick-start)).
 The vendored recorder is the x86_64 Arch build of gpu-screen-recorder 6.2.4
 and links against system FFmpeg, PipeWire, Wayland, VA-API, and related
 libraries. The app's `doctor` command checks the installed runtime
-dependencies. The GNOME portal backend is recommended for niri; direct KMS
-capture works after granting the one-time `gsr-kms-server` capability
-described above.
+dependencies. Install the ScreenCast portal backend for your desktop (see
+the desktop table in README.md); direct KMS capture works after granting
+the one-time `gsr-kms-server` capability described above.
 
 ## First run
 
@@ -115,18 +115,13 @@ described above.
    fullscreen, and optional/changeable player shortcuts in
    **Settings → Player shortcuts**). In **Settings → Capture** choose
    **Recording source**: **Full Screen** keeps the existing monitor/Portal
-   behavior, while **Specific App / Game** lists running niri windows and
-   captures only the selected window via niri's Dynamic Cast Target (choose
-   “niri Dynamic Cast Target” in the screen picker when prompted; capture stops
-   if the window closes). Use **New category** and **Move** in the gallery to
+   behavior. Use **New category** and **Move** in the gallery to
    organize clips, and choose the sound played on each save (including your own
    MP3/audio file via **Choose…**) in **Settings → Sounds**. Change replay
    duration, encoder, audio, or the save hotkey in **Settings**.
-4. To enable the niri hotkey, open **Settings → Hotkey**, click **Record…**,
-   press your shortcut and click **Apply**. Clippiz writes its include line to
-   `~/.config/niri/config.kdl` automatically (validated, with a one-time
-   backup). On other desktops, copy the save command from **Settings → Hotkey**
-   and bind it as a custom shortcut.
+4. Set a global save shortcut by copying the command from
+   **Settings → Hotkey → Copy** and binding it in your desktop's keyboard
+   settings (see the setup table in README.md).
 5. Stop capture with `clippiz-arch-desktops stop-daemon` before moving or removing the
    install folder.
 
@@ -140,8 +135,8 @@ cd clippiz-0.1.1-archlinux-x86_64
 
 Extract into a directory you own and can write to. Paths with spaces are
 supported. Configuration, clips, logs, cache, and the portal token stay inside
-that folder. Call the full path from that folder or use Settings → Hotkey to
-enable the niri shortcut automatically.
+that folder. Call the full path from that folder or copy the save command
+from Settings → Hotkey and bind it in your desktop settings.
 
 ## License and corresponding source
 

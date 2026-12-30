@@ -2,7 +2,7 @@
 
 `packaging/aur/` contains files for an AUR-style `clippiz-arch-desktops-git` package:
 
-- `PKGBUILD` — builds from the current `arch-niri` branch and installs code/vendor
+- `PKGBUILD` — builds from the current `linux-desktops` branch and installs code/vendor
   under `/usr/lib/clippiz-arch-desktops`
 - `clippiz` — `/usr/bin/clippiz-arch-desktops` launcher; keeps per-user state in
   `~/.local/share/clippiz-arch-desktops` while using the read-only package files for code and

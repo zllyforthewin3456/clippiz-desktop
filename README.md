@@ -1,17 +1,18 @@
-# Clippiz — Arch Linux + niri
+# Clippiz — Linux Desktops
 
 **Clippiz is a local-only game clipping app for Arch Linux x86_64 on Wayland
-and X11, with automatic niri hotkey setup and Dynamic Cast Target capture.**
-Save the last moments of gameplay to an MP4, then find, trim, merge, and share
-clips from the GTK4/libadwaita gallery.
+and X11 for GNOME, KDE Plasma, Hyprland, Sway, and X11 sessions.** Save the
+last moments of gameplay to an MP4, then find, trim, merge, and share clips
+from the GTK4/libadwaita gallery.
 
-This branch contains the complete Arch Linux + niri source, tests, download
+This branch contains the complete Linux desktop source, tests, download
 helpers, portable installer, and AUR packaging. It does not contain the
 Windows app; Windows installs live on the
 [`windows`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/windows)
-branch. GNOME, KDE, Hyprland, Sway, and X11 instructions live on the
-[`linux-desktops`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/linux-desktops)
-branch.
+branch. The dedicated Arch Linux + niri pathway lives on the
+[`arch-niri`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/arch-niri)
+branch. The shared application code retains optional niri helpers, but this
+branch documents and packages the other Linux desktop setups.
 
 Runtime state (config, clips, logs, cache, portal token) stays inside the
 app's writable install folder, and the optional installer only adds per-user
@@ -20,7 +21,7 @@ system-wide installation.
 
 ## Quick start
 
-### Install the published Arch build
+### Install the published Linux build
 
 Download and verify the portable installer from the release page, or use the
 one-command helper:
@@ -53,30 +54,36 @@ archive, and AUR package details.
 ### Run from this branch
 
 ```bash
-git clone --branch arch-niri --single-branch https://github.com/zllyforthewin3456/clippiz-desktop.git Clippiz-Arch-Niri
-cd Clippiz-Arch-Niri
+git clone --branch linux-desktops --single-branch https://github.com/zllyforthewin3456/clippiz-desktop.git Clippiz-Linux-Desktops
+cd Clippiz-Linux-Desktops
 ./clippiz doctor
 ./clippiz
 ```
 
-Install `python-gobject`, `gtk4`, `libadwaita`, `ffmpeg`, and (for the niri
-picker) `xdg-desktop-portal` plus `xdg-desktop-portal-gnome`. The vendored
+Install `python-gobject`, `gtk4`, `libadwaita`, `ffmpeg`, and the
+`xdg-desktop-portal` ScreenCast backend for your desktop. The vendored
 `gpu-screen-recorder` is already included in `vendor/`.
 
 | Desktop | Capture setup | Global save shortcut |
 | --- | --- | --- |
-| niri | `xdg-desktop-portal` and `xdg-desktop-portal-gnome` | Record and apply in **Settings → Hotkey** |
+| GNOME Wayland | `xdg-desktop-portal-gnome` | Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts |
+| KDE Plasma Wayland | `xdg-desktop-portal-kde` | System Settings → Keyboard → Shortcuts → Add New → Command or Script |
+| Hyprland | `xdg-desktop-portal-hyprland` | Add `bind = SUPER SHIFT, S, exec, /path/to/clippiz save` in Hyprland config |
+| Sway | `xdg-desktop-portal-wlr` | Add `bindsym $mod+Shift+s exec /path/to/clippiz save` in Sway config |
+| X11 (e.g. Xfce, Cinnamon, Plasma X11) | Pick the automatic first monitor or a named monitor; the recorder may request authorization depending on the GPU | Add a custom command in your desktop's keyboard settings |
 
 Wayland also needs a working PipeWire session. Select a monitor or, where the
-picker supports it, a window. If the Wayland picker is unavailable or gives
+desktop's picker supports it, a window. If the picker is unavailable or gives
 poor results, choose a named monitor and use **Direct monitor permission**.
-`./clippiz doctor` checks whether niri and the ScreenCast portal are available
-without starting a recording.
+`./clippiz doctor` checks whether the desktop exposes the ScreenCast
+interface without starting a recording.
 
-For GNOME, KDE Plasma, Hyprland, Sway, and X11 installation steps, switch to
-the [`linux-desktops`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/linux-desktops)
-branch. The shared Linux application code remains compatible with those
-desktops, but this branch documents and packages the Arch + niri pathway.
+Set a global save shortcut using the exact command from **Settings → Hotkey
+→ Copy** or `./clippiz hotkey-status`. **Ctrl+S** still works in the gallery.
+The **Specific App / Game** selector and focused-app naming use niri IPC and
+are documented on the `arch-niri` branch; on other desktops choose **Full
+Screen** in Settings → Capture. The tray needs a StatusNotifierItem host;
+GNOME typically needs an AppIndicator extension.
 
 To build an installable bundle locally, run `./packaging/portable/build.sh`.
 It installs to a separate `clippiz-arch-desktops` location by default so it
@@ -297,7 +304,6 @@ system-wide files):
 - `notify-send` (optional, desktop notifications)
 - For the Wayland picker: PipeWire, `xdg-desktop-portal`, and your desktop's
   ScreenCast backend (see the table above)
-- niri 26.04 or newer for niri's automatic shortcut and Dynamic Cast Target
 - `gpu-screen-recorder` 6.2.4 **vendored in `vendor/`** (already extracted
   here from the Arch package; no system package needed)
 
@@ -433,36 +439,33 @@ and says **Capturing**, the replay buffer is live.
   picker, so choose a monitor once; the clip is saved as soon as capture is
   live (it waits up to 40 s for the picker).
 
-### Automatic niri hotkey setup
+### Global save shortcut
 
-Open **Settings → Hotkey**, click **Record…**, press the shortcut you want and
-click **Apply**. Clippiz writes the binding to
-`integrations/niri-binds.kdl` and adds its include line to
-`~/.config/niri/config.kdl` automatically if it is missing. Before replacing
-your niri config it validates the candidate with `niri validate` when
-available and keeps one backup (`config.kdl.clippiz-backup`). niri ≥ 26.04
-reloads the file automatically; you do not need to restart niri. The default
-binding is **`Mod+Shift+S`**; it spawns:
+Open **Settings → Hotkey → Copy** to copy the exact save command, for example:
 
 ```
 "<extracted bundle>/clippiz" save
 ```
 
-You can still enter niri syntax manually in the shortcut field (for example
-`Mod+Shift+S`, `Alt+F9`, `Print`). The **Enable automatically** buttons in the
-gallery banner and Settings retry the config setup, and `./clippiz
-include-line` / `./clippiz hotkey-status` remain available for manual setups.
+Bind that command in your desktop's keyboard settings:
 
-> If another niri binding already uses your chosen key, choose a different
-> hotkey. The automatic setup only appends Clippiz's own include line and never
-> changes your existing binds.
+- **GNOME Wayland**: Settings → Keyboard → View and Customize Shortcuts →
+  Custom Shortcuts.
+- **KDE Plasma Wayland**: System Settings → Keyboard → Shortcuts → Add New →
+  Command or Script.
+- **Hyprland**: `bind = SUPER SHIFT, S, exec, /path/to/clippiz save` in your
+  Hyprland config.
+- **Sway**: `bindsym $mod+Shift+s exec /path/to/clippiz save` in your Sway
+  config.
+- **X11**: add a custom command shortcut in your desktop's keyboard settings.
 
-If the portal picker fails or keeps reappearing, export the Wayland session
-environment to systemd/D-Bus activation at niri startup (for example add
-`spawn-at-startup "dbus-update-activation-environment" "--systemd" "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP"`
-to `~/.config/niri/config.kdl` or run
-`dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`
-on startup), then log out/in.
+`Ctrl+S` also works inside the gallery. The exact command is available with
+`./clippiz hotkey-status` or **Settings → Hotkey → Copy**.
+
+If the Wayland portal picker fails or keeps reappearing, make sure
+`WAYLAND_DISPLAY` and `XDG_CURRENT_DESKTOP` are exported to the D-Bus/systemd
+activation environment at session startup for your compositor, then log out
+and back in.
 
 ## Using the gallery
 

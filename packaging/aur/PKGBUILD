@@ -26,7 +26,7 @@ optdepends=(
 makedepends=('git')
 # The vendored recorder binaries are already stripped.
 options=('!strip' '!debug')
-source=("$pkgname::git+${url}.git#branch=arch-niri")
+source=("$pkgname::git+${url}.git#branch=linux-desktops")
 sha256sums=('SKIP')
 
 pkgver() {

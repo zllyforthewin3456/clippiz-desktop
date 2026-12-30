@@ -45,7 +45,7 @@ git tag -a v0.1.1 -m "Clippiz 0.1.1"
 git push origin v0.1.1
 ```
 
-The tag push from the `arch-niri` branch triggers `.github/workflows/release.yml`, which checks that the
+The tag push from the `linux-desktops` branch triggers `.github/workflows/release.yml`, which checks that the
 tag matches `clippiz.__version__`, rebuilds the Linux downloads on Ubuntu with
 the repository baked into `dist/download.sh` and `dist/install.sh`, and creates
 a GitHub Release with the Linux builds, GPU Screen Recorder corresponding source
