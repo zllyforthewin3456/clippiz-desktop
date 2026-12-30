@@ -1389,16 +1389,11 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_selection_bar"):
             self._selection_bar.setVisible(selected_count > 0)
         if hasattr(self, "_batch_copy_btn"):
-            busy = (
-                self._copy_job is not None
-                or self._merging
-                or self._saving
-                or bool(self._trimming_paths)
-            )
+            busy = bool(self._busy_error())
             self._batch_copy_btn.setEnabled(selected_count > 0 and not busy)
             self._batch_merge_btn.setEnabled(selected_count >= 2 and not busy)
-            self._batch_move_btn.setEnabled(selected_count > 0 and not self._saving)
-            self._batch_delete_btn.setEnabled(selected_count > 0 and not self._saving)
+            self._batch_move_btn.setEnabled(selected_count > 0 and not busy)
+            self._batch_delete_btn.setEnabled(selected_count > 0 and not busy)
             self._batch_favorite_btn.setEnabled(selected_count > 0)
             if hasattr(self, "_batch_copy_paths_btn"):
                 self._batch_copy_paths_btn.setEnabled(selected_count > 0)
@@ -2798,8 +2793,6 @@ class MainWindow(QMainWindow):
         if hasattr(self._clip_list, "itemAt"):
             item = self._clip_list.itemAt(pos)
         if item is None:
-            item = self._clip_list.currentItem()
-        if item is None:
             return
         path_key = str(item.data(Qt.ItemDataRole.UserRole))
         clip = self._clips_by_path.get(path_key)
@@ -3508,6 +3501,10 @@ class MainWindow(QMainWindow):
         return True, (target or None)
 
     def _prompt_move_clip(self, clip: library.Clip) -> None:
+        busy = self._busy_error()
+        if busy:
+            self.statusBar().showMessage(busy, 4000)
+            return
         if not clip.path.exists():
             self.statusBar().showMessage("Clip file no longer exists", 3000)
             self._refresh_clips(force=True)
@@ -3539,6 +3536,10 @@ class MainWindow(QMainWindow):
         self._prompt_move_clip(clip)
 
     def _move_selected_clips(self) -> None:
+        busy = self._busy_error()
+        if busy:
+            self.statusBar().showMessage(busy, 4000)
+            return
         clips = self._selected_clips()
         if not clips:
             self.statusBar().showMessage(
@@ -3596,6 +3597,10 @@ class MainWindow(QMainWindow):
         self._thumb_pending.discard(str(clip.path))
 
     def _delete_selected_clip(self) -> None:
+        busy = self._busy_error()
+        if busy:
+            self.statusBar().showMessage(busy, 4000)
+            return
         clip = self._selected_clip()
         if clip is None:
             return
@@ -3618,6 +3623,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Moved {clip.name} to Trash", 4000)
 
     def _delete_selected_clips(self) -> None:
+        busy = self._busy_error()
+        if busy:
+            self.statusBar().showMessage(busy, 4000)
+            return
         clips = self._selected_clips()
         if not clips:
             self.statusBar().showMessage("Select one or more clips first.", 3000)
@@ -4221,6 +4230,10 @@ class MainWindow(QMainWindow):
         self._prompt_move_clip(clip)
 
     def _delete_clip_with_confirm(self, clip: library.Clip) -> None:
+        busy = self._busy_error()
+        if busy:
+            self.statusBar().showMessage(busy, 4000)
+            return
         answer = QMessageBox.question(
             self,
             "Delete clip",

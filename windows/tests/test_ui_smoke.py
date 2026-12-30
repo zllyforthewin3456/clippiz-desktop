@@ -856,6 +856,19 @@ class UiSmokeTests(unittest.TestCase):
 
                 window._on_clip_context_menu(QPoint(0, 0))
             labels = captured[0].labels
+            # Right-clicking empty gallery space must not fall back to the
+            # current clip and open a surprise context menu.
+            captured.clear()
+            with (
+                mock.patch.object(main_window_module, "QMenu", make_menu),
+                mock.patch.object(
+                    window._clip_list, "itemAt", return_value=None
+                ),
+            ):
+                from PySide6.QtCore import QPoint
+
+                window._on_clip_context_menu(QPoint(0, 0))
+            self.assertEqual(captured, [])
             for wanted in (
                 "Play",
                 "Play in external player",
