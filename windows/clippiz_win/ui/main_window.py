@@ -21,6 +21,7 @@ from PySide6.QtCore import (
     QThreadPool,
     QTimer,
     Signal,
+    Slot,
 )
 from PySide6.QtGui import QAction, QDrag, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -281,6 +282,8 @@ class _ImportSignals(QObject):
 class _ImportJob(QRunnable):
     def __init__(self, sources: list[Path], category: str, clips_dir: Path) -> None:
         super().__init__()
+        # The window owns the job until its queued completion is delivered.
+        self.setAutoDelete(False)
         self.sources = sources
         self.category = category
         self.clips_dir = clips_dir
@@ -3955,10 +3958,11 @@ class MainWindow(QMainWindow):
     def _start_import(self, sources: list[Path], category: str) -> None:
         job = _ImportJob(sources, category, self.clips_dir)
         self._import_jobs.add(job)
-        job.signals.finished.connect(self._finish_import)
+        job.signals.finished.connect(self._finish_import, Qt.ConnectionType.QueuedConnection)
         self.statusBar().showMessage(f"Importing {len(sources)} clip(s)…", 2500)
         self._pool.start(job, 1)
 
+    @Slot(object, int, list)
     def _finish_import(self, job: _ImportJob, imported: int, errors: list[str]) -> None:
         self._import_jobs.discard(job)
         if imported:

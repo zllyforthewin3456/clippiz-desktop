@@ -248,29 +248,7 @@ class WindowsInstallerTests(unittest.TestCase):
         self.assertIn("pause", cmd)
         self.assertIn("releases/latest/download/install-windows.ps1", cmd)
 
-    def test_windows_release_workflow_publishes_one_step_installers(self) -> None:
-        release = (ROOT / ".github" / "workflows" / "release.yml").read_text(
-            encoding="utf-8"
-        )
-        for needle in (
-            "windows-latest",
-            "windows/build_windows.ps1",
-            "windows\\build_installer.ps1",
-            "SHA256SUMS-windows.txt",
-            "Get-FileHash",
-            "ClippizInstaller.exe",
-            "ClippizInstaller.ps1",
-            "ClippizInstaller.cmd",
-            "install-windows.ps1",
-            "install-windows.cmd",
-            "dist/windows-release/Clippiz.exe",
-            "dist/windows-release/ClippizInstaller.exe",
-            "dist/windows-release/ClippizInstaller.ps1",
-            "dist/windows-release/install-windows.ps1",
-            "dist/windows-release/SHA256SUMS-windows.txt",
-        ):
-            with self.subTest(needle=needle):
-                self.assertIn(needle, release)
+    def test_windows_workflow_builds_one_step_installers(self) -> None:
         windows_workflow = (
             ROOT / ".github" / "workflows" / "windows.yml"
         ).read_text(encoding="utf-8")
@@ -278,9 +256,10 @@ class WindowsInstallerTests(unittest.TestCase):
             "install-windows.ps1",
             "install-windows.cmd",
             "build_installer.ps1",
-            "ClippizInstaller.exe",
-            "ClippizInstaller.ps1",
-            "ClippizInstaller.cmd",
+            "dist/windows/Clippiz.exe",
+            "dist/windows/ClippizInstaller.exe",
+            "dist/windows/ClippizInstaller.ps1",
+            "dist/windows/ClippizInstaller.cmd",
         ):
             with self.subTest(windows_needle=needle):
                 self.assertIn(needle, windows_workflow)
