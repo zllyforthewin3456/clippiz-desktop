@@ -395,7 +395,7 @@ function Install-FfmpegDirect {
         if (Test-Path -LiteralPath $extractDir) {
             Remove-Item -LiteralPath $extractDir -Recurse -Force
         }
-        Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+        Expand-ZipArchive -ZipPath $zipPath -DestinationPath $extractDir
     } catch {
         Fail "Could not extract FFmpeg: $($_.Exception.Message)"
     }
@@ -419,6 +419,54 @@ function Install-FfmpegDirect {
     return (Join-Path $binDest "ffmpeg.exe")
 }
 
+function Expand-ZipArchive {
+    param(
+        [string]$ZipPath,
+        [string]$DestinationPath
+    )
+    Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    $destRoot = [IO.Path]::GetFullPath($DestinationPath)
+    New-Item -ItemType Directory -Path $destRoot -Force | Out-Null
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        foreach ($entry in $archive.Entries) {
+            if (-not $entry.Name) {
+                $dirTarget = [IO.Path]::GetFullPath((Join-Path $destRoot $entry.FullName))
+                if (-not $dirTarget.StartsWith($destRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Refusing to extract outside destination: $($entry.FullName)"
+                }
+                New-Item -ItemType Directory -Path $dirTarget -Force | Out-Null
+                continue
+            }
+            $target = [IO.Path]::GetFullPath((Join-Path $destRoot $entry.FullName))
+            if (-not $target.StartsWith($destRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Refusing to extract outside destination: $($entry.FullName)"
+            }
+            $parent = Split-Path -Parent $target
+            if ($parent) {
+                New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            }
+            if (Test-Path -LiteralPath $target) {
+                Remove-Item -LiteralPath $target -Force
+            }
+            $entryStream = $entry.Open()
+            try {
+                $fileStream = [IO.File]::Open($target, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try {
+                    $entryStream.CopyTo($fileStream)
+                } finally {
+                    $fileStream.Dispose()
+                }
+            } finally {
+                $entryStream.Dispose()
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+}
+
 function Resolve-SourceRoot {
     if ($PSScriptRoot) {
         $candidateWindows = $PSScriptRoot
@@ -439,7 +487,7 @@ function Resolve-SourceRoot {
             $bytes = [Convert]::FromBase64String([string]$script:EmbeddedPayloadBase64)
             [IO.File]::WriteAllBytes($zip, $bytes)
             $extract = Join-Path $temp "extracted"
-            Expand-Archive -Path $zip -DestinationPath $extract -Force
+            Expand-ZipArchive -ZipPath $zip -DestinationPath $extract
         } catch {
             Fail "Could not unpack the embedded Clippiz payload: $($_.Exception.Message)"
         }
