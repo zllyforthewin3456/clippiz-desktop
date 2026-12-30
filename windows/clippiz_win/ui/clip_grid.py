@@ -592,39 +592,39 @@ class ClipCard(QFrame):
         if not self._badge.isHidden():
             self._badge.adjustSize()
         if not self._category_badge.isHidden():
-            self._category_badge.setMaximumWidth(16777215)
-            self._category_badge.setText(self.clip.category or "")
-            self._category_badge.adjustSize()
+            cat = self._category_badge
+            cat.setMinimumWidth(0)
+            cat.setMaximumWidth(16777215)
+            cat.setText(self.clip.category or "")
+            cat.adjustSize()
             max_cat_w = (
-                max(34, w - 16 - self._badge.width() - 4)
+                max(24, w - 20 - self._badge.width())
                 if not self._badge.isHidden()
-                else max(34, w - 16)
+                else max(24, w - 16)
             )
-            if self._category_badge.width() > max_cat_w:
-                text_w = max(8, max_cat_w - 18)
+            if cat.width() > max_cat_w:
+                full = self.clip.category or ""
+                pad = max(
+                    0,
+                    cat.width() - cat.fontMetrics().horizontalAdvance(full),
+                )
+                text_w = max(4, max_cat_w - pad)
                 for _ in range(3):
-                    elided = self._category_badge.fontMetrics().elidedText(
-                        self.clip.category or "",
-                        Qt.TextElideMode.ElideRight,
-                        max(4, text_w),
+                    elided = cat.fontMetrics().elidedText(
+                        full, Qt.TextElideMode.ElideRight, text_w
                     )
-                    self._category_badge.setText(elided)
-                    self._category_badge.adjustSize()
-                    excess = self._category_badge.width() - max_cat_w
+                    cat.setText(elided)
+                    cat.adjustSize()
+                    excess = cat.width() - max_cat_w
                     if excess <= 0:
                         break
                     text_w -= excess
-                if self._category_badge.width() > max_cat_w:
-                    self._category_badge.setMaximumWidth(max_cat_w)
-                    self._category_badge.resize(
-                        max_cat_w, self._category_badge.height()
-                    )
-            self._category_badge.move(8, max(4, h - self._category_badge.height() - 8))
+                if cat.width() > max_cat_w:
+                    cat.setFixedWidth(max_cat_w)
+            cat.move(8, max(4, h - cat.height() - 8))
         if not self._badge.isHidden():
             y = max(4, h - self._badge.height() - 8)
             x = max(4, w - self._badge.width() - 8)
-            if not self._category_badge.isHidden():
-                x = max(8 + self._category_badge.width() + 4, x)
             self._badge.move(x, y)
 
     def _update_elided_text(self) -> None:
