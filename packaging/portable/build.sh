@@ -29,7 +29,7 @@ INSTALLER="$ROOT/dist/${BUNDLE}.run"
 DOWNLOAD_SCRIPT="$ROOT/dist/download.sh"
 INSTALL_SCRIPT="$ROOT/dist/install.sh"
 GSR_SOURCE_OUT="$ROOT/dist/${GSR_SOURCE_NAME}"
-RELEASE_REPO="${CLIPPIZ_REPO:-${GITHUB_REPOSITORY:-zllyforthewin3456/clippiz-desktop}}"
+RELEASE_REPO="${CLIPPIZ_REPO:-${GITHUB_REPOSITORY:-zllyforthewin3456/clippiz-arch-desktops}}"
 
 # Explicitly include runtime files and bundled third-party source only. User
 # config, clips, logs, caches, test roots, scratch artifacts, and Git metadata

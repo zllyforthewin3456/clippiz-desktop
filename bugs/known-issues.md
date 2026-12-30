@@ -1,6 +1,6 @@
 # Known issues & limitations
 
-Last updated: 2026-12-27 (Clippiz 0.1.1)
+Last updated: 2026-12-30 (Clippiz 0.1.1)
 
 The app is local-only and everything it creates stays inside its writable
 bundle/source folder. Below are the current known limitations,
@@ -217,7 +217,7 @@ what causes them, and practical workarounds.
   explicit `start-daemon` / cold `save` hotkey requests capture. Use
   `CLIPPIZ_ROOT=<temp>` for tests and `./clippiz stop-daemon` to stop
   everything. Running a second gallery process forwards to the existing one
-  (single-instance `Gtk.Application` id `app.clippiz.Clippiz`).
+  (single-instance `Gtk.Application` id `app.clippiz.ArchDesktops`).
 
 ## 12. Recorder diagnostics can contain portal-session details
 

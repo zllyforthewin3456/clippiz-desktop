@@ -103,12 +103,17 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(version.returncode, 0, version.stderr)
         self.assertIn(f"Clippiz installer {self.version}", version.stdout)
 
+        original = self.home / ".local" / "share" / "clippiz"
+        original.mkdir(parents=True)
+        original_clip = original / "keep.mp4"
+        original_clip.write_text("original clip", encoding="utf-8")
+
         install = self._run()
         self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
-        install_dir = self.home / ".local" / "share" / "clippiz"
+        install_dir = self.home / ".local" / "share" / "clippiz-arch-desktops"
         self.assertTrue((install_dir / "clippiz").is_file())
-        self.assertTrue((self.home / ".local" / "bin" / "clippiz").is_symlink())
-        desktop = self.home / ".local" / "share" / "applications" / "clippiz.desktop"
+        self.assertTrue((self.home / ".local" / "bin" / "clippiz-arch-desktops").is_symlink())
+        desktop = self.home / ".local" / "share" / "applications" / "app.clippiz.ArchDesktops.desktop"
         icon = (
             self.home
             / ".local"
@@ -117,7 +122,7 @@ class PackagingTests(unittest.TestCase):
             / "hicolor"
             / "scalable"
             / "apps"
-            / "clippiz.svg"
+            / "clippiz-arch-desktops.svg"
         )
         self.assertTrue(desktop.is_file())
         self.assertEqual(
@@ -140,7 +145,7 @@ class PackagingTests(unittest.TestCase):
 
         # The installed launcher resolves its own package root, not the repo.
         installed_version = subprocess.run(
-            [str(self.home / ".local" / "bin" / "clippiz"), "--version"],
+            [str(self.home / ".local" / "bin" / "clippiz-arch-desktops"), "--version"],
             env=self.env,
             capture_output=True,
             text=True,
@@ -170,8 +175,9 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse(install_dir.exists())
         self.assertFalse(desktop.exists())
         self.assertFalse(icon.exists())
-        self.assertFalse((self.home / ".local" / "bin" / "clippiz").exists())
-        backups = list((self.home / ".local" / "share").glob("clippiz.backup-*"))
+        self.assertFalse((self.home / ".local" / "bin" / "clippiz-arch-desktops").exists())
+        self.assertEqual(original_clip.read_text(encoding="utf-8"), "original clip")
+        backups = list((self.home / ".local" / "share").glob("clippiz-arch-desktops.backup-*"))
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "clips" / "keep.mp4").read_text(encoding="utf-8"), "keep-clip")
         self.assertTrue((backups[0] / "config" / "config.json").is_file())
@@ -201,9 +207,9 @@ class PackagingTests(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(f"Clippiz {self.version}", run.stdout)
-        self.assertFalse((custom_home / ".local" / "bin" / "clippiz").exists())
+        self.assertFalse((custom_home / ".local" / "bin" / "clippiz-arch-desktops").exists())
         self.assertFalse(
-            (custom_home / ".local" / "share" / "applications" / "clippiz.desktop").exists()
+            (custom_home / ".local" / "share" / "applications" / "app.clippiz.ArchDesktops.desktop").exists()
         )
 
         # Purge removes app data without creating a backup.
@@ -251,6 +257,82 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue((gsr_source / "gpu-screen-recorder-6.2.4.tar.gz").is_file())
         self.assertTrue((gsr_source / "SOURCE.md").is_file())
         self.assertTrue((gsr_source / "arch" / "PKGBUILD").is_file())
+
+    def test_source_downloader_prefers_built_local_dist(self) -> None:
+        if not shutil.which("curl") and not shutil.which("wget"):
+            self.skipTest("curl or wget is required for the downloader test")
+        build = subprocess.run(
+            [str(PROJECT / "packaging" / "portable" / "build.sh")],
+            cwd=str(PROJECT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(build.returncode, 0, build.stderr + build.stdout)
+
+        checkout = self.root / "source checkout"
+        (checkout / "src" / "clippiz").mkdir(parents=True)
+        shutil.copy2(
+            PROJECT / "src" / "clippiz" / "__init__.py",
+            checkout / "src" / "clippiz" / "__init__.py",
+        )
+        source_script = checkout / "download.sh"
+        shutil.copy2(PROJECT / "download.sh", source_script)
+        source_script.chmod(0o755)
+        (checkout / "dist").symlink_to(self.dist, target_is_directory=True)
+
+        bin_dir = self.root / "downloader-bin"
+        bin_dir.mkdir()
+        git_marker = self.root / "git-was-called"
+        git_stub = bin_dir / "git"
+        git_stub.write_text(
+            f"#!/bin/sh\n: > {shlex.quote(str(git_marker))}\n"
+            "printf '%s\\n' https://github.com/example/private-clippiz\n",
+            encoding="utf-8",
+        )
+        git_stub.chmod(0o755)
+        for tool in ("curl", "wget"):
+            real = shutil.which(tool)
+            if not real:
+                continue
+            stub = bin_dir / tool
+            stub.write_text(
+                "#!/bin/sh\n"
+                "for arg in \"$@\"; do\n"
+                "  case \"$arg\" in https://*) exit 22 ;; esac\n"
+                "done\n"
+                f"exec {shlex.quote(real)} \"$@\"\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+
+        dest = self.root / "source-download"
+        env = {
+            **self.env,
+            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        }
+        for key in (
+            "CLIPPIZ_VERSION",
+            "CLIPPIZ_REPO",
+            "CLIPPIZ_DOWNLOAD_BASE_URL",
+            "CLIPPIZ_DOWNLOAD_DIR",
+        ):
+            env.pop(key, None)
+        result = subprocess.run(
+            [str(source_script), "--dir", str(dest)],
+            cwd=str(checkout),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue((dest / f"{self.bundle}.run").is_file())
+        self.assertTrue((dest / f"{self.bundle}.tar.gz").is_file())
+        self.assertIn("Source: file://", result.stdout)
+        self.assertFalse(git_marker.exists(), "local dist should not query git remote")
 
     def test_download_script_downloads_verifies_and_installs(self) -> None:
         if not shutil.which("curl") and not shutil.which("wget"):
@@ -427,9 +509,9 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
         self.assertTrue((install_dir / "clippiz").is_file())
         self.assertIn("Clippiz", install.stdout)
-        self.assertFalse((install_home / ".local" / "bin" / "clippiz").exists())
+        self.assertFalse((install_home / ".local" / "bin" / "clippiz-arch-desktops").exists())
         self.assertFalse(
-            (install_home / ".local" / "share" / "applications" / "clippiz.desktop").exists()
+            (install_home / ".local" / "share" / "applications" / "app.clippiz.ArchDesktops.desktop").exists()
         )
 
         # One-command GitHub bootstrap verifies and installs with the safe default.

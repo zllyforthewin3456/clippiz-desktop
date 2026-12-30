@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,30 @@ class DesktopTests(unittest.TestCase):
         import shutil
 
         shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_session_detection_handles_niri_with_only_display_fallback(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "DISPLAY": ":0",
+                "NIRI_SOCKET": "/run/user/1000/niri.sock",
+                "XDG_CURRENT_DESKTOP": "niri",
+            },
+            clear=True,
+        ):
+            self.assertEqual(desktop.session_type(), "wayland")
+            self.assertTrue(desktop.is_niri_session())
+        with mock.patch.dict(
+            os.environ,
+            {
+                "DISPLAY": ":0",
+                "XDG_SESSION_TYPE": "x11",
+                "XDG_CURRENT_DESKTOP": "XFCE",
+            },
+            clear=True,
+        ):
+            self.assertEqual(desktop.session_type(), "x11")
+            self.assertFalse(desktop.is_niri_session())
 
     def test_file_manager_show_command_builds_uri_payload(self) -> None:
         clip = self.root / "my clip.mp4"

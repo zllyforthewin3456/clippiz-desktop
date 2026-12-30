@@ -24,6 +24,7 @@ from . import (
     __version__,
     app_intelligence,
     config,
+    desktop,
     gsr,
     maintenance,
     niri,
@@ -235,12 +236,14 @@ class CaptureDaemon:
     # ---------- helpers ----------
 
     def _profiles_enabled(self) -> bool:
-        return bool(self.cfg.get("app_profiles_enabled", True)) and bool(
-            self.cfg.get("app_profiles")
+        return (
+            desktop.is_niri_session()
+            and bool(self.cfg.get("app_profiles_enabled", True))
+            and bool(self.cfg.get("app_profiles"))
         )
 
     def _context_tracking_enabled(self) -> bool:
-        return (
+        return desktop.is_niri_session() and (
             self._profiles_enabled()
             or bool(self.cfg.get("auto_categorize"))
             or bool(self.cfg.get("clip_name_template"))
@@ -700,6 +703,14 @@ class CaptureDaemon:
             mode = cfg.get("capture_mode", "fullscreen")
             target: window_capture.WindowInfo | None = None
             if mode == "window":
+                if not desktop.is_niri_session():
+                    self._set_state(
+                        "error", "Window capture unavailable",
+                        "Specific App/Game requires niri. Choose Full Screen in "
+                        "Settings → Capture. On Wayland you can pick a single "
+                        "window if your desktop's screen picker offers it.",
+                    )
+                    return
                 try:
                     target = window_capture.resolve_window(
                         int(cfg.get("capture_window_id") or 0),
@@ -768,7 +779,7 @@ class CaptureDaemon:
             # successful picker can save a fresh token.
             paths.prepare_portal_tokens()
             cmd = gsr.build_command(cfg)
-            portal = mode == "window" or cfg["capture_source"] == "portal"
+            portal = gsr.capture_source(cfg) == "portal"
             if mode == "window" and target is not None:
                 initial_msg = (
                     "Waiting for screen picker… choose “niri Dynamic Cast Target” "
@@ -1116,8 +1127,7 @@ class CaptureDaemon:
                             self._message = "Capture failed"
                             self._last_error = start_failed
                         elif (
-                            self.cfg.get("capture_mode", "fullscreen") != "window"
-                            and self.cfg["capture_source"] != "portal"
+                            gsr.capture_source(self._effective_cfg) != "portal"
                             and gsr.ipc_connect_alive()
                         ):
                             # Direct capture has no portal marker; once its IPC
@@ -1214,7 +1224,7 @@ class CaptureDaemon:
                 "uptime": round(uptime, 1),
                 "save_in_progress": self._save_in_progress,
                 "hotkey": self.cfg.get("hotkey"),
-                "capture_source": cfg_view.get("capture_source"),
+                "capture_source": gsr.capture_source(cfg_view),
                 "capture_mode": cfg_view.get("capture_mode", "fullscreen"),
                 "capture_window_id": (
                     self._window_target.id
@@ -1305,8 +1315,10 @@ class CaptureDaemon:
                     if path.exists():
                         break
                     time.sleep(0.1)
-            if save_window is not None or save_profile is not None or (
-                self.cfg.get("auto_categorize")
+            if desktop.is_niri_session() and (
+                save_window is not None
+                or save_profile is not None
+                or self.cfg.get("auto_categorize")
                 or self.cfg.get("clip_name_template")
             ):
                 try:
@@ -1356,16 +1368,26 @@ class CaptureDaemon:
             return clip
         finally:
             with self._state_lock:
+                self._save_lock.release()
                 self._save_in_progress = False
-            self._save_lock.release()
 
     def reload(self) -> dict:
         new_cfg = config.load_config()
-        niri.write_binds(new_cfg["hotkey"])
+        on_niri = desktop.is_niri_session()
+        if on_niri:
+            niri.write_binds(new_cfg["hotkey"])
         with self._state_lock:
             old_cfg = self.cfg
             self.cfg = new_cfg
-            changed = sorted(k for k in config.RESTART_KEYS if old_cfg.get(k) != new_cfg.get(k))
+            changed = sorted(
+                key
+                for key in config.RESTART_KEYS
+                if old_cfg.get(key) != new_cfg.get(key)
+                and not (
+                    key == "capture_source"
+                    and gsr.capture_source(old_cfg) == gsr.capture_source(new_cfg)
+                )
+            )
             hotkey_changed = old_cfg.get("hotkey") != new_cfg.get("hotkey")
             stopped = self._state == "stopped"
             if stopped or (not changed and self._active_profile is None):
@@ -1373,6 +1395,7 @@ class CaptureDaemon:
         result = {
             "changed": changed,
             "hotkey_changed": hotkey_changed,
+            "hotkey_file_updated": bool(on_niri and hotkey_changed),
             "restarted": False,
             "stopped": stopped,
         }
@@ -1453,10 +1476,11 @@ class CaptureDaemon:
         except OSError:
             pass
 
-        try:
-            niri.write_binds(self.cfg["hotkey"])
-        except Exception as exc:  # keep capturing even if bind file can't be written
-            log.error("Could not write niri binds file: %s", exc)
+        if desktop.is_niri_session():
+            try:
+                niri.write_binds(self.cfg["hotkey"])
+            except Exception as exc:  # keep capturing if bind file can't be written
+                log.error("Could not write niri binds file: %s", exc)
 
         server = _ThreadingUnixServer(str(paths.DAEMON_SOCK), _RequestHandler)
         server.daemon_ref = self

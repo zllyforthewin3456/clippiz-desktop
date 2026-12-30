@@ -20,7 +20,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
-from . import __version__, app_intelligence, autostart, categories, client, config, gsr, maintenance, niri, paths, player_state, sounds, theme, trash, window_capture  # noqa: E402
+from . import __version__, app_intelligence, autostart, categories, client, config, desktop, gsr, maintenance, niri, paths, player_state, sounds, theme, trash, window_capture  # noqa: E402
 from .media import format_size  # noqa: E402
 
 log = logging.getLogger("clippiz.settings")
@@ -45,6 +45,8 @@ class SettingsWindow(Adw.Window):
         self._parent = parent
         self._on_applied = on_applied
         self._cfg = config.load_config()
+        self._on_niri = desktop.is_niri_session()
+        self._on_x11 = desktop.session_type() == "x11"
         self._applying = False
         self._closed = False
         self._custom_sound_file = ""
@@ -143,39 +145,45 @@ class SettingsWindow(Adw.Window):
             "With Portal capture you may need to pick a screen again."
         )
 
-        source_items: list[tuple[str, str]] = [
-            ("portal", "Portal picker (recommended)"),
-            ("screen", "First monitor (automatic)"),
-        ]
+        on_x11 = self._on_x11
+        automatic = "First monitor" if on_x11 else "Portal picker"
+        source_items: list[tuple[str, str]] = [("auto", f"Automatic ({automatic})")]
+        if not on_x11:
+            source_items.append(("portal", "Portal picker"))
+        source_items.append(("screen", "First monitor"))
         for name, resolution in monitors:
             label = f"Monitor {name}"
             if resolution and resolution != "?":
                 label += f" ({resolution})"
             source_items.append((f"monitor:{name}", label))
-        current_source = str(self._cfg.get("capture_source") or "portal")
-        if not any(sid == current_source for sid, _ in source_items):
+        current_source = self._cfg.get("capture_source", "auto")
+        if current_source.startswith("monitor:") and not any(
+            sid == current_source for sid, _ in source_items
+        ):
             source_items.append((current_source, current_source))
         self._source_items = source_items
 
         self._source_row = theme.inline_combo_row()
         self._source_row.set_title("Capture source")
-        self._source_row.set_subtitle(
+        direct_help = "Direct monitor capture may require CAP_SYS_ADMIN on gsr-kms-server."
+        self._source_row.set_subtitle(direct_help if on_x11 else (
             "Portal asks you to pick a monitor or window; no extra permissions needed. "
-            "Direct monitor capture may require CAP_SYS_ADMIN on gsr-kms-server."
-        )
+            + direct_help
+        ))
         self._source_row.set_model(
             Gtk.StringList.new([label for _, label in source_items])
         )
 
         self._mode_items = [
             ("fullscreen", "Full Screen"),
-            ("window", "Specific App / Game"),
+            ("window", "Specific App / Game" if self._on_niri else "Specific App / Game (niri only)"),
         ]
         self._mode_row = theme.inline_combo_row()
         self._mode_row.set_title("Recording source")
         self._mode_row.set_subtitle(
             "Record the selected monitor/source as configured below."
         )
+        self._mode_row.set_visible(self._on_niri or self._cfg.get("capture_mode") == "window")
         self._mode_row.set_model(
             Gtk.StringList.new([label for _, label in self._mode_items])
         )
@@ -433,6 +441,9 @@ class SettingsWindow(Adw.Window):
             "Click Record and press your shortcut — no niri config editing "
             "needed. Clippiz writes the binding and enables its include line "
             "automatically when you click Apply."
+            if self._on_niri else
+            "Create a custom keyboard shortcut in your desktop settings using the command below. "
+            "Ctrl+S still saves a clip while the gallery has focus."
         )
         shortcut_row, self._hotkey_row = theme.inline_entry_row("Save clip shortcut")
         self._hotkey_row.add_css_class("hotkey-chip")
@@ -449,6 +460,7 @@ class SettingsWindow(Adw.Window):
             "clicked", lambda *_: self._open_hotkey_recorder()
         )
         shortcut_row.add_suffix(self._hotkey_record_btn)
+        shortcut_row.set_visible(self._on_niri)
         hotkey_group.add(shortcut_row)
 
         self._hotkey_status_label = Gtk.Label(label="")
@@ -459,6 +471,7 @@ class SettingsWindow(Adw.Window):
         status_row.set_activatable(False)
         status_row.set_selectable(False)
         status_row.set_child(self._hotkey_status_label)
+        status_row.set_visible(self._on_niri)
         hotkey_group.add(status_row)
 
         include_row = Adw.ActionRow()
@@ -486,6 +499,7 @@ class SettingsWindow(Adw.Window):
         copy_btn.connect("clicked", lambda *_: self._on_copy_include())
         include_buttons.append(copy_btn)
         include_row.add_suffix(include_buttons)
+        include_row.set_visible(self._on_niri)
         hotkey_group.add(include_row)
 
         binds_row = Adw.ActionRow()
@@ -495,7 +509,21 @@ class SettingsWindow(Adw.Window):
         binds_row.set_subtitle_selectable(True)
         binds_row.set_subtitle_lines(1)
         binds_row.set_tooltip_text(str(paths.NIRI_BINDS_FILE))
+        binds_row.set_visible(self._on_niri)
         hotkey_group.add(binds_row)
+
+        if not self._on_niri:
+            command = desktop.save_shortcut_command()
+            command_row = Adw.ActionRow()
+            command_row.add_css_class("mono-row")
+            command_row.set_title("Save clip command")
+            command_row.set_subtitle(command)
+            command_row.set_subtitle_selectable(True)
+            command_button = Gtk.Button(label="Copy")
+            command_button.set_valign(Gtk.Align.CENTER)
+            command_button.connect("clicked", lambda *_: self._copy_hotkey_text(command))
+            command_row.add_suffix(command_button)
+            hotkey_group.add(command_row)
 
         # -- Built-in player shortcuts -----------------------------------
         player_group = Adw.PreferencesGroup()
@@ -536,7 +564,9 @@ class SettingsWindow(Adw.Window):
         apps_group.set_description(
             "Uses the focused niri window when a clip is saved. If niri is "
             "unavailable, clips keep their normal location and filename."
+            if self._on_niri else "Focused-app naming and categorization require niri."
         )
+        apps_group.set_sensitive(self._on_niri)
         self._auto_categorize_row = Adw.SwitchRow()
         self._auto_categorize_row.set_title("Auto-categorize clips by app")
         self._auto_categorize_row.set_subtitle(
@@ -571,7 +601,9 @@ class SettingsWindow(Adw.Window):
             "window title text. The first matching profile wins. Matching "
             "profiles switch capture settings automatically; changing profile "
             "restarts capture and may ask for the portal screen again."
+            if self._on_niri else "Automatic app profiles require niri."
         )
+        profiles_group.set_sensitive(self._on_niri)
         self._profiles_group = profiles_group
         self._profiles_enabled_row = Adw.SwitchRow()
         self._profiles_enabled_row.set_title("Enable per-app profiles")
@@ -1026,7 +1058,7 @@ class SettingsWindow(Adw.Window):
     def _load_into_widgets(self, cfg: dict) -> None:
         self._loading_settings = True
         # Recording source mode and Full Screen capture source.
-        source = str(cfg.get("capture_source") or "portal")
+        source = cfg.get("capture_source") or "auto"
         selected = 0
         for index, (sid, _label) in enumerate(self._source_items):
             if sid == source:
@@ -1041,7 +1073,8 @@ class SettingsWindow(Adw.Window):
         self._window_missing_label = ""
         capture_mode = str(cfg.get("capture_mode") or "fullscreen")
         self._mode_row.set_selected(1 if capture_mode == "window" else 0)
-        self._refresh_windows(preserve=True, initial=True)
+        if self._on_niri:
+            self._refresh_windows(preserve=True, initial=True)
 
         self._set_spin(self._buffer_row, int(cfg.get("buffer_seconds") or 60))
         self._set_spin(self._fps_row, int(cfg.get("fps") or 60))
@@ -1128,6 +1161,7 @@ class SettingsWindow(Adw.Window):
             if isinstance(profile, dict)
         ]
         self._rebuild_profile_rows()
+        self._sync_sensitivity()
         self._loading_settings = False
 
     @staticmethod
@@ -1669,7 +1703,7 @@ class SettingsWindow(Adw.Window):
     def _windows_timer(self) -> bool:
         if self._closed:
             return False
-        if self._window_mode() and not self._applying and self.get_mapped():
+        if self._on_niri and self._window_mode() and not self._applying and self.get_mapped():
             self._refresh_windows(preserve=True)
         return True
 
@@ -1677,7 +1711,7 @@ class SettingsWindow(Adw.Window):
         if self._loading_settings:
             self._sync_sensitivity()
             return
-        if self._window_mode():
+        if self._on_niri and self._window_mode():
             self._refresh_windows(preserve=True)
         self._sync_sensitivity()
 
@@ -1713,10 +1747,12 @@ class SettingsWindow(Adw.Window):
         if 0 <= src_idx < len(self._source_items):
             cfg["capture_source"] = self._source_items[src_idx][0]
         else:
-            cfg["capture_source"] = "portal"
+            cfg["capture_source"] = "auto"
         mode = "window" if self._window_mode() else "fullscreen"
         cfg["capture_mode"] = mode
         if mode == "window":
+            if not self._on_niri:
+                raise ValueError("Specific App / Game requires niri. Select Full Screen to continue.")
             if self._windows_error:
                 raise ValueError(
                     f"Specific App/Game capture unavailable: {self._windows_error}"
@@ -1868,8 +1904,8 @@ class SettingsWindow(Adw.Window):
         self._kms_row.set_visible(not window_mode)
         if window_mode:
             self._mode_row.set_subtitle(
-                "Record one selected running application window via niri "
-                "Dynamic Cast Target."
+                "Record one selected running application window via niri Dynamic Cast Target."
+                if self._on_niri else "Unavailable in this session. Choose Full Screen."
             )
         else:
             self._mode_row.set_subtitle(
@@ -1880,7 +1916,7 @@ class SettingsWindow(Adw.Window):
             self._window_refresh_row,
             self._window_status_row,
         ):
-            widget.set_visible(window_mode)
+            widget.set_visible(window_mode and self._on_niri)
         has_windows = any(w is not None for w in self._window_choices)
         self._window_row.set_sensitive(
             window_mode and not self._windows_error and has_windows
@@ -1910,6 +1946,8 @@ class SettingsWindow(Adw.Window):
             self._encoder_row.add_css_class("error")
 
     def _on_hotkey_changed(self, *_args: Any) -> None:
+        if not self._on_niri:
+            return
         self._validate_hotkey_field()
         self._update_niri_status()
 
@@ -1940,6 +1978,9 @@ class SettingsWindow(Adw.Window):
                     subtitle = gsr.faillock_lockout_message(lockout)
                 else:
                     subtitle = (
+                        "Not granted — click Grant… and enter your own Linux "
+                        "account password (not root) to avoid recorder authentication prompts"
+                        if self._on_x11 else
                         "Not granted — click Grant… and enter your own Linux "
                         "account password (not root); Portal picker needs none"
                     )
@@ -2116,6 +2157,8 @@ class SettingsWindow(Adw.Window):
         )
 
     def _update_niri_status(self) -> None:
+        if not self._on_niri:
+            return
         try:
             self._niri_connected = bool(niri.status().get("connected"))
         except Exception as exc:
@@ -2274,13 +2317,15 @@ class SettingsWindow(Adw.Window):
             pass
 
     def _on_copy_include(self) -> None:
-        line = niri.include_line()
+        self._copy_hotkey_text(niri.include_line())
+
+    def _copy_hotkey_text(self, text: str) -> None:
         display = Gdk.Display.get_default()
         if display is None:
             return
         try:
-            display.get_clipboard().set(GObject.Value(str, line))
-            self._toast("Include line copied")
+            display.get_clipboard().set(GObject.Value(str, text))
+            self._toast("Copied to clipboard")
         except Exception as exc:
             self._toast(f"Could not copy: {exc}")
 
@@ -2414,6 +2459,7 @@ class SettingsWindow(Adw.Window):
         except Exception:
             status = None
         state = str(status.get("state") or "offline") if isinstance(status, dict) else "offline"
+        hotkey = self._cfg.get("hotkey", "") if self._on_niri else "managed by desktop"
         lines = [
             f"{theme.active_app_name()} {__version__}",
             f"gpu-screen-recorder {self._gsr_version}",
@@ -2422,7 +2468,9 @@ class SettingsWindow(Adw.Window):
             f"config={paths.CONFIG_FILE}",
             f"theme={theme.active_theme().get('name') or 'Default'}",
             f"capture_state={state}",
-            f"hotkey={self._cfg.get('hotkey') or ''}",
+            f"session={desktop.session_type() or 'unknown'}",
+            f"capture_source={gsr.capture_source(self._cfg)}",
+            f"hotkey={hotkey}",
         ]
         return "\n".join(lines)
 
@@ -2471,7 +2519,8 @@ class SettingsWindow(Adw.Window):
         defaults["codec"] = "h264"
         self._load_into_widgets(defaults)
         self._sync_sensitivity()
-        self._validate_hotkey_field()
+        if self._on_niri:
+            self._validate_hotkey_field()
         self._toast("Defaults loaded — click Apply to save")
 
     def _toast(self, text: str, timeout: int = 3000) -> None:
@@ -2520,15 +2569,14 @@ class SettingsWindow(Adw.Window):
             info_msg: Optional[str] = None
             warn_msg: Optional[str] = None
             err_msg: Optional[str] = None
-            try:
-                hotkey_error = niri.validate_hotkey_with_niri(new_cfg["hotkey"])
-            except Exception as exc:  # noqa: BLE001
-                err_msg = f"Could not validate hotkey: {exc}"
-                self._post(self._apply_done, None, None, err_msg)
-                return
-            if hotkey_error:
-                self._post(self._apply_done, None, None, hotkey_error)
-                return
+            if self._on_niri:
+                try:
+                    hotkey_error = niri.validate_hotkey_with_niri(new_cfg["hotkey"])
+                except Exception as exc:  # noqa: BLE001
+                    hotkey_error = f"Could not validate hotkey: {exc}"
+                if hotkey_error:
+                    self._post(self._apply_done, None, None, hotkey_error)
+                    return
             try:
                 ok_autostart, autostart_msg = autostart.apply_autostart(
                     bool(new_cfg.get("autostart_tray")), paths.ENTRYPOINT
@@ -2549,20 +2597,18 @@ class SettingsWindow(Adw.Window):
                 err_msg = f"Could not save settings: {exc}"
                 self._post(self._apply_done, None, None, err_msg)
                 return
-            try:
-                niri.write_binds(saved["hotkey"])
-                if (
-                    not niri.is_connected()
-                    and paths.user_niri_config_file().exists()
-                ):
-                    inc_ok, inc_msg = niri.ensure_include()
-                    if not inc_ok:
-                        warn_msg = (
-                            "niri hotkey include could not be added automatically: "
-                            f"{inc_msg}"
-                        )
-            except Exception as exc:  # noqa: BLE001
-                err_msg = f"Settings saved, but the niri binds file could not be written: {exc}"
+            if self._on_niri:
+                try:
+                    niri.write_binds(saved["hotkey"])
+                    if not niri.is_connected() and paths.user_niri_config_file().exists():
+                        inc_ok, inc_msg = niri.ensure_include()
+                        if not inc_ok:
+                            warn_msg = (
+                                "niri hotkey include could not be added automatically: "
+                                f"{inc_msg}"
+                            )
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = f"Settings saved, but the niri binds file could not be written: {exc}"
 
             try:
                 online = client.daemon_status(timeout=0.6) is not None
@@ -2581,7 +2627,7 @@ class SettingsWindow(Adw.Window):
                             "Settings saved — capture is stopped; start capture "
                             "to apply the capture changes."
                         )
-                    elif result.get("hotkey_changed"):
+                    elif result.get("hotkey_file_updated"):
                         info_msg = "Settings saved — hotkey updated."
                     else:
                         info_msg = "Settings saved."

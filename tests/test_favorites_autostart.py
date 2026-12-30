@@ -76,7 +76,7 @@ class FavoritesAndAutostartTests(unittest.TestCase):
 
     def test_autostart_entry(self) -> None:
         target = autostart.autostart_file()
-        self.assertEqual(target, self.root / "xdg-config" / "autostart" / "clippiz.desktop")
+        self.assertEqual(target, self.root / "xdg-config" / "autostart" / "clippiz-arch-desktops.desktop")
         self.assertFalse(autostart.is_enabled())
         entry = self.root / "dir with spaces" / "clippiz"
         ok, msg = autostart.apply_autostart(True, entry)
@@ -85,7 +85,7 @@ class FavoritesAndAutostartTests(unittest.TestCase):
         text = target.read_text(encoding="utf-8")
         self.assertIn('Exec="', text)
         self.assertIn('" gui --minimized', text)
-        self.assertIn("Name=Clippiz Tray", text)
+        self.assertIn("Name=Clippiz (Arch Desktops) Tray", text)
         self.assertEqual(target.stat().st_mode & 0o777, 0o644)
         ok, msg = autostart.apply_autostart(False)
         self.assertTrue(ok, msg)

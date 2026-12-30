@@ -212,7 +212,7 @@ DEFAULTS: dict = {
     # Replay buffer length in seconds. Also the default clip length saved.
     "buffer_seconds": 60,
     # Video capture settings.
-    "capture_source": "portal",  # "portal" | "monitor:<name>" | "screen"
+    "capture_source": "auto",  # "auto" | "portal" | "monitor:<name>" | "screen"
     # "fullscreen" uses capture_source above; "window" captures one app window
     # (niri Dynamic Cast Target via the portal picker).
     "capture_mode": "fullscreen",
@@ -641,12 +641,11 @@ def normalize_config(raw: object) -> dict:
 
     source = cfg.get("capture_source")
     if not isinstance(source, str) or not (
-        source == "portal"
-        or source == "screen"
+        source in ("auto", "portal", "screen")
         or (source.startswith("monitor:") and len(source) > len("monitor:")
             and source == source.strip())
     ):
-        source = "portal"
+        source = DEFAULTS["capture_source"]
     cfg["capture_source"] = source
 
     capture_mode = cfg.get("capture_mode")

@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Filled in by packaging/portable/build.sh for release copies.
 DEFAULT_VERSION=""
-DEFAULT_REPO="zllyforthewin3456/clippiz-desktop"
+DEFAULT_REPO="zllyforthewin3456/clippiz-arch-desktops"
 
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 if [ -n "$SCRIPT_SOURCE" ] && [ -f "$SCRIPT_SOURCE" ]; then
@@ -21,7 +21,7 @@ Downloads the latest Clippiz Arch Linux x86_64 installer from GitHub,
 verifies it against SHA256SUMS, runs it, and removes the temporary download.
 
 Usage:
-  curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
+  ./install.sh
   ./install.sh [options] [-- installer-options...]
 
 Options:
@@ -34,8 +34,8 @@ Options:
   -h, --help            Show this help
 
 By default the installer runs with --no-kms-permission, so no admin password is
-needed; Portal picker capture works immediately and direct-monitor permission can
-be granted later in Settings → Capture. Put additional installer options after
+needed. Wayland uses your desktop's screen picker by default. Direct-monitor
+permission can be granted later in Settings → Capture. Put additional options after
 --, for example: ./install.sh -- --no-desktop --install-dir /path/to/clippiz
 
 Environment:

@@ -63,7 +63,7 @@ class ConfigTests(IsolatedCase):
         cfg = config.load_config()
         self.assertTrue(paths.CONFIG_FILE.exists())
         self.assertEqual(cfg["hotkey"], "Mod+Shift+S")
-        self.assertEqual(cfg["capture_source"], "portal")
+        self.assertEqual(cfg["capture_source"], "auto")
         self.assertEqual(cfg["encoder"], "gpu")
         self.assertEqual(cfg["codec"], "h264")
         self.assertEqual(cfg["rate_mode"], "cbr")
@@ -310,7 +310,7 @@ class ConfigTests(IsolatedCase):
         self.assertEqual(cfg["hotkey"], "Mod+Shift+S")
         self.assertEqual(cfg["buffer_seconds"], 2)
         self.assertEqual(cfg["fps"], 240)
-        self.assertEqual(cfg["capture_source"], "portal")
+        self.assertEqual(cfg["capture_source"], "auto")
         self.assertEqual(cfg["encoder"], "gpu")
         self.assertEqual(cfg["codec"], "h264")
         self.assertEqual(cfg["quality"], "very_high")
@@ -425,7 +425,8 @@ class GsrCommandTests(IsolatedCase):
         return gsr.build_command(config.normalize_config(cfg))
 
     def test_default_portal_command(self) -> None:
-        cmd = self._cmd()
+        with patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"}):
+            cmd = self._cmd()
         self.assertEqual(cmd[0], str(paths.GSR_BIN))
         joined = " ".join(cmd)
         # Portal capture with restore token keeps clips root-local.
@@ -481,6 +482,7 @@ class GsrCommandTests(IsolatedCase):
         self.assertIn("-a default_input", joined)
         self.assertIn("-ac aac -ab 160", joined)
 
+    @patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"})
     def test_screen_source(self) -> None:
         cmd = self._cmd(capture_source="screen")
         self.assertIn("-w screen", " ".join(cmd))
@@ -498,6 +500,16 @@ class GsrCommandTests(IsolatedCase):
                 )
             )
         )
+
+    @patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11"})
+    def test_x11_automatic_and_existing_portal_configs_use_screen(self) -> None:
+        for source in ("auto", "portal"):
+            with self.subTest(source=source):
+                cfg = config.normalize_config({"capture_source": source})
+                cmd = gsr.build_command(cfg)
+                self.assertEqual(cmd[cmd.index("-w") + 1], "screen")
+                self.assertNotIn("-restore-portal-session", cmd)
+                self.assertFalse(gsr.requires_kms_server(cfg))
 
     def test_custom_audio_devices(self) -> None:
         cmd = self._cmd(

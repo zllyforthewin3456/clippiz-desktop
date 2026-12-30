@@ -23,7 +23,7 @@ ENTRYPOINT = Path(
 
 # Vendored gpu-screen-recorder (extracted from the Arch package into vendor/).
 # A system package wrapper sets CLIPPIZ_VENDOR_PACKAGE=1 so the read-only
-# package files under /usr/lib/clippiz are used while user data stays in ROOT.
+# package files under /usr/lib/clippiz-arch-desktops are used while user data stays in ROOT.
 _VENDOR_ROOT = _PACKAGE_ROOT if os.environ.get("CLIPPIZ_VENDOR_PACKAGE") == "1" else ROOT
 VENDOR_BIN = _VENDOR_ROOT / "vendor" / "usr" / "bin"
 GSR_BIN = VENDOR_BIN / "gpu-screen-recorder"

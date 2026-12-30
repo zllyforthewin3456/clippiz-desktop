@@ -274,7 +274,7 @@ def cmd_save(args: argparse.Namespace) -> int:
                 latest = client.daemon_status(timeout=0.7)
                 if latest is not None:
                     status = latest
-                elif not notified_picker:
+                else:
                     # Daemon vanished while starting; surface a useful error.
                     return give_up("Capture service stopped while starting")
             clip = client.request("save", payload or None, timeout=200.0)
@@ -321,17 +321,21 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"Buffer:      {status.get('buffer_seconds', '?')} s, {status.get('fps', '?')} fps"
           if status.get("fps") else f"Buffer:      {status.get('buffer_seconds', '?')} s")
     print(f"Capture:     {gsr.capture_mode_label(status)}")
-    token_state = "saved" if status.get("portal_token_saved") else "not saved yet"
-    print(f"Portal token: {token_state}")
+    if status.get("capture_source") == "portal":
+        token_state = "saved" if status.get("portal_token_saved") else "not saved yet"
+        print(f"Portal token: {token_state}")
     enc = status.get("encoder", "?")
     codec = status.get("codec", "?")
     print(f"Encoding:    {enc} / {codec}")
-    try:
-        connected = bool(niri.status().get("connected"))
-    except Exception:
-        connected = False
-    note = "" if connected else " (add the niri include line once)"
-    print(f"Hotkey:      {status.get('hotkey', '?')}{note}")
+    if desktop.is_niri_session():
+        try:
+            connected = bool(niri.status().get("connected"))
+        except Exception:
+            connected = False
+        note = "" if connected else " (add the niri include line once)"
+        print(f"Hotkey:      {status.get('hotkey', '?')}{note}")
+    else:
+        print(f"Hotkey:      bind {desktop.save_shortcut_command()} in your desktop settings")
     if status.get("active_profile"):
         print(f"App profile: {status['active_profile']}")
     last = status.get("last_clip")
@@ -350,8 +354,9 @@ def cmd_reload(args: argparse.Namespace) -> int:
         # next start picks them up.
         try:
             cfg = config.load_config()
-            niri.write_binds(cfg["hotkey"])
-            print("Daemon is not running; config and niri binds file are up to date.")
+            if desktop.is_niri_session():
+                niri.write_binds(cfg["hotkey"])
+            print("Daemon is not running; config will apply on the next start.")
             return 0
         except Exception as exc:
             print(f"Could not reload: {exc}", file=sys.stderr)
@@ -371,7 +376,7 @@ def cmd_reload(args: argparse.Namespace) -> int:
         print("Reloaded; restarting capture for changed: " + ", ".join(changed))
     else:
         print("Reloaded; nothing affecting capture changed.")
-    if result.get("hotkey_changed"):
+    if result.get("hotkey_file_updated"):
         print("Hotkey file updated: " + str(paths.NIRI_BINDS_FILE))
     return 0
 
@@ -471,6 +476,13 @@ def cmd_enable_hotkey(args: argparse.Namespace) -> int:
 
 
 def cmd_hotkey_status(args: argparse.Namespace) -> int:
+    if not desktop.is_niri_session():
+        command = desktop.save_shortcut_command()
+        if getattr(args, "json", False):
+            print(json.dumps({"connected": None, "command": command}, indent=2))
+        else:
+            print(f"Create a custom keyboard shortcut in your desktop settings:\n  {command}")
+        return 0
     cfg = config.load_config()
     st = niri.status()
     result = {
@@ -2058,6 +2070,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     warns = 0
     as_json = bool(getattr(args, "json", False))
     checks: list[dict[str, str]] = []
+    session = desktop.session_type()
+    on_niri = desktop.is_niri_session()
 
     def record(level: str, label: str, detail: str = "") -> None:
         checks.append({"level": level, "label": label, "detail": detail})
@@ -2084,16 +2098,26 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"Project root: {paths.ROOT}")
         print(
             "Session: "
-            f"{os.environ.get('XDG_SESSION_TYPE', '?')} / "
+            f"{session or '?'} / "
             f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} / "
             f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '-')}"
         )
-    if not os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("XDG_CURRENT_DESKTOP"):
-        warn(
-            "Wayland session environment",
-            "WAYLAND_DISPLAY or XDG_CURRENT_DESKTOP is missing; export them with "
-            "`dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`",
-        )
+    if session == "wayland":
+        missing_env = [
+            name
+            for name in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP")
+            if not os.environ.get(name)
+            and not (name == "WAYLAND_DISPLAY" and os.environ.get("WAYLAND_SOCKET"))
+        ]
+        if missing_env:
+            warn(
+                "Desktop session",
+                f"{' and '.join(missing_env)} missing; export them with "
+                "`dbus-update-activation-environment --systemd "
+                "WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`",
+            )
+    elif not session:
+        warn("Desktop session", "Run Clippiz from a Wayland or X11 desktop")
 
     # Project folders
     try:
@@ -2138,60 +2162,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         else:
             ok("gsr-kms-server present", str(paths.GSR_KMS_SERVER))
-            if not as_json:
-                print(
-                    "         note: direct monitor capture needs CAP_SYS_ADMIN; "
-                    "Portal picker needs no privileges."
-                )
-            warn(
-                "Direct monitor permission",
-                "not granted — direct monitor capture may ask for authentication; "
-                "use Portal picker or Settings → Direct monitor permission → Grant…",
-            )
 
     # Portal / D-Bus
     if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         ok("D-Bus session bus", os.environ["DBUS_SESSION_BUS_ADDRESS"])
     else:
         fail("D-Bus session bus", "DBUS_SESSION_BUS_ADDRESS is not set")
-    if shutil.which("busctl"):
-        try:
-            out = subprocess.run(
-                ["busctl", "--user", "list"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            ).stdout
-            if "org.freedesktop.portal.Desktop" in out:
-                ok("xdg-desktop-portal", "org.freedesktop.portal.Desktop is running")
-            else:
-                fail("xdg-desktop-portal", "org.freedesktop.portal.Desktop not found")
-            if (
-                "org.freedesktop.impl.portal.desktop.gnome" in out
-                or "org.freedesktop.impl.portal.desktop.niri" in out
-            ):
-                ok("Portal screencast backend", "gnome/niri backend available")
-            else:
-                warn(
-                    "Portal screencast backend",
-                    "xdg-desktop-portal-gnome not seen (install it for screencasting on niri)",
-                )
-        except (OSError, subprocess.SubprocessError):
-            warn("xdg-desktop-portal", "could not query busctl")
-
-    # niri
-    niri_bin = shutil.which("niri")
-    if niri_bin:
-        try:
-            ver = subprocess.run(
-                [niri_bin, "--version"], capture_output=True, text=True, timeout=5, check=False
-            ).stdout.strip()
-            ok("niri", ver or "present")
-        except (OSError, subprocess.SubprocessError):
-            ok("niri", niri_bin)
-    else:
-        warn("niri", "niri not found on PATH")
+    if on_niri and not shutil.which("niri"):
+        warn("niri", "niri IPC command not found on PATH")
 
     # Helper tools
     for tool, purpose in (
@@ -2226,6 +2204,24 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as exc:
         fail("Config", str(exc))
         cfg = dict(config.DEFAULTS)
+    source = gsr.capture_source(cfg)
+    ok("Capture source", gsr.capture_mode_label(cfg))
+    if cfg.get("capture_mode") == "window" and not on_niri:
+        fail("Specific App/Game capture", "requires niri; select Full Screen in Settings → Capture")
+    elif source == "portal":
+        portal = desktop.screencast_portal_available()
+        if portal is True:
+            ok("Portal screencast backend", "ScreenCast interface available")
+        elif portal is False:
+            package = desktop.screencast_portal_package() or "your desktop's ScreenCast portal backend"
+            fail("Portal screencast backend", f"check xdg-desktop-portal and {package}")
+        else:
+            warn("Portal screencast backend", "gdbus unavailable; could not check the ScreenCast interface")
+    elif not gsr.kms_server_has_capability():
+        warn(
+            "Direct monitor permission",
+            "can be required by the GPU; see Settings → Capture → Direct monitor permission",
+        )
     backup_path = paths.CONFIG_FILE.with_name(paths.CONFIG_FILE.name + ".bak")
     if backup_path.is_file() and not backup_path.is_symlink():
         try:
@@ -2264,45 +2260,44 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     # Portal restore token (session token persisted by gpu-screen-recorder)
     token_mode = str(cfg.get("capture_mode") or "fullscreen")
-    if paths.portal_token_ready(token_mode):
+    if source == "portal" and paths.portal_token_ready(token_mode):
         ok(
             "Portal restore token",
             f"{paths.portal_token_file(token_mode).name} saved — portal capture "
             "can reuse this session when the portal allows it",
         )
-    else:
-        if not as_json:
-            print(
-                "         info: no portal restore token saved yet — pick a screen "
-                "once; Clippiz will reuse it on the next portal capture"
-            )
+    elif source == "portal" and not as_json:
+        print(
+            "         info: no portal restore token saved yet — pick a screen "
+            "once; Clippiz will reuse it on the next portal capture if the portal allows it"
+        )
 
     # niri hotkey include (read-only check)
-    try:
-        ns = niri.status()
-        if ns.get("connected"):
-            ok("niri hotkey include", str(paths.NIRI_BINDS_FILE))
-        else:
-            warn(
-                "niri hotkey include not installed",
-                f'add `{niri.include_line()}` to your niri config.kdl',
-            )
-        if not Path(str(ns.get("binds_file", ""))).exists():
-            warn("niri binds file missing", "it is written when the daemon starts")
-    except Exception as exc:
-        warn("niri hotkey status", str(exc))
-    try:
-        hotkey = str(cfg.get("hotkey") or "")
-        conflicts = niri.find_hotkey_conflicts(hotkey) if hotkey else []
-        if conflicts:
-            warn(
-                "Hotkey conflict",
-                f"{hotkey} is also bound in " + ", ".join(str(p) for p in conflicts[:3]),
-            )
-        elif hotkey:
-            ok("Hotkey conflict check", f"{hotkey} is not bound in other niri config files")
-    except Exception as exc:
-        warn("Hotkey conflict check", str(exc))
+    if on_niri:
+        try:
+            ns = niri.status()
+            if ns.get("connected"):
+                ok("niri hotkey include", str(paths.NIRI_BINDS_FILE))
+            else:
+                warn(
+                    "niri hotkey include not installed",
+                    f'add `{niri.include_line()}` to your niri config.kdl',
+                )
+            if not Path(str(ns.get("binds_file", ""))).exists():
+                warn("niri binds file missing", "it is written when the daemon starts")
+            hotkey = str(cfg.get("hotkey") or "")
+            conflicts = niri.find_hotkey_conflicts(hotkey) if hotkey else []
+            if conflicts:
+                warn(
+                    "Hotkey conflict",
+                    f"{hotkey} is also bound in " + ", ".join(str(p) for p in conflicts[:3]),
+                )
+            elif hotkey:
+                ok("Hotkey conflict check", f"{hotkey} is not bound in other niri config files")
+        except Exception as exc:
+            warn("niri hotkey status", str(exc))
+    else:
+        ok("Desktop shortcut command", desktop.save_shortcut_command())
 
     # Daemon state
     status = _daemon_status_or_none(timeout=1.5)
@@ -2326,7 +2321,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "version": __version__,
                     "root": str(paths.ROOT),
                     "session": {
-                        "type": os.environ.get("XDG_SESSION_TYPE", ""),
+                        "type": session,
                         "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
                         "wayland_display": os.environ.get("WAYLAND_DISPLAY", ""),
                     },
@@ -2347,7 +2342,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clippiz",
-        description="Clippiz — local game clipping software for Linux/Wayland.",
+        description="Clippiz — local game clipping software for Wayland and X11.",
     )
     parser.add_argument("--version", action="version", version=f"Clippiz {__version__}")
     parser.add_argument(
@@ -2385,7 +2380,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("start-capture", help="resume recording after stop-capture")
     sub.add_parser("include-line", help="print the include line for niri config.kdl")
 
-    p_hk = sub.add_parser("hotkey-status", help="show niri hotkey include status")
+    p_hk = sub.add_parser("hotkey-status", help="show save shortcut setup for this desktop")
     p_hk.add_argument("--json", action="store_true", help="print JSON")
 
     p_enable = sub.add_parser("enable-hotkey", help="add Clippiz include to niri config automatically")

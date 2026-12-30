@@ -1,45 +1,27 @@
 # Install Clippiz
 
-## One-command install from GitHub
-
-```bash
-curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
-```
-
-This downloads the installer and `SHA256SUMS`, verifies the checksum, runs the
-per-user installer with `--no-kms-permission` (no admin prompt; Portal picker
-works immediately), and removes the temporary download. Use
-`bash -s -- --kms-permission` to request direct-monitor permission during
-installation, or forward installer flags after `--` (for example
-`bash -s -- -- --no-desktop`). The files below remain available for manual
-setup and portable use.
-
-Clippiz is a local-only game clipper for **Arch Linux x86_64 + niri**.
+Clippiz is a local-only game clipper for **Arch Linux x86_64 on Wayland and X11**.
 Choose one of these downloads:
 
-- **`install.sh`** — one-command bootstrap that verifies and installs the
-  release (recommended).
-- **`download.sh`** — download helper that fetches the release files, verifies
-  their SHA-256 checksums, and can run the installer.
 - **`clippiz-0.1.1-archlinux-x86_64.run`** — recommended single-file
   installer. It installs a per-user copy, a launcher symlink, an application
   menu entry, and an icon; no root or system-wide files are used.
 - **`clippiz-0.1.1-archlinux-x86_64.tar.gz`** — relocatable folder. Extract
   it anywhere writable and run `./launch.sh`.
 
-## Download helper (recommended)
+## Download release files
 
 From the project's GitHub Releases page
-(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-arch-desktops/releases>):
 
 ```bash
-curl -fsSLO https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/download.sh
-chmod +x download.sh
-./download.sh
-./download.sh --install   # optional: run the verified installer
+gh release download --repo zllyforthewin3456/clippiz-arch-desktops \
+  --pattern '*.run' --pattern '*.tar.gz' --pattern install.sh --pattern SHA256SUMS
+sha256sum -c SHA256SUMS
 ```
 
-`download.sh` saves both builds and `SHA256SUMS` into `./clippiz-download`,
+For public releases or a static mirror, `download.sh` saves both builds and
+`SHA256SUMS` into `./clippiz-download`,
 checks every checksum, and prints the next commands. Use `--installer` or
 `--archive` to fetch only one build, `--dir DIR` for another destination, or
 `--base-url URL` for a static mirror. Extra arguments after `--` are passed to
@@ -70,15 +52,15 @@ one-time grant if the updated binary no longer has the capability.
 
 Defaults:
 
-- app folder: `$XDG_DATA_HOME/clippiz` (usually
-  `~/.local/share/clippiz`)
-- launcher symlink: `~/.local/bin/clippiz`
-- menu entry: `~/.local/share/applications/clippiz.desktop`
-- icon: `~/.local/share/icons/hicolor/scalable/apps/clippiz.svg`
+- app folder: `$XDG_DATA_HOME/clippiz-arch-desktops` (usually
+  `~/.local/share/clippiz-arch-desktops`)
+- launcher symlink: `~/.local/bin/clippiz-arch-desktops`
+- menu entry: `~/.local/share/applications/app.clippiz.ArchDesktops.desktop`
+- icon: `~/.local/share/icons/hicolor/scalable/apps/clippiz-arch-desktops.svg`
 
 The app is not installed system-wide and does not call `sudo`. If
 `~/.local/bin` is not in your `PATH`, use the full path or launch
-**Clippiz** from your app menu.
+**Clippiz (Arch Desktops)** from your app menu.
 
 Useful installer options:
 
@@ -103,8 +85,9 @@ The download contains Clippiz and the `gpu-screen-recorder` executables
 plus their license notices. It uses the host's GTK and multimedia libraries.
 On Arch, these host packages need to already be available:
 
-`gtk4`, `libadwaita`, `python-gobject`, `ffmpeg`,
-`xdg-desktop-portal`, `xdg-desktop-portal-gnome`, and optionally `libnotify`.
+`gtk4`, `libadwaita`, `python-gobject`, `ffmpeg`, and optionally `libnotify`.
+For the Wayland picker, install `xdg-desktop-portal` and the ScreenCast backend
+for your desktop (see the [desktop setup table](../../README.md#quick-start)).
 
 The vendored recorder is the x86_64 Arch build of gpu-screen-recorder 6.2.4
 and links against system FFmpeg, PipeWire, Wayland, VA-API, and related
@@ -115,13 +98,13 @@ described above.
 
 ## First run
 
-1. Launch **Clippiz** from your app menu or run
-   `~/.local/share/clippiz/clippiz` (or `./launch.sh` in the
+1. Launch **Clippiz (Arch Desktops)** from your app menu or run
+   `~/.local/share/clippiz-arch-desktops/clippiz` (or `./launch.sh` in the
    extracted portable folder).
 2. Opening Clippiz starts the background daemon in **Capture stopped**
    state; it does not start recording by itself. Click **Start capture** in
-   the gallery status bar, then choose a monitor or window in the first portal
-   screen-picker dialog. A **Clippiz** icon appears in your system tray
+   the gallery status bar. On Wayland choose a target in the screen picker;
+   on X11 the default is the first monitor. A **Clippiz** icon appears in your system tray
    while the background daemon is running (it stays there when the gallery is
    closed and when recording is stopped); while recording, the icon has a
    green dot. Click the tray icon to open the gallery; right-click it for
@@ -142,8 +125,9 @@ described above.
 4. To enable the niri hotkey, open **Settings → Hotkey**, click **Record…**,
    press your shortcut and click **Apply**. Clippiz writes its include line to
    `~/.config/niri/config.kdl` automatically (validated, with a one-time
-   backup). `clippiz include-line` remains available for manual setups.
-5. Stop capture with `clippiz stop-daemon` before moving or removing the
+   backup). On other desktops, copy the save command from **Settings → Hotkey**
+   and bind it as a custom shortcut.
+5. Stop capture with `clippiz-arch-desktops stop-daemon` before moving or removing the
    install folder.
 
 ## Portable archive alternative

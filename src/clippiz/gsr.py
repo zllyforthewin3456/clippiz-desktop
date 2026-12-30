@@ -13,13 +13,23 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import paths
+from . import desktop, paths
 
 log = logging.getLogger("clippiz.gsr")
 
 
+def capture_source(cfg: dict) -> str:
+    if cfg.get("capture_mode") == "window":
+        return "portal"
+    source = cfg.get("capture_source") or "auto"
+    # Older configs defaulted to "portal", which GSR does not support on X11.
+    if source in ("auto", "portal") and desktop.session_type() == "x11":
+        return "screen"
+    return "portal" if source == "auto" else source
+
+
 def capture_source_label(cfg: dict) -> str:
-    source = cfg.get("capture_source", "portal")
+    source = capture_source(cfg)
     if source == "portal":
         return "Portal picker"
     if source == "screen":
@@ -45,7 +55,7 @@ def capture_mode_label(cfg: dict) -> str:
 def build_command(cfg: dict) -> list[str]:
     """Translate config into the gpu-screen-recorder command line."""
     mode = cfg.get("capture_mode", "fullscreen")
-    source = cfg["capture_source"]
+    source = capture_source(cfg)
     cmd: list[str] = [str(paths.GSR_BIN)]
     token_file = paths.PORTAL_TOKEN_FILE
 
@@ -181,10 +191,12 @@ def audio_device_options(
 
 
 def requires_kms_server(cfg: dict) -> bool:
-    """True when the configured capture source uses direct KMS capture."""
-    if cfg.get("capture_mode", "fullscreen") == "window":
+    """Whether to require the one-time KMS grant before starting capture."""
+    if desktop.session_type() == "x11":
+        # GSR chooses the backend for the X11 GPU (NvFBC or DRM). Let GSR
+        # request authorization itself if it needs the KMS helper.
         return False
-    source = str(cfg.get("capture_source") or "portal")
+    source = capture_source(cfg)
     return source == "screen" or source.startswith("monitor:")
 
 

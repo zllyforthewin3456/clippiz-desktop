@@ -11,7 +11,7 @@ supported way to capture a single window is its **Dynamic Cast Target**:
    detects that and stops capture instead of falling back to Full Screen.
 
 This module wraps niri's JSON IPC (``niri msg --json windows/casts``) and those
-dynamic-cast actions. The rest of the app is Arch Linux + niri only; if niri is
+dynamic-cast actions. Full Screen capture is separate; if niri is
 not available these functions raise WindowCaptureError with an explanation.
 """
 

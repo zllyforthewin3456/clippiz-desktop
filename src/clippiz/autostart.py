@@ -11,7 +11,7 @@ from . import paths
 def autostart_file() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME", "").strip()
     root = Path(os.path.expanduser(base)) if base else Path.home() / ".config"
-    return root / "autostart" / "clippiz.desktop"
+    return root / "autostart" / "clippiz-arch-desktops.desktop"
 
 
 def _desktop_quote(value: str) -> str:
@@ -51,10 +51,10 @@ def apply_autostart(enabled: bool, entrypoint: Path | None = None) -> tuple[bool
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
-        "Name=Clippiz Tray\n"
+        "Name=Clippiz (Arch Desktops) Tray\n"
         "Comment=Start Clippiz in the system tray\n"
         f"Exec={exec_line} gui --minimized\n"
-        "Icon=clippiz\n"
+        "Icon=clippiz-arch-desktops\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Video;\n"
         "X-GNOME-Autostart-enabled=true\n"

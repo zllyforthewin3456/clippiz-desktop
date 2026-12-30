@@ -38,12 +38,13 @@ class LibraryGuiTest(unittest.TestCase):
 
     def test_categories_chips_move_and_dialogs(self) -> None:
         script = r"""
-import os, sys, traceback
+import os, sys, time, traceback
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))
 from gi.repository import Gdk, GLib, Gtk
 from clippiz import categories, favorites, gallery, paths
 
 failed = {"v": False}
+menu_check = {"deadline": 0.0}
 app = gallery.ClippizApp()
 
 def fail(msg):
@@ -82,9 +83,15 @@ def check_game_menu():
     long_label = labels[long_game]
     if win._game_filter_label.get_layout().is_ellipsized():
         fail("toolbar hides the Games label")
-    if not default.get_mapped() or default.get_layout().is_ellipsized():
+    elif not default.get_mapped() or not long_label.get_mapped():
+        if time.monotonic() < menu_check["deadline"]:
+            return True
+        fail("game menu did not map")
+    elif default.get_layout().is_ellipsized():
         fail("game menu hides the Uncategorized label")
-    if not long_label.get_mapped() or long_label.get_layout().get_line_count() < 2:
+    elif long_label.get_layout().get_line_count() < 2:
+        if time.monotonic() < menu_check["deadline"]:
+            return True
         fail("long game names should wrap in the open menu")
     win._game_popover.popdown()
     return after_boot()
@@ -94,8 +101,9 @@ def open_game_menu():
     win.set_default_size(700, 500)
     categories.create_category(long_game, paths.CLIPS_DIR)
     win._refresh_clips(force=True)
+    menu_check["deadline"] = time.monotonic() + 3.0
     win._game_filter.popup()
-    GLib.timeout_add(250, check_game_menu)
+    GLib.timeout_add(100, check_game_menu)
     return False
 
 def after_boot():
