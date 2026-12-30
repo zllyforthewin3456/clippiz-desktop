@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import io
 import tempfile
 import threading
@@ -240,35 +241,44 @@ class AppMainFlowTests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
 
         qapp = QApplication.instance() or QApplication(["clippiz-bridge-test"])
-        with tempfile.TemporaryDirectory() as tmp:
-            data = Path(tmp) / "data"
-            window = _QObjectWindow()
-            with mock.patch.object(paths, "data_dir", return_value=data):
-                server, _bridge, error = app._start_instance_server(window)
-                self.assertEqual(error, "")
-                self.assertIsNotNone(server)
-                result: list[dict] = []
+        gc_was_enabled = gc.isenabled()
+        # Python 3.12/PySide6 can fault if cyclic GC runs while a background
+        # thread is inside a Path conversion and Qt processes events.
+        if gc_was_enabled:
+            gc.disable()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                data = Path(tmp) / "data"
+                window = _QObjectWindow()
+                with mock.patch.object(paths, "data_dir", return_value=data):
+                    server, _bridge, error = app._start_instance_server(window)
+                    self.assertEqual(error, "")
+                    self.assertIsNotNone(server)
+                    result: list[dict] = []
 
-                def send() -> None:
-                    result.append(
-                        instance.request_existing(
-                            {"cmd": "status"}, timeout=2.0, data_dir=data
+                    def send() -> None:
+                        result.append(
+                            instance.request_existing(
+                                {"cmd": "status"}, timeout=2.0, data_dir=data
+                            )
                         )
-                    )
 
-                thread = threading.Thread(target=send, daemon=True)
-                thread.start()
-                deadline = time.time() + 3.0
-                while thread.is_alive() and time.time() < deadline:
-                    qapp.processEvents()
-                    time.sleep(0.01)
-                thread.join(1.0)
-                server.stop()
-            self.assertEqual(
-                result,
-                [{"ok": True, "state": "running", "message": "recording"}],
-            )
-            self.assertEqual(window.requests, [{"cmd": "status"}])
+                    thread = threading.Thread(target=send, daemon=True)
+                    thread.start()
+                    deadline = time.time() + 3.0
+                    while thread.is_alive() and time.time() < deadline:
+                        qapp.processEvents()
+                        time.sleep(0.01)
+                    thread.join(1.0)
+                    server.stop()
+                self.assertEqual(
+                    result,
+                    [{"ok": True, "state": "running", "message": "recording"}],
+                )
+                self.assertEqual(window.requests, [{"cmd": "status"}])
+        finally:
+            if gc_was_enabled:
+                gc.enable()
 
     def test_instance_server_bridge_busy_and_error_paths(self) -> None:
         from PySide6.QtWidgets import QApplication
