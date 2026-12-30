@@ -1,0 +1,84 @@
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - windows-mvp
+    paths:
+      - "windows/**"
+      - "install-windows.ps1"
+      - "install-windows.cmd"
+      - "src/clippiz/categories.py"
+      - "src/clippiz/paths.py"
+      - "src/clippiz/assets/**"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - "install-windows.ps1"
+      - "install-windows.cmd"
+      - "src/clippiz/categories.py"
+      - "src/clippiz/paths.py"
+      - "src/clippiz/assets/**"
+      - ".github/workflows/windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Windows dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r windows/requirements.txt
+
+      - name: Run Windows unit and UI smoke tests
+        shell: pwsh
+        env:
+          PYTHONPATH: "${{ github.workspace }}\\windows;${{ github.workspace }}\\src"
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s windows/tests -v
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build standalone Windows exe
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File windows/build_windows.ps1
+
+      - name: Build Windows one-step installer
+        shell: powershell
+        run: .\windows\build_installer.ps1
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippiz-windows
+          path: |
+            dist/windows/Clippiz.exe
+            dist/windows/ClippizInstaller.exe
+            dist/windows/ClippizInstaller.ps1
+            dist/windows/ClippizInstaller.cmd
+          if-no-files-found: error

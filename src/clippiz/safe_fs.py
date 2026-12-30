@@ -101,6 +101,105 @@ def _copy_exclusive(
             pass
 
 
+def _supports_dir_fds() -> bool:
+    return (
+        os.name == "posix"
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+    )
+
+
+def _check_real_folder(folder: Path) -> None:
+    try:
+        if folder.is_symlink() or not folder.is_dir():
+            raise OSError(f"Destination folder is not a real directory: {folder}")
+    except OSError:
+        raise
+
+
+def _move_no_replace_fallback(
+    source: Path, dest_dir: Path, target_name: str
+) -> Path:
+    """Portable no-overwrite move for platforms without dir_fd support.
+
+    Windows refuses to rename over an existing file, which gives the same
+    collision guarantee without hard links or directory descriptors.
+    """
+    _check_real_folder(dest_dir)
+    if (
+        os.path.normcase(str(source.parent.resolve()))
+        == os.path.normcase(str(dest_dir.resolve()))
+        and target_name == source.name
+    ):
+        return dest_dir / target_name
+    stem = Path(target_name).stem or "clip"
+    suffix = Path(target_name).suffix
+    number = 1
+    while True:
+        candidate_name = (
+            target_name if number == 1 else f"{stem} ({number}){suffix}"
+        )
+        candidate = dest_dir / candidate_name
+        if candidate.exists() or candidate.is_symlink():
+            number += 1
+            continue
+        try:
+            os.rename(source, candidate)
+        except FileExistsError:
+            number += 1
+            continue
+        return candidate
+
+
+def _copy_no_replace_fallback(
+    source: Path, dest_dir: Path, target_name: str
+) -> Path:
+    """Portable no-overwrite copy for platforms without dir_fd support."""
+    _check_real_folder(dest_dir)
+    stem = Path(target_name).stem or "clip"
+    suffix = Path(target_name).suffix
+    number = 1
+    while True:
+        candidate_name = (
+            target_name if number == 1 else f"{stem} ({number}){suffix}"
+        )
+        candidate = dest_dir / candidate_name
+        if candidate.exists() or candidate.is_symlink():
+            number += 1
+            continue
+        try:
+            out_fd = os.open(
+                candidate,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            with open(source, "rb") as src_file, os.fdopen(out_fd, "wb") as out_file:
+                out_fd = -1
+                while True:
+                    chunk = src_file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out_file.write(chunk)
+                out_file.flush()
+                os.fsync(out_file.fileno())
+        except Exception:
+            if out_fd >= 0:
+                try:
+                    os.close(out_fd)
+                except OSError:
+                    pass
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+            raise
+        return candidate
+
+
 def move_no_replace(
     source: Path | str,
     dest_dir: Path | str,
@@ -116,6 +215,8 @@ def move_no_replace(
     dest_dir = Path(dest_dir)
     _validate_regular_source(source)
     target_name = _validate_name(filename if filename is not None else source.name)
+    if not _supports_dir_fds():
+        return _move_no_replace_fallback(source, dest_dir, target_name)
 
     src_fd = os.open(
         source.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -168,6 +269,16 @@ def rename_no_replace(source: Path | str, new_name: str) -> Path:
     target_name = _validate_name(new_name)
     if target_name == source.name:
         return source
+    if not _supports_dir_fds():
+        _check_real_folder(source.parent)
+        destination = source.with_name(target_name)
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(target_name)
+        try:
+            os.rename(source, destination)
+        except FileExistsError as exc:
+            raise FileExistsError(target_name) from exc
+        return destination
     src_fd = os.open(
         source.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     )
@@ -207,6 +318,8 @@ def copy_no_replace(
     dest_dir = Path(dest_dir)
     _validate_regular_source(source)
     target_name = _validate_name(filename if filename is not None else source.name)
+    if not _supports_dir_fds():
+        return _copy_no_replace_fallback(source, dest_dir, target_name)
     src_fd = -1
     try:
         src_fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)

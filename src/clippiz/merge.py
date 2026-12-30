@@ -115,6 +115,9 @@ def probe_clip(
                 cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
                 timeout=effective_timeout,
                 check=False,
             )
@@ -330,6 +333,9 @@ def merge_clips(
                     cmd,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
                     timeout=effective_timeout,
                     check=False,
                 )

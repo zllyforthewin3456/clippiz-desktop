@@ -69,9 +69,15 @@ def extract_frame(
     position: float,
     *,
     timeout: float = DEFAULT_FRAME_TIMEOUT,
+    ffmpeg_finder=None,
+    run_command=None,
     output_dir: Path | str | None = None,
 ) -> Path:
-    """Extract the frame at *position* seconds into a new JPEG next to the clip."""
+    """Extract the frame at *position* seconds into a new JPEG next to the clip.
+
+    ``ffmpeg_finder``/``run_command`` let other frontends supply a bundled
+    FFmpeg executable and hidden subprocess runner.
+    """
     try:
         position_f = float(position)
     except (TypeError, ValueError) as exc:
@@ -81,7 +87,11 @@ def extract_frame(
 
     source = Path(clip_path)
     _validate_source(source)
-    ffmpeg = shutil.which(paths.FFMPEG)
+    if ffmpeg_finder is not None:
+        found = ffmpeg_finder("")
+        ffmpeg = str(found) if found is not None else None
+    else:
+        ffmpeg = shutil.which(paths.FFMPEG)
     if not ffmpeg:
         raise FrameError(
             "ffmpeg is not installed; install it to save a frame."
@@ -115,13 +125,20 @@ def extract_frame(
     ]
     try:
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=max(1.0, float(timeout)),
-                check=False,
-            )
+            effective_timeout = max(1.0, float(timeout))
+            if run_command is not None:
+                result = run_command(cmd, timeout=effective_timeout)
+            else:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
+                    timeout=effective_timeout,
+                    check=False,
+                )
         except subprocess.TimeoutExpired as exc:
             raise FrameError("Saving the frame timed out.") from exc
         except OSError as exc:

@@ -106,19 +106,26 @@ def trim_clip(
     end: float,
     duration: Optional[float] = None,
     timeout: float = DEFAULT_TRIM_TIMEOUT,
+    ffmpeg_finder=None,
+    run_command=None,
     output_dir: Optional[Path | str] = None,
 ) -> Path:
     """Trim *clip_path* to ``[start, end]`` and return the new MP4 path.
 
     The returned clip is written to the same folder as the source with a
     ``-trimmed`` suffix (collisions get `` (2)`` etc.). The original clip is
-    left untouched.
+    left untouched. ``ffmpeg_finder``/``run_command`` let other frontends
+    supply a bundled FFmpeg executable and hidden subprocess runner.
     """
     start_f, end_f = validate_trim_range(start, end, duration)
     source = Path(clip_path)
     _validate_source(source)
 
-    ffmpeg = shutil.which(paths.FFMPEG)
+    if ffmpeg_finder is not None:
+        found = ffmpeg_finder("")
+        ffmpeg = str(found) if found is not None else None
+    else:
+        ffmpeg = shutil.which(paths.FFMPEG)
     if not ffmpeg:
         raise TrimError(
             "ffmpeg is not installed; install it to trim clips."
@@ -169,13 +176,20 @@ def trim_clip(
     ]
     try:
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=max(1.0, float(timeout)),
-                check=False,
-            )
+            effective_timeout = max(1.0, float(timeout))
+            if run_command is not None:
+                result = run_command(cmd, timeout=effective_timeout)
+            else:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
+                    timeout=effective_timeout,
+                    check=False,
+                )
         except subprocess.TimeoutExpired as exc:
             raise TrimError("Trimming the clip timed out.") from exc
         except OSError as exc:
