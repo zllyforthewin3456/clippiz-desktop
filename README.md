@@ -1,10 +1,13 @@
-# Clippiz — Arch Desktops
+# Clippiz
 
-**Clippiz is a local-only game clipping app for Arch Linux x86_64 on Wayland and X11. Save the last moments of gameplay to an MP4, then find, trim, merge, and share clips from the gallery.**
+**Clippiz is a local-only game clipping app for Arch Linux x86_64 on Wayland and
+X11, with a native Windows 10/11 app under [`windows/`](windows/README.md). Save
+the last moments of gameplay to an MP4, then find, trim, merge, and share clips
+from the gallery.**
 
-It keeps a configurable replay buffer in RAM using the vendored
-`gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4 when
-you press your shortcut or click **Save Clip**, and shows your clips in a
+The Linux desktop app keeps a configurable replay buffer in RAM using the
+vendored `gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4
+when you press your shortcut or click **Save Clip**, and shows your clips in a
 GTK4/libadwaita gallery with thumbnails, playback, and organization tools.
 
 Runtime state (config, clips, logs, cache, portal token) stays inside the
@@ -14,12 +17,13 @@ system-wide installation.
 
 ## Quick start
 
-Clone this private repo with an authenticated GitHub account. It keeps its
-config, clips and logs under the new checkout when run from source.
+Clone this repository (using an authenticated GitHub account if it is still
+private). It keeps its config, clips and logs under the checkout when run from
+source.
 
 ```bash
-gh repo clone zllyforthewin3456/clippiz-arch-desktops Clippiz-Arch-Desktops
-cd Clippiz-Arch-Desktops
+gh repo clone zllyforthewin3456/clippiz-desktop Clippiz
+cd Clippiz
 ./clippiz doctor
 ./clippiz
 ```
@@ -52,8 +56,9 @@ choose **Full Screen** before recording on another desktop. The tray needs
 a StatusNotifierItem host; GNOME typically needs an AppIndicator extension.
 
 To build an installable bundle locally, run `./packaging/portable/build.sh`.
-It installs to a separate `clippiz-arch-desktops` location by default. The
-GitHub download helpers use this fork's releases when a release is available.
+It installs to a separate `clippiz-arch-desktops` location by default so it can
+coexist with older Clippiz installations. The GitHub download helpers use this
+repository's releases when a release is available.
 
 ### Windows (one-step install)
 
@@ -334,10 +339,10 @@ everything.
 ### GitHub release downloads
 
 From a published GitHub Release
-(<https://github.com/zllyforthewin3456/clippiz-arch-desktops/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
 
 ```bash
-gh release download --repo zllyforthewin3456/clippiz-arch-desktops \
+gh release download --repo zllyforthewin3456/clippiz-desktop \
   --pattern '*.run' --pattern '*.tar.gz' --pattern install.sh --pattern SHA256SUMS
 sha256sum -c SHA256SUMS
 chmod +x clippiz-*-archlinux-x86_64.run

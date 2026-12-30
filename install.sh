@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Filled in by packaging/portable/build.sh for release copies.
 DEFAULT_VERSION=""
-DEFAULT_REPO="zllyforthewin3456/clippiz-arch-desktops"
+DEFAULT_REPO="zllyforthewin3456/clippiz-desktop"
 
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 if [ -n "$SCRIPT_SOURCE" ] && [ -f "$SCRIPT_SOURCE" ]; then

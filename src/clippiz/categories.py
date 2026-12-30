@@ -237,8 +237,14 @@ def clips_root(clips_dir: Optional[Path] = None) -> Path:
     return Path(clips_dir) if clips_dir is not None else paths.CLIPS_DIR
 
 
-def validate_category_name(name: object) -> str:
-    """Return a clean category name or raise ValueError with a readable reason."""
+def validate_category_name(name: object, *, windows_safe: bool = False) -> str:
+    """Return a clean category name or raise ValueError with a readable reason.
+
+    ``windows_safe`` enables Windows filesystem restrictions (reserved device
+    names, trailing dots/spaces, and characters illegal on NTFS). The Windows
+    frontend passes it explicitly so Linux category names such as ``A:B`` stay
+    compatible with existing libraries.
+    """
     if not isinstance(name, str):
         raise ValueError("Category name must be text")
     cleaned = name.strip()
@@ -250,19 +256,19 @@ def validate_category_name(name: object) -> str:
         )
     if cleaned in (".", "..") or cleaned.startswith("."):
         raise ValueError("Category name cannot start with a dot or be . or ..")
-    if (
-        "/" in cleaned
-        or "\\" in cleaned
-        or "\0" in cleaned
-        or any(ch in _WINDOWS_INVALID_CATEGORY_CHARS for ch in cleaned)
-    ):
-        raise ValueError('Category name cannot contain / \\ < > : " | ? *')
-    if cleaned.endswith((" ", ".")):
-        raise ValueError("Category name cannot end with a space or dot")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+    if "/" in cleaned or "\\" in cleaned or "\0" in cleaned:
+        raise ValueError("Category name cannot contain / or \\")
+    if any(ord(ch) < 32 for ch in cleaned):
         raise ValueError("Category name cannot contain control characters")
-    if cleaned.split(".", 1)[0].strip().upper() in _RESERVED_WINDOWS_NAMES:
-        raise ValueError("Category name is reserved on Windows")
+    if windows_safe:
+        if any(ch in _WINDOWS_INVALID_CATEGORY_CHARS for ch in cleaned):
+            raise ValueError('Category name cannot contain < > : " | ? *')
+        if cleaned.endswith((" ", ".")):
+            raise ValueError("Category name cannot end with a space or dot")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("Category name cannot contain control characters")
+        if cleaned.split(".", 1)[0].strip().upper() in _RESERVED_WINDOWS_NAMES:
+            raise ValueError("Category name is reserved on Windows")
     return cleaned
 
 
@@ -287,13 +293,17 @@ def list_categories(clips_dir: Optional[Path] = None) -> list[str]:
     return sorted(names, key=str.casefold)
 
 
-def category_dir(name: str, clips_dir: Optional[Path] = None) -> Path:
-    return clips_root(clips_dir) / validate_category_name(name)
+def category_dir(
+    name: str, clips_dir: Optional[Path] = None, *, windows_safe: bool = False
+) -> Path:
+    return clips_root(clips_dir) / validate_category_name(name, windows_safe=windows_safe)
 
 
-def create_category(name: object, clips_dir: Optional[Path] = None) -> str:
+def create_category(
+    name: object, clips_dir: Optional[Path] = None, *, windows_safe: bool = False
+) -> str:
     """Create a new category folder and return its clean name."""
-    cleaned = validate_category_name(name)
+    cleaned = validate_category_name(name, windows_safe=windows_safe)
     root = clips_root(clips_dir)
     root.mkdir(parents=True, exist_ok=True)
     target = root / cleaned
@@ -304,11 +314,15 @@ def create_category(name: object, clips_dir: Optional[Path] = None) -> str:
 
 
 def rename_category(
-    old_name: str, new_name: str, clips_dir: Optional[Path] = None
+    old_name: str,
+    new_name: str,
+    clips_dir: Optional[Path] = None,
+    *,
+    windows_safe: bool = False,
 ) -> str:
     """Rename a category folder; clips inside keep their filenames."""
-    old_clean = validate_category_name(old_name)
-    new_clean = validate_category_name(new_name)
+    old_clean = validate_category_name(old_name, windows_safe=windows_safe)
+    new_clean = validate_category_name(new_name, windows_safe=windows_safe)
     root = clips_root(clips_dir)
     source = root / old_clean
     if source.is_symlink() or not source.is_dir():
@@ -345,7 +359,10 @@ def prune_empty_categories(clips_dir: Optional[Path] = None) -> list[str]:
 
 
 def delete_category_with_map(
-    name: str, clips_dir: Optional[Path] = None
+    name: str,
+    clips_dir: Optional[Path] = None,
+    *,
+    windows_safe: bool = False,
 ) -> dict[Path, Path]:
     """Delete a category and return ``{old_path: new_path}`` for its clips.
 
@@ -353,7 +370,7 @@ def delete_category_with_map(
     :func:`move_clip`. Non-file entries (subfolders/symlinks) are refused so
     nothing unexpected is removed.
     """
-    cleaned = validate_category_name(name)
+    cleaned = validate_category_name(name, windows_safe=windows_safe)
     root = clips_root(clips_dir)
     folder = root / cleaned
     if folder.is_symlink() or not folder.is_dir():
@@ -372,10 +389,17 @@ def delete_category_with_map(
 
 
 def delete_category(
-    name: str, clips_dir: Optional[Path] = None
+    name: str,
+    clips_dir: Optional[Path] = None,
+    *,
+    windows_safe: bool = False,
 ) -> list[Path]:
     """Delete a category folder, moving any clips inside to Uncategorized."""
-    return list(delete_category_with_map(name, clips_dir).values())
+    return list(
+        delete_category_with_map(
+            name, clips_dir, windows_safe=windows_safe
+        ).values()
+    )
 
 
 def import_clip(
@@ -384,6 +408,7 @@ def import_clip(
     clips_dir: Optional[Path] = None,
     *,
     move: bool = False,
+    windows_safe: bool = False,
 ) -> Path:
     """Copy an external video clip into clips/ (or a category) safely.
 
@@ -401,7 +426,7 @@ def import_clip(
     if category is None or str(category).strip() == "":
         dest_dir = root
     else:
-        cleaned = validate_category_name(category)
+        cleaned = validate_category_name(category, windows_safe=windows_safe)
         dest_dir = root / cleaned
         if dest_dir.is_symlink() or not dest_dir.is_dir():
             raise FileNotFoundError(f"Category '{cleaned}' does not exist")
@@ -412,7 +437,11 @@ def import_clip(
 
 
 def move_clip(
-    clip_path: Path, category: Optional[str], clips_dir: Optional[Path] = None
+    clip_path: Path,
+    category: Optional[str],
+    clips_dir: Optional[Path] = None,
+    *,
+    windows_safe: bool = False,
 ) -> Path:
     """Move *clip_path* into *category* (None/empty = uncategorized).
 
@@ -427,7 +456,7 @@ def move_clip(
     if category is None or str(category).strip() == "":
         dest_dir = root
     else:
-        cleaned = validate_category_name(category)
+        cleaned = validate_category_name(category, windows_safe=windows_safe)
         dest_dir = root / cleaned
         if dest_dir.is_symlink() or not dest_dir.is_dir():
             raise FileNotFoundError(f"Category '{cleaned}' does not exist")

@@ -11,7 +11,7 @@
 
 ## Test locally
 
-From a checkout of Clippiz with Git credentials for this private repository:
+From a checkout of Clippiz:
 
 ```bash
 cd packaging/aur

@@ -162,7 +162,9 @@ def category_style(meta: dict, name: str) -> tuple[str, str]:
 
 
 def validate_category_name(name: object) -> str:
-    return _require_categories().validate_category_name(name)
+    return _require_categories().validate_category_name(
+        name, windows_safe=True
+    )
 
 
 def category_colors():
@@ -216,30 +218,36 @@ def list_categories(clips_dir: Path | None = None) -> list[str]:
 
 
 def create_category(name: str, clips_dir: Path | None = None) -> str:
-    return _require_categories().create_category(name, _clips_dir(clips_dir))
+    return _require_categories().create_category(
+        name, _clips_dir(clips_dir), windows_safe=True
+    )
 
 
 def import_clip(source: Path, category: str, clips_dir: Path) -> Path:
-    return _require_categories().import_clip(source, category, clips_dir)
+    return _require_categories().import_clip(
+        source, category, clips_dir, windows_safe=True
+    )
 
 
 def rename_category(
     old_name: str, new_name: str, clips_dir: Path | None = None
 ) -> str:
     return _require_categories().rename_category(
-        old_name, new_name, _clips_dir(clips_dir)
+        old_name, new_name, _clips_dir(clips_dir), windows_safe=True
     )
 
 
 def delete_category(name: str, clips_dir: Path | None = None) -> list[Path]:
-    return _require_categories().delete_category(name, _clips_dir(clips_dir))
+    return _require_categories().delete_category(
+        name, _clips_dir(clips_dir), windows_safe=True
+    )
 
 
 def delete_category_with_map(
     name: str, clips_dir: Path | None = None
 ) -> dict[Path, Path]:
     return _require_categories().delete_category_with_map(
-        name, _clips_dir(clips_dir)
+        name, _clips_dir(clips_dir), windows_safe=True
     )
 
 
@@ -248,7 +256,7 @@ def move_clip(
 ) -> Path:
     old_path = Path(clip_path)
     result = _require_categories().move_clip(
-        clip_path, category, _clips_dir(clips_dir)
+        clip_path, category, _clips_dir(clips_dir), windows_safe=True
     )
     if Path(result) != old_path:
         forget_clip_metadata(old_path)
@@ -614,7 +622,9 @@ def scan_clips(
         folders = [(root, UNCATEGORIZED)]
     elif category:
         try:
-            clean_category = _require_categories().validate_category_name(category)
+            clean_category = _require_categories().validate_category_name(
+                category, windows_safe=True
+            )
         except (ValueError, RuntimeError):
             clean_category = ""
         if clean_category:

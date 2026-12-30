@@ -139,7 +139,10 @@ class TrimTests(unittest.TestCase):
                 trim.trim_clip(source, start=0.1, end=0.8, duration=1.0)
             self.assertIn("simulated trim failure", str(ctx.exception))
         self.assertEqual(source.read_bytes(), b"source")
-        self.assertEqual([p.name for p in self.root.iterdir()], ["Broken.mp4", "fake-ffmpeg"])
+        self.assertEqual(
+            sorted(p.name for p in self.root.iterdir()),
+            ["Broken.mp4", "fake-ffmpeg"],
+        )
 
     def test_trim_validates_source_ffmpeg_and_timeout(self) -> None:
         missing = self.root / "missing.mp4"

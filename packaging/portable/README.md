@@ -12,10 +12,10 @@ Choose one of these downloads:
 ## Download release files
 
 From the project's GitHub Releases page
-(<https://github.com/zllyforthewin3456/clippiz-arch-desktops/releases>):
+(<https://github.com/zllyforthewin3456/clippiz-desktop/releases>):
 
 ```bash
-gh release download --repo zllyforthewin3456/clippiz-arch-desktops \
+gh release download --repo zllyforthewin3456/clippiz-desktop \
   --pattern '*.run' --pattern '*.tar.gz' --pattern install.sh --pattern SHA256SUMS
 sha256sum -c SHA256SUMS
 ```

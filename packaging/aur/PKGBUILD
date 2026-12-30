@@ -6,7 +6,7 @@ pkgver=0.1.1.r0.g0000000
 pkgrel=1
 pkgdesc='Local game clipping software for Arch Linux on Wayland and X11'
 arch=('x86_64')
-url='https://github.com/zllyforthewin3456/clippiz-arch-desktops'
+url='https://github.com/zllyforthewin3456/clippiz-desktop'
 license=('GPL-3.0-only')
 depends=(
     'python' 'python-gobject' 'gtk4' 'libadwaita' 'ffmpeg'

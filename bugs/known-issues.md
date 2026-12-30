@@ -79,7 +79,7 @@ what causes them, and practical workarounds.
   source needs none of this.
 
   The polkit dialog asks for **your Linux login password for the current user**
-  (for example `example-user`), **not** the root password. If authentication is
+  (the normal account shown by `whoami`), **not** the root password. If authentication is
   cancelled or fails, Clippiz shows the error on the Direct monitor permission
   row and does not keep launching `gsr` (which otherwise triggered a new
   password prompt on every restart). After three failed polkit attempts, PAM

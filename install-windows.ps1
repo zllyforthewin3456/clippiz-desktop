@@ -19,7 +19,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -StartWithWindows
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Version 0.1.0 -NoLaunch
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -Version 0.1.1 -NoLaunch
 #>
 [CmdletBinding()]
 param(
