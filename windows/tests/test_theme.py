@@ -38,7 +38,7 @@ class WindowsThemeTests(unittest.TestCase):
         self._saved_palette = self.app.palette()
         self._saved_icon = self.app.windowIcon()
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.data = self.root / "data"
         self.theme_dir = self.data / "theme"
         self.env = mock.patch.dict(

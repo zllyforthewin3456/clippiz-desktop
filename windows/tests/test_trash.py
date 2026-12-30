@@ -14,7 +14,7 @@ from clippiz_win import maintenance, trash
 class TrashTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.clips = self.root / "clips"
         self.clips.mkdir()
 

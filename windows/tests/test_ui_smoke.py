@@ -1662,11 +1662,11 @@ class UiSmokeTests(unittest.TestCase):
                 controller=controller,
                 start_timers=False,
             )
-            window._foreground.observe(
-                winutil.ForegroundWindow(
-                    30, "VALORANT-Win64-Shipping.exe", "Valorant"
-                )
+            foreground = winutil.ForegroundWindow(
+                30, "VALORANT-Win64-Shipping.exe", "Valorant"
             )
+            window._foreground._query = lambda: foreground
+            window._foreground.observe(foreground)
             with mock.patch.object(
                 main_window_module.sounds, "play_save_sound", return_value=False
             ):
