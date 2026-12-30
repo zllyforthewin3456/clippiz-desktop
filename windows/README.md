@@ -137,9 +137,10 @@ Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/zllyforthewin3456/cl
 powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -StartWithWindows
 ```
 
-The bootstrap also supports `-Version`, `-Repo`, `-BaseUrl`, `-LocalSource`,
-and `-GitHubToken` (or `CLIPPIZ_GITHUB_TOKEN`/`GITHUB_TOKEN`/`GH_TOKEN` for a
-private repository).
+The bootstrap also supports `-Version`, `-Repo`, `-BaseUrl`, and `-LocalSource`.
+For a private GitHub release, set `CLIPPIZ_GITHUB_TOKEN` in the launch
+environment. Avoid passing credentials on the command line. The installer
+ignores the general `GITHUB_TOKEN` and `GH_TOKEN` variables.
 
 It needs internet access for the official Python/FFmpeg downloads (and OBS if
 `-InstallObs` is used) and PyPI packages, but does **not** require winget or
