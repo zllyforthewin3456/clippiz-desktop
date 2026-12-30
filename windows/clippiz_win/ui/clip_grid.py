@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon, QLinearGradient, QPainter, QPixmap
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QIcon, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -583,18 +583,35 @@ class ClipCard(QFrame):
 
     @staticmethod
     def _size_overlay_badge(
-        label: QLabel, text: str, max_width: int | None = None
+        label: QLabel,
+        text: str,
+        max_width: int | None = None,
+        *,
+        allow_shrink: bool = False,
     ) -> str:
-        label.ensurePolished()
+        base_font = getattr(label, "_base_font", None)
+        if base_font is None:
+            label.ensurePolished()
+            base_font = QFont(label.font())
+            label._base_font = base_font
+        label.setFont(base_font)
         metrics = label.fontMetrics()
         shown = text
         width = metrics.horizontalAdvance(shown) + 18
         if max_width is not None and width > max_width:
-            available = max(0, max_width - 18)
-            shown = metrics.elidedText(
-                text, Qt.TextElideMode.ElideRight, available
-            )
-            width = min(max_width, metrics.horizontalAdvance(shown) + 18)
+            if allow_shrink:
+                font = QFont(base_font)
+                while width > max_width and font.pointSizeF() > 6.0:
+                    font.setPointSizeF(max(6.0, font.pointSizeF() - 0.4))
+                    label.setFont(font)
+                    metrics = label.fontMetrics()
+                    width = metrics.horizontalAdvance(shown) + 18
+            if width > max_width:
+                available = max(0, max_width - 18)
+                shown = metrics.elidedText(
+                    text, Qt.TextElideMode.ElideRight, available
+                )
+                width = min(max_width, metrics.horizontalAdvance(shown) + 18)
         label.setText(shown)
         label.setFixedSize(max(18, width), metrics.height() + 6)
         return shown
@@ -608,11 +625,18 @@ class ClipCard(QFrame):
         self._new_badge.move(8, 8)
         self._select.move(max(4, w - self._select.width() - 8), 8)
         if not self._badge.isHidden():
-            self._size_overlay_badge(self._badge, self._badge.text())
+            min_category = 28 if not self._category_badge.isHidden() else 0
+            dur_max = max(48, w - 16 - min_category - 4)
+            self._size_overlay_badge(
+                self._badge,
+                self._badge.text(),
+                dur_max,
+                allow_shrink=True,
+            )
         if not self._category_badge.isHidden():
             category = self.clip.category or ""
             max_cat_w = (
-                max(24, w - 20 - self._badge.width())
+                max(24, w - 16 - self._badge.width() - 4)
                 if not self._badge.isHidden()
                 else max(24, w - 16)
             )
