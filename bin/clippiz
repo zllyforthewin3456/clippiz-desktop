@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# Alias for the root ./clippiz entrypoint.
-set -euo pipefail
-HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-exec "$HERE/clippiz" "$@"
