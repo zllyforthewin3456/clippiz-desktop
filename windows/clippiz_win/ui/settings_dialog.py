@@ -126,6 +126,7 @@ class SettingsDialog(QDialog):
         self._positions_path = getattr(parent, "player_positions_path", None)
         self._category_meta_path = getattr(parent, "category_meta_path", None)
         self._favorites_path = getattr(parent, "favorites_path", None)
+        self._page_layouts: list[QVBoxLayout] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -186,6 +187,8 @@ class SettingsDialog(QDialog):
         self._build_player_tab(cfg)
         self._build_storage_tab(cfg)
         self._build_about_tab(cfg)
+        for page_layout in self._page_layouts:
+            page_layout.addStretch(1)
 
         self._refresh_profile_list()
         self._validate_template_field()
@@ -241,6 +244,7 @@ class SettingsDialog(QDialog):
         outer.addWidget(column, 100)
         outer.addStretch(1)
         scroll.setWidget(inner)
+        self._page_layouts.append(col)
         return scroll, col
 
     def _make_group(self, page_layout: QVBoxLayout, title: str, description: str = "") -> QVBoxLayout:

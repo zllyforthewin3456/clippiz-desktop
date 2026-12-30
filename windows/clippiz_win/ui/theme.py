@@ -675,6 +675,16 @@ QSpinBox::up-button:hover, QSpinBox::down-button:hover,
 QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
     background-color: $surface_hover;
 }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
+    image: url("$chevron_up");
+    width: 8px;
+    height: 8px;
+}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
+    image: url("$chevron");
+    width: 8px;
+    height: 8px;
+}
 QDialog#alertDialog QPushButton, QDialog#inputDialog QPushButton {
     border-radius: 10px;
 }
@@ -790,6 +800,7 @@ def _render_stylesheet(palette: dict) -> str:
         "video_scrim": _rgba("#080b10", 0.88),
         "video_border": _rgba("#f0f4f9", 0.18),
         "chevron": (paths.assets_dir() / "chevron-down.png").as_posix(),
+        "chevron_up": (paths.assets_dir() / "chevron-up.png").as_posix(),
     }
     return Template(_STYLE_TEMPLATE).substitute(mapping)
 
