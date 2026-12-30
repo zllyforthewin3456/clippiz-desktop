@@ -331,7 +331,10 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(
                 config.load_config(cfg_path)["gallery_search"], "funny"
             )
-            window._search_edit.setText("")
+            self.assertFalse(window._search_edit._clear_btn.isHidden())
+            window._search_edit._clear_btn.click()
+            self.assertEqual(window._search_edit.text(), "")
+            self.assertTrue(window._search_edit._clear_btn.isHidden())
             self.assertEqual(window._clip_list.count(), 3)
 
             # All eight sort modes are available and persisted.
@@ -361,9 +364,16 @@ class UiSmokeTests(unittest.TestCase):
                 window._category_combo.findData("Funny")
             )
             self.assertEqual(window._clip_list.count(), 1)
+            self.assertEqual(
+                window._view_mode_combo.currentData(), "grid"
+            )
+            window._view_mode_combo.setCurrentIndex(
+                window._view_mode_combo.findData("compact")
+            )
             saved_cfg = config.load_config(cfg_path)
             self.assertEqual(saved_cfg["gallery_filter"], "Funny")
             self.assertEqual(saved_cfg["gallery_sort"], "name_asc")
+            self.assertEqual(saved_cfg["gallery_view_mode"], "compact")
             window._really_quit = True
             window.close()
             window.deleteLater()
@@ -376,6 +386,9 @@ class UiSmokeTests(unittest.TestCase):
             )
             self.assertEqual(window._gallery_filter, "Funny")
             self.assertEqual(window._gallery_sort, "name_asc")
+            self.assertEqual(window._view_mode, "compact")
+            self.assertEqual(window._view_mode_combo.currentData(), "compact")
+            self.assertEqual(window._tile_size, (176, 99))
             self.assertEqual(window._clip_list.count(), 1)
 
             # Favorites: toggle, filter, persist, remap on move/rename, remove on delete.

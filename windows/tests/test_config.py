@@ -91,6 +91,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["gallery_search"], "")
         self.assertEqual(cfg["gallery_sort"], "newest")
         self.assertEqual(cfg["gallery_filter"], "__all__")
+        self.assertEqual(cfg["gallery_view_mode"], "grid")
         self.assertEqual(cfg["retention_days"], 0)
         self.assertEqual(cfg["max_clips"], 0)
         self.assertEqual(cfg["min_free_space_gb"], 1)
@@ -109,6 +110,18 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(gallery["gallery_search"].startswith("clutch"))
         self.assertEqual(gallery["gallery_sort"], "name_desc")
         self.assertEqual(gallery["gallery_filter"], "__favorites__")
+        self.assertEqual(
+            config.normalize_config({"gallery_view_mode": " Compact "})[
+                "gallery_view_mode"
+            ],
+            "compact",
+        )
+        self.assertEqual(
+            config.normalize_config({"gallery_view_mode": "mosaic"})[
+                "gallery_view_mode"
+            ],
+            "grid",
+        )
         self.assertEqual(gallery["retention_days"], 3650)
         self.assertEqual(gallery["max_clips"], 0)
         self.assertEqual(gallery["min_free_space_gb"], 4)

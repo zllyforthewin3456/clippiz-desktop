@@ -501,6 +501,16 @@ class WindowsUiParityTests(unittest.TestCase):
                 self.assertEqual(window._search_edit.text(), "")
                 self.assertEqual(window._clip_list.count(), 3)
 
+                # Return applies immediately and the clear button clears.
+                window._search_edit.setText("Recent")
+                window._search_timer_started = window._search_debounce_timer.isActive()
+                window._search_edit.returnPressed.emit()
+                self.assertFalse(window._search_debounce_timer.isActive())
+                self.assertEqual(window._clip_list.count(), 1)
+                window._search_edit._clear_btn.click()
+                self.assertEqual(window._search_edit.text(), "")
+                self.assertEqual(window._clip_list.count(), 3)
+
                 # Latest clip click handler plays newest clip.
                 expected_latest = max(
                     window._all_clips,

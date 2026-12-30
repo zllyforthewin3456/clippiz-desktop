@@ -69,17 +69,24 @@ class _AlertDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         buttons.addStretch(1)
+        cancel_btn = None
         if show_cancel:
-            cancel = QPushButton(cancel_text, body)
-            cancel.setMinimumWidth(84)
-            cancel.clicked.connect(self.reject)
-            buttons.addWidget(cancel)
+            cancel_btn = QPushButton(cancel_text, body)
+            cancel_btn.setMinimumWidth(84)
+            cancel_btn.clicked.connect(self.reject)
+            buttons.addWidget(cancel_btn)
         confirm = QPushButton(confirm_text, body)
         confirm.setObjectName("primaryButton")
         confirm.setMinimumWidth(84)
-        confirm.setDefault(True)
         confirm.clicked.connect(self.accept)
         buttons.addWidget(confirm)
+        if cancel_btn is not None:
+            # Default to the safe choice for destructive confirmations.
+            cancel_btn.setDefault(True)
+            cancel_btn.setAutoDefault(True)
+            confirm.setAutoDefault(False)
+        else:
+            confirm.setDefault(True)
         bl.addLayout(buttons)
         root.addWidget(body)
 

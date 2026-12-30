@@ -325,9 +325,12 @@ _UNSET = object()
 class SearchLineEdit(QLineEdit):
     """Search field with reliably centered leading and clear icons."""
 
+    clearRequested = Signal()
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setClearButtonEnabled(False)
+        self.setMaxLength(200)
         self.setTextMargins(32, 0, 32, 0)
         self._leading_icon = QLabel(self)
         self._leading_icon.setPixmap(theme.icon("search", None, 15).pixmap(15, 15))
@@ -342,9 +345,10 @@ class SearchLineEdit(QLineEdit):
         self._clear_btn.setIconSize(QSize(12, 12))
         self._clear_btn.setFixedSize(20, 20)
         self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._clear_btn.setToolTip("Clear search")
         self._clear_btn.setAccessibleName("Clear search")
-        self._clear_btn.clicked.connect(self.clear)
+        self._clear_btn.clicked.connect(self.clearRequested.emit)
         self._clear_btn.hide()
         self.textChanged.connect(self._sync_clear_button)
         self._place_icons()
@@ -462,8 +466,12 @@ class MainWindow(QMainWindow):
         self._clip_timer: QTimer | None = None
         self._clips_watcher: QFileSystemWatcher | None = None
         self._clips_change_timer: QTimer | None = None
-        self._tile_size = (224, 126)
-        self._view_mode = "grid"
+        self._view_mode = (
+            "compact"
+            if str(self.cfg.get("gallery_view_mode") or "grid") == "compact"
+            else "grid"
+        )
+        self._tile_size = (176, 99) if self._view_mode == "compact" else (224, 126)
         self._theme_watcher: QFileSystemWatcher | None = None
         self._theme_reload_timer = QTimer(self)
         self._theme_reload_timer.setSingleShot(True)
@@ -758,7 +766,10 @@ class MainWindow(QMainWindow):
         self._search_edit.setObjectName("searchEdit")
         self._search_edit.setPlaceholderText("Search clips")
         self._search_edit.setText(self._gallery_search)
+        self._search_edit._sync_clear_button(self._gallery_search)
         self._search_edit.textChanged.connect(self._on_search_changed)
+        self._search_edit.returnPressed.connect(self._apply_search_now)
+        self._search_edit.clearRequested.connect(self._clear_search)
         self._search_debounce_timer = QTimer(self)
         self._search_debounce_timer.setSingleShot(True)
         self._search_debounce_timer.setInterval(320)
@@ -798,6 +809,10 @@ class MainWindow(QMainWindow):
         self._view_mode_combo.currentIndexChanged.connect(
             self._on_view_mode_changed
         )
+        view_index = self._view_mode_combo.findData(self._view_mode)
+        self._view_mode_combo.blockSignals(True)
+        self._view_mode_combo.setCurrentIndex(view_index if view_index >= 0 else 0)
+        self._view_mode_combo.blockSignals(False)
         fb.addWidget(self._view_mode_combo)
         main_col.addWidget(filter_bar)
 
@@ -1436,6 +1451,27 @@ class MainWindow(QMainWindow):
         self._persist_gallery_state()
         self._refresh_clips(force=True)
 
+    def _apply_search_now(self) -> None:
+        if hasattr(self, "_search_debounce_timer"):
+            self._search_debounce_timer.stop()
+        self._gallery_search = self._search_edit.text()[:200]
+        self._apply_search_change()
+
+    def _set_search_text_silently(self, text: str) -> None:
+        self._search_edit.blockSignals(True)
+        self._search_edit.setText(text)
+        self._search_edit.blockSignals(False)
+        self._search_edit._sync_clear_button(text)
+
+    def _clear_search(self) -> None:
+        if hasattr(self, "_search_debounce_timer"):
+            self._search_debounce_timer.stop()
+        self._set_search_text_silently("")
+        self._gallery_search = ""
+        self._persist_gallery_state()
+        self._refresh_clips(force=True)
+        self._search_edit.setFocus()
+
     def _on_sort_changed(self, _index: int = 0) -> None:
         value = self._sort_combo.currentData()
         self._gallery_sort = str(value) if value else "newest"
@@ -1451,6 +1487,7 @@ class MainWindow(QMainWindow):
         updated["gallery_search"] = self._gallery_search[:200]
         updated["gallery_sort"] = self._gallery_sort
         updated["gallery_filter"] = self._gallery_filter
+        updated["gallery_view_mode"] = self._view_mode
         try:
             self.cfg = config.save_config(updated, self.cfg_path)
         except OSError as exc:
@@ -2549,15 +2586,27 @@ class MainWindow(QMainWindow):
         self._gallery_search = str(latest.get("gallery_search") or "")
         self._gallery_sort = str(latest.get("gallery_sort") or "newest")
         self._gallery_filter = latest["gallery_filter"]
+        self._view_mode = (
+            "compact"
+            if str(latest.get("gallery_view_mode") or "grid") == "compact"
+            else "grid"
+        )
+        self._tile_size = (
+            (176, 99) if self._view_mode == "compact" else (224, 126)
+        )
         if hasattr(self, "_search_debounce_timer"):
             self._search_debounce_timer.stop()
-        self._search_edit.blockSignals(True)
-        self._search_edit.setText(self._gallery_search)
-        self._search_edit.blockSignals(False)
+        self._set_search_text_silently(self._gallery_search)
         sort_index = self._sort_combo.findData(self._gallery_sort)
         self._sort_combo.blockSignals(True)
         self._sort_combo.setCurrentIndex(sort_index if sort_index >= 0 else 0)
         self._sort_combo.blockSignals(False)
+        view_index = self._view_mode_combo.findData(self._view_mode)
+        self._view_mode_combo.blockSignals(True)
+        self._view_mode_combo.setCurrentIndex(view_index if view_index >= 0 else 0)
+        self._view_mode_combo.blockSignals(False)
+        if hasattr(self, "_clip_list"):
+            self._clip_list.set_tile_size(self._tile_size)
         new_clips_dir = config.resolved_clips_dir(latest)
         if new_clips_dir != self.clips_dir:
             self.clips_dir = new_clips_dir
@@ -3832,11 +3881,23 @@ class MainWindow(QMainWindow):
         self._gallery_search = str(self.cfg.get("gallery_search") or "")
         self._gallery_sort = str(self.cfg.get("gallery_sort") or "newest")
         self._gallery_filter = self.cfg["gallery_filter"]
+        self._view_mode = (
+            "compact"
+            if str(self.cfg.get("gallery_view_mode") or "grid") == "compact"
+            else "grid"
+        )
+        self._tile_size = (
+            (176, 99) if self._view_mode == "compact" else (224, 126)
+        )
         if hasattr(self, "_search_debounce_timer"):
             self._search_debounce_timer.stop()
-        self._search_edit.blockSignals(True)
-        self._search_edit.setText(self._gallery_search)
-        self._search_edit.blockSignals(False)
+        self._set_search_text_silently(self._gallery_search)
+        view_index = self._view_mode_combo.findData(self._view_mode)
+        self._view_mode_combo.blockSignals(True)
+        self._view_mode_combo.setCurrentIndex(view_index if view_index >= 0 else 0)
+        self._view_mode_combo.blockSignals(False)
+        if hasattr(self, "_clip_list"):
+            self._clip_list.set_tile_size(self._tile_size)
         sort_index = self._sort_combo.findData(self._gallery_sort)
         self._sort_combo.blockSignals(True)
         self._sort_combo.setCurrentIndex(sort_index if sort_index >= 0 else 0)
@@ -3897,10 +3958,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ hotkey
     def _on_view_mode_changed(self, index: int = 0) -> None:
         value = self._view_mode_combo.itemData(index) if hasattr(self, "_view_mode_combo") else "grid"
-        self._view_mode = str(value or "grid")
+        self._view_mode = "compact" if str(value or "grid") == "compact" else "grid"
         self._tile_size = (176, 99) if self._view_mode == "compact" else (224, 126)
         if hasattr(self, "_clip_list"):
             self._clip_list.set_tile_size(self._tile_size)
+        if hasattr(self, "_search_debounce_timer"):
+            self._persist_gallery_state()
 
     def _on_game_filter_changed(self, _index: int = 0) -> None:
         value = self._game_filter_combo.currentData()
@@ -4021,9 +4084,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Copied {len(clips)} clip {noun}", 2200)
 
     def _handle_escape(self) -> None:
-        if self._search_edit.text().strip():
-            self._search_edit.setText("")
-            self._on_search_changed("")
+        if self._search_edit.text():
+            self._clear_search()
             return
         if self._selected_clips():
             self._clear_selection()
@@ -4035,8 +4097,7 @@ class MainWindow(QMainWindow):
 
     def _clear_empty_filter(self) -> None:
         if self._gallery_search.strip() or self._search_edit.text().strip():
-            self._search_edit.setText("")
-            self._on_search_changed("")
+            self._clear_search()
         else:
             idx = self._combo_index_for_data(config.GALLERY_FILTER_ALL)
             if idx >= 0:

@@ -128,10 +128,15 @@ class MessageDialogTests(unittest.TestCase):
             )
 
     def test_dialog_widgets_construct_and_accept_programmatically(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
         alert = message_dialogs._AlertDialog(
-            None, "Title", "Message", show_cancel=True
+            None, "Delete clip", "Move to Trash?", show_cancel=True, confirm_text="Delete"
         )
         self.assertEqual(alert.objectName(), "alertDialog")
+        buttons = {button.text(): button for button in alert.findChildren(QPushButton)}
+        self.assertTrue(buttons["Cancel"].isDefault())
+        self.assertFalse(buttons["Delete"].isDefault())
         alert.accept()
         input_dialog = message_dialogs._InputDialog(
             None, "Title", "Label", initial_text="hello"

@@ -451,6 +451,7 @@ DEFAULTS: dict[str, Any] = {
     "gallery_search": "",
     "gallery_sort": "newest",
     "gallery_filter": GALLERY_FILTER_ALL,
+    "gallery_view_mode": "grid",
     "retention_days": 0,
     "max_clips": 0,
     "min_free_space_gb": 1,
@@ -690,6 +691,13 @@ def normalize_config(raw: Any) -> dict[str, Any]:
         ):
             filter_value = GALLERY_FILTER_ALL
     cfg["gallery_filter"] = filter_value
+
+    view_mode = raw.get("gallery_view_mode")
+    cfg["gallery_view_mode"] = (
+        "compact"
+        if isinstance(view_mode, str) and view_mode.strip().lower() == "compact"
+        else "grid"
+    )
 
     cfg["player_hotkeys_enabled"] = _as_bool(
         raw.get("player_hotkeys_enabled"), cfg["player_hotkeys_enabled"]
