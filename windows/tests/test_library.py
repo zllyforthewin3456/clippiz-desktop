@@ -164,6 +164,13 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(library.format_size(1024), "1.0 KB")
         self.assertEqual(library.format_size(5 * 1024 * 1024), "5.0 MB")
         self.assertTrue(library.format_date(1_700_000_000))
+        self.assertEqual(library.format_fps(25.0), "25")
+        self.assertEqual(library.format_fps(29.97), "29.97")
+        self.assertEqual(library.format_fps(None), "")
+        self.assertEqual(library.format_fps(float("nan")), "")
+        self.assertEqual(library.parse_frame_rate("30000/1001"), 30000 / 1001)
+        self.assertIsNone(library.parse_frame_rate("0/0"))
+        self.assertIsNone(library.parse_frame_rate("not-a-rate"))
 
     def test_signature_changes_when_clip_added(self) -> None:
         first = library.clips_signature(self.clips)

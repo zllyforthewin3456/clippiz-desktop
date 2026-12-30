@@ -229,12 +229,31 @@ class WindowsThemeTests(unittest.TestCase):
             "check-square",
             "keyboard",
             "download",
+            "grid",
+            "clock",
+            "video",
+            "game",
+            "flag",
+            "bookmark",
+            "music",
         )
         for name in names:
             with self.subTest(icon=name):
                 icon = theme.icon(name, "#ffffff", 18)
                 self.assertFalse(icon.isNull())
-                self.assertFalse(icon.pixmap(QSize(18, 18)).isNull())
+                pixmap = icon.pixmap(QSize(18, 18))
+                self.assertFalse(pixmap.isNull())
+                image = pixmap.toImage()
+                points = [
+                    (x, y)
+                    for y in range(image.height())
+                    for x in range(image.width())
+                    if image.pixelColor(x, y).alpha() > 0
+                ]
+                self.assertTrue(points, f"{name} drew no visible pixels")
+                width = max(x for x, _ in points) - min(x for x, _ in points) + 1
+                height = max(y for _, y in points) - min(y for _, y in points) + 1
+                self.assertGreaterEqual(max(width, height), image.width() // 2)
         unknown = theme.icon("not-an-icon-name", None, 16)
         self.assertFalse(unknown.isNull())
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QIcon, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -373,6 +373,23 @@ class ClipItem:
         return getattr(self, "_icon", QIcon())
 
 
+class _ThumbGradient(QWidget):
+    """Bottom scrim behind badges, matching the Linux card overlay."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        gradient = QLinearGradient(0, 0, 0, self.height())
+        gradient.setColorAt(0.0, QColor(8, 11, 16, 0))
+        gradient.setColorAt(0.55, QColor(8, 11, 16, 130))
+        gradient.setColorAt(1.0, QColor(8, 11, 16, 224))
+        painter.fillRect(self.rect(), gradient)
+        painter.end()
+
+
 class ClipCard(QFrame):
     def __init__(self, grid: "ClipGrid", item: ClipItem, tile_w: int, tile_h: int) -> None:
         super().__init__(grid.content)
@@ -412,6 +429,7 @@ class ClipCard(QFrame):
         self._thumb.clicked.connect(lambda: self.grid._play(self.item))
         self._thumb.dragStarted.connect(self._start_drag)
         self._thumb_layout.addWidget(self._thumb)
+        self._thumb_gradient = _ThumbGradient(self._thumb_frame)
 
         # Overlay badges/selection are absolutely positioned inside the thumb.
         self._new_badge = QLabel("NEW", self._thumb_frame)
@@ -421,6 +439,7 @@ class ClipCard(QFrame):
         self._new_badge.setVisible(recent)
 
         self._select = QCheckBox(self._thumb_frame)
+        self._select.setObjectName("clipSelect")
         self._select.setToolTip("Select clip for batch move/delete")
         self._select.setChecked(item.selected)
         self._select.toggled.connect(self._selection_toggled)
@@ -434,17 +453,25 @@ class ClipCard(QFrame):
                 self.grid.category_meta(), self.clip.category
             )
             accent = library.category_color_hex(color_key)
+            badge_color = theme._blend(accent, "#f0f4f9", 0.65)
             self._category_badge.setStyleSheet(
-                f"color: {accent}; border-color: {theme._rgba(accent, 0.50)};"
+                f"color: {badge_color}; border-color: {theme._rgba(theme._blend(accent, '#f0f4f9', 0.52), 0.55)};"
             )
             self._category_badge.setMaximumWidth(max(80, self.tile_w - 100))
 
         self._badge = QLabel("", self._thumb_frame)
         self._badge.setObjectName("clipBadge")
         self._badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        badge_parts = []
         duration_text = library.format_duration(self.clip.duration)
         if duration_text and duration_text != "--:--":
-            self._badge.setText(duration_text)
+            badge_parts.append(duration_text)
+        if self.clip.fps:
+            fps_text = library.format_fps(self.clip.fps)
+            if fps_text:
+                badge_parts.append(f"{fps_text} fps")
+        if badge_parts:
+            self._badge.setText(" · ".join(badge_parts))
         else:
             self._badge.setVisible(False)
 
@@ -466,6 +493,7 @@ class ClipCard(QFrame):
         self._favorite.setIcon(theme.icon("star-filled" if item.favorite else "star", None, 15))
         self._favorite.setToolTip("Remove from favorites" if item.favorite else "Add to favorites")
         self._favorite.clicked.connect(self._favorite_clicked)
+        self._favorite.setVisible(item.favorite)
         body.addWidget(self._favorite, 0, Qt.AlignmentFlag.AlignVCenter)
         self._menu = QPushButton(self._body)
         self._menu.setObjectName("cardMenu")
@@ -473,6 +501,7 @@ class ClipCard(QFrame):
         self._menu.setIconSize(QSize(15, 15))
         self._menu.setToolTip("Clip actions")
         self._menu.clicked.connect(self._menu_clicked)
+        self._menu.setVisible(False)
         body.addWidget(self._menu, 0, Qt.AlignmentFlag.AlignVCenter)
         self._root.addWidget(self._body)
 
@@ -525,18 +554,27 @@ class ClipCard(QFrame):
         if callable(starter):
             starter(self.item)
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._layout_overlays()
+        self._update_elided_text()
+
     def _layout_overlays(self) -> None:
         w, h = self._thumb_frame.width(), self._thumb_frame.height()
+        if hasattr(self, "_thumb_gradient"):
+            gradient_h = min(h, max(36, int(h * 0.48)))
+            self._thumb_gradient.setGeometry(0, h - gradient_h, w, gradient_h)
         self._new_badge.adjustSize()
         self._new_badge.move(8, 8)
         self._select.move(max(4, w - self._select.width() - 8), 6)
         for badge, right in ((self._badge, True), (self._category_badge, False)):
-            if not badge.isVisible():
+            if badge.isHidden():
                 continue
             badge.adjustSize()
             y = max(4, h - badge.height() - 8)
             x = (w - badge.width() - 8) if right else 8
-            if right and self._category_badge.isVisible() and self._badge.isVisible():
+            if right and not self._category_badge.isHidden() and not self._badge.isHidden():
+                self._category_badge.adjustSize()
                 self._category_badge.move(8, y)
                 x = max(8 + self._category_badge.width() + 4, x)
             badge.move(max(4, x), y)
@@ -591,6 +629,8 @@ class ClipCard(QFrame):
         self._favorite.setToolTip(
             "Remove from favorites" if self.item.favorite else "Add to favorites"
         )
+        self._favorite.setVisible(bool(self.item.favorite or self.underMouse()))
+        self._update_elided_text()
 
     def _favorite_clicked(self, *_args) -> None:
         self.grid._toggle_favorite(self.item)
@@ -607,11 +647,15 @@ class ClipCard(QFrame):
     def enterEvent(self, event) -> None:  # noqa: N802
         self._date.setVisible(False)
         self._quick.setVisible(True)
+        self._favorite.setVisible(True)
+        self._menu.setVisible(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._date.setVisible(True)
         self._quick.setVisible(False)
+        self._favorite.setVisible(self.item.favorite)
+        self._menu.setVisible(False)
         super().leaveEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
@@ -984,13 +1028,13 @@ class ClipGrid(QScrollArea):
             header_layout.setSpacing(7)
             if category:
                 color_key, icon_key = category_style_fn(category_meta, category)
-                accent = category_accent_fn(color_key)
-                glyph = category_icon_fn(icon_key)
             else:
-                accent = theme.category_accent("gray")
-                glyph = "▸"
-            icon_label = QLabel(glyph, header)
-            icon_label.setStyleSheet(f"color: {accent}; font-size: 10pt; font-weight: 700;")
+                color_key, icon_key = "gray", "folder"
+            icon_label = QLabel(header)
+            icon_label.setPixmap(
+                theme.category_swatch_icon(color_key, icon_key).pixmap(16, 16)
+            )
+            icon_label.setFixedSize(16, 16)
             icon_label.setAttribute(
                 Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
             )

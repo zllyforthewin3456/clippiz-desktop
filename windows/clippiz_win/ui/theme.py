@@ -484,6 +484,28 @@ QPushButton#iconButton, QToolButton#iconButton {
 QPushButton#iconButton:hover, QToolButton#iconButton:hover {
     background-color: $surface_hover;
 }
+QPushButton#statCardButton {
+    min-height: 64px;
+    max-height: 64px;
+    padding: 0px;
+    border: 1px solid $hairline;
+    border-radius: 8px;
+    background-color: $surface_alt;
+    text-align: left;
+}
+QPushButton#statCardButton:hover { background-color: $surface_hover; }
+QCheckBox#clipSelect { spacing: 0px; }
+QCheckBox#clipSelect::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid rgba(240, 244, 249, 0.62);
+    border-radius: 4px;
+    background-color: rgba(8, 11, 16, 0.52);
+}
+QCheckBox#clipSelect::indicator:checked {
+    background-color: $accent;
+    border-color: $accent_bright;
+}
 QPushButton#primaryButton, QPushButton#saveClipButton, QPushButton#playPill,
 QPushButton#playerPrimary, QDialogButtonBox QPushButton#primaryButton {
     background-color: $accent;
@@ -625,13 +647,10 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color: $muted; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox::down-arrow {
-    image: none;
-    width: 6px;
-    height: 6px;
-    border-right: 1.5px solid $muted;
-    border-bottom: 1.5px solid $muted;
-    margin-right: 6px;
-    margin-top: 2px;
+    image: url("$chevron");
+    width: 12px;
+    height: 12px;
+    margin-right: 4px;
 }
 QComboBox QAbstractItemView {
     background-color: $surface_alt;
@@ -770,6 +789,7 @@ def _render_stylesheet(palette: dict) -> str:
         "video_ink": "#f0f4f9",
         "video_scrim": _rgba("#080b10", 0.88),
         "video_border": _rgba("#f0f4f9", 0.18),
+        "chevron": (paths.assets_dir() / "chevron-down.png").as_posix(),
     }
     return Template(_STYLE_TEMPLATE).substitute(mapping)
 
@@ -806,9 +826,16 @@ def _load_icon_pixmap(path: Path, size: int) -> QPixmap:
     return pixmap
 
 
+def _default_logo_path() -> Path:
+    """Prefer the rendered PNG so frozen builds never depend on an SVG plugin."""
+    assets = paths.assets_dir()
+    png = assets / "clippiz.png"
+    return png if png.is_file() else assets / "clippiz.svg"
+
+
 def logo_pixmap(size: int = 28) -> QPixmap:
     custom = _custom_icon_path()
-    source = custom if custom is not None else paths.assets_dir() / "clippiz.svg"
+    source = custom if custom is not None else _default_logo_path()
     pixmap = QPixmap(str(source))
     if pixmap.isNull():
         pixmap = app_icon().pixmap(size, size)
@@ -846,9 +873,15 @@ def app_icon() -> QIcon:
         icon = QIcon(str(custom))
         if not icon.isNull():
             return icon
-    icon = QIcon(str(paths.assets_dir() / "clippiz.svg"))
+    icon = QIcon(str(_default_logo_path()))
     if not icon.isNull():
         return icon
+    # One more direct PNG attempt for bundled copies missing the SVG asset.
+    png = paths.assets_dir() / "clippiz.png"
+    if png.is_file():
+        icon = QIcon(str(png))
+        if not icon.isNull():
+            return icon
     palette = active_theme()
     pixmap = QPixmap(64, 64)
     pixmap.fill(QColor(str(palette.get("surface_alt") or "#1c2430")))
@@ -894,22 +927,14 @@ def category_glyph(icon_key: str) -> str:
 
 
 def category_swatch_icon(color_key: str, icon_key: str = "folder") -> QIcon:
+    """Return a colored category icon matching the Linux symbolic icons."""
     hex_color = category_accent(color_key)
-    pixmap = QPixmap(36, 36)
-    pixmap.setDevicePixelRatio(2.0)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(hex_color))
-    painter.drawEllipse(QRectF(2, 2, 14, 14))
-    painter.setPen(QColor("#ffffff"))
-    font = QFont("Segoe UI", 7)
-    font.setBold(True)
-    painter.setFont(font)
-    painter.drawText(QRectF(2, 1, 14, 15), Qt.AlignmentFlag.AlignCenter, category_glyph(icon_key))
-    painter.end()
-    return QIcon(pixmap)
+    name = {
+        "star": "star-filled",
+        "favorite": "star-filled",
+        "important": "details",
+    }.get(str(icon_key or ""), str(icon_key or "folder"))
+    return icon(name, hex_color, 16)
 
 
 # --------------------------------------------------------------- app styling
@@ -1007,7 +1032,6 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.scale(2.0, 2.0)
     pen = QPen(ink, max(1.4, size * 0.10))
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -1048,6 +1072,33 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     if name == "refresh":
         p.drawArc(QRectF(0.16 * s, 0.16 * s, 0.68 * s, 0.68 * s), 35 * 16, 290 * 16)
         poly([(0.70, 0.16), (0.84, 0.34), (0.62, 0.38)])
+    elif name == "grid":
+        for x, y in ((0.16, 0.16), (0.56, 0.16), (0.16, 0.56), (0.56, 0.56)):
+            rect(x, y, 0.28, 0.28, 0.05, fill=True)
+    elif name == "clock":
+        p.drawEllipse(QRectF(0.14 * s, 0.14 * s, 0.72 * s, 0.72 * s))
+        poly([(0.50, 0.28), (0.50, 0.52), (0.66, 0.62)])
+    elif name == "video":
+        rect(0.10, 0.28, 0.56, 0.48, 0.10)
+        poly([(0.68, 0.44), (0.90, 0.28), (0.90, 0.72), (0.68, 0.56)], close=True)
+    elif name == "game":
+        rect(0.08, 0.34, 0.84, 0.38, 0.18)
+        line(0.28, 0.45, 0.28, 0.61); line(0.20, 0.53, 0.36, 0.53)
+        p.save(); p.setPen(Qt.PenStyle.NoPen); p.setBrush(ink)
+        p.drawEllipse(QPointF(0.66 * s, 0.47 * s), 0.045 * s, 0.045 * s)
+        p.drawEllipse(QPointF(0.76 * s, 0.57 * s), 0.045 * s, 0.045 * s)
+        p.restore()
+    elif name == "flag":
+        line(0.22, 0.14, 0.22, 0.88)
+        poly([(0.24, 0.18), (0.78, 0.18), (0.66, 0.38), (0.78, 0.58), (0.24, 0.58)], close=True)
+    elif name == "bookmark":
+        poly([(0.24, 0.14), (0.76, 0.14), (0.76, 0.88), (0.50, 0.68), (0.24, 0.88)], close=True)
+    elif name == "music":
+        poly([(0.38, 0.64), (0.38, 0.22), (0.78, 0.14), (0.78, 0.58)])
+        p.save(); p.setPen(Qt.PenStyle.NoPen); p.setBrush(ink)
+        p.drawEllipse(QPointF(0.30 * s, 0.68 * s), 0.095 * s, 0.075 * s)
+        p.drawEllipse(QPointF(0.70 * s, 0.62 * s), 0.095 * s, 0.075 * s)
+        p.restore()
     elif name == "folder":
         poly([(0.08, 0.28), (0.38, 0.28), (0.47, 0.38), (0.92, 0.38), (0.92, 0.82), (0.08, 0.82)], close=True)
     elif name == "settings":

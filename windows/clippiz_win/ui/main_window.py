@@ -130,6 +130,7 @@ class _ThumbnailSignals(QObject):
 class _ThumbnailLoader(QRunnable):
     def __init__(self, clip_path: Path, thumbs_dir: Path) -> None:
         super().__init__()
+        self.setAutoDelete(False)
         self.clip_path = Path(clip_path)
         self.thumbs_dir = Path(thumbs_dir)
         self.signals = _ThumbnailSignals()
@@ -547,6 +548,7 @@ class MainWindow(QMainWindow):
         rbl.addWidget(section_divider())
         self._stat_clip_box = QPushButton(rail_body)
         self._stat_clip_box.setObjectName("statCardButton")
+        self._stat_clip_box.setFixedHeight(64)
         self._stat_clip_box.setCursor(Qt.CursorShape.PointingHandCursor)
         self._stat_clip_box.setToolTip("Play the latest saved clip")
         self._stat_clip_box.clicked.connect(self._play_latest_clip)
@@ -1169,10 +1171,10 @@ class MainWindow(QMainWindow):
         self._category_combo.blockSignals(True)
         self._category_combo.clear()
         self._category_combo.addItem(
-            theme.category_swatch_icon("blue", "video"), "All clips", config.GALLERY_FILTER_ALL
+            theme.category_swatch_icon("blue", "grid"), "All clips", config.GALLERY_FILTER_ALL
         )
         self._category_combo.addItem(
-            theme.category_swatch_icon("teal", "record"), "Recent 7d", config.GALLERY_FILTER_RECENT
+            theme.category_swatch_icon("teal", "clock"), "Recent 7d", config.GALLERY_FILTER_RECENT
         )
         self._category_combo.addItem(
             theme.category_swatch_icon("gray", "folder"), "Uncategorized", ""
@@ -1182,10 +1184,9 @@ class MainWindow(QMainWindow):
         )
         for name in category_names:
             color_key, icon_key = library.category_style(self._category_meta, name)
-            glyph = library.category_icon_glyph(icon_key)
             self._category_combo.addItem(
                 theme.category_swatch_icon(color_key, icon_key),
-                f"● {glyph} {name}".strip(),
+                f"● {name}",
                 name,
             )
         index = self._combo_index_for_data(desired)
@@ -1698,10 +1699,13 @@ class MainWindow(QMainWindow):
             return
         self._thumb_pending.add(key)
         loader = _ThumbnailLoader(clip.path, self.thumbs_dir)
-        loader.signals.ready.connect(self._on_thumbnail_ready)
+        loader.signals.ready.connect(
+            self._on_thumbnail_ready, Qt.ConnectionType.QueuedConnection
+        )
         self._thumb_loaders.append(loader)
         self._pool.start(loader)
 
+    @Slot(str, str)
     def _on_thumbnail_ready(self, path: str, thumb_path: str) -> None:
         self._thumb_pending.discard(path)
         # Drop completed QRunnable wrappers so long sessions do not retain one

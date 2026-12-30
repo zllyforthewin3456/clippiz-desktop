@@ -59,6 +59,7 @@ _RESERVED_WINDOWS_NAMES = {
 }
 
 _metadata_cache: dict[tuple[str, int, int], Optional[float]] = {}
+_fps_cache: dict[tuple[str, int, int], Optional[float]] = {}
 
 
 def _require_categories():
@@ -203,6 +204,7 @@ class Clip:
     size: int
     mtime: float
     duration: Optional[float] = None
+    fps: Optional[float] = None
 
     @property
     def name(self) -> str:
@@ -419,6 +421,37 @@ def format_duration(seconds: Optional[float]) -> str:
     return f"{minutes}:{secs:02d}"
 
 
+def parse_frame_rate(value) -> Optional[float]:
+    """Parse an ffprobe frame rate, including ratios like 30000/1001."""
+    try:
+        if isinstance(value, str) and "/" in value:
+            numerator, denominator = value.split("/", 1)
+            rate = float(numerator) / float(denominator)
+        else:
+            rate = float(value)
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    if not math.isfinite(rate) or rate <= 0:
+        return None
+    return rate
+
+
+def format_fps(fps: Optional[float]) -> str:
+    """Match Linux's compact fps label."""
+    if fps is None:
+        return ""
+    try:
+        value = float(fps)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    if not math.isfinite(value) or value <= 0:
+        return ""
+    rounded = round(value)
+    if abs(value - rounded) < 0.02:
+        return str(int(rounded))
+    return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
 def format_iso_date(timestamp: float) -> str:
     try:
         return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
@@ -568,6 +601,47 @@ def _duration_for(path: Path, stat: os.stat_result) -> Optional[float]:
     return duration
 
 
+def _fps_for(path: Path, stat: os.stat_result) -> Optional[float]:
+    key = (str(path), int(stat.st_mtime_ns), int(stat.st_size))
+    if key in _fps_cache:
+        return _fps_cache[key]
+    fps = probe_fps(path)
+    _fps_cache[key] = fps
+    return fps
+
+
+def probe_fps(path: Path) -> Optional[float]:
+    ffmpeg_exe = winutil.find_ffmpeg_executable()
+    ffprobe_path = winutil.find_sibling_tool(ffmpeg_exe, "ffprobe")
+    if ffprobe_path is None:
+        return None
+    try:
+        result = winutil.run_hidden(
+            [
+                str(ffprobe_path),
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=avg_frame_rate,r_frame_rate",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            timeout=6.0,
+        )
+    except Exception:
+        return None
+    if result.returncode != 0:
+        return None
+    for line in (result.stdout or "").splitlines():
+        rate = parse_frame_rate(line.strip())
+        if rate is not None:
+            return rate
+    return None
+
+
 def probe_duration(path: Path) -> Optional[float]:
     ffmpeg_exe = winutil.find_ffmpeg_executable()
     ffprobe_path = winutil.find_sibling_tool(ffmpeg_exe, "ffprobe")
@@ -651,6 +725,11 @@ def scan_clips(
             if st.st_size <= 0:
                 continue
             duration = _duration_for(entry, st) if include_metadata else None
+            fps = (
+                _fps_for(entry, st)
+                if include_metadata and duration is not None
+                else None
+            )
             clips.append(
                 Clip(
                     path=entry,
@@ -658,6 +737,7 @@ def scan_clips(
                     size=int(st.st_size),
                     mtime=float(st.st_mtime),
                     duration=duration,
+                    fps=fps,
                 )
             )
     clips.sort(key=lambda c: (-c.mtime, str(c.path).casefold()))
@@ -720,6 +800,13 @@ def forget_clip_metadata(clip_path: Path) -> None:
     ]
     for key in stale:
         _metadata_cache.pop(key, None)
+    stale_fps = [
+        key
+        for key in _fps_cache
+        if key[0] in (path_key, resolved_key)
+    ]
+    for key in stale_fps:
+        _fps_cache.pop(key, None)
 
 
 def invalidate_clip_cache(clip_path: Path, thumbs_dir: Optional[Path] = None) -> None:
@@ -858,3 +945,4 @@ def format_date(timestamp: float) -> str:
 
 def clear_metadata_cache() -> None:
     _metadata_cache.clear()
+    _fps_cache.clear()
