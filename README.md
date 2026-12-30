@@ -10,8 +10,8 @@ Pick the branch for your system:
 | Platform | Branch | Covers | Install entry point |
 | --- | --- | --- | --- |
 | **Windows 10/11 x64** | [`windows`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/windows) | Native Windows app with built-in FFmpeg capture | PowerShell one-liner, `ClippizInstaller.exe`, portable `Clippiz.exe` |
-| **Arch Linux + niri** | [`arch-niri`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/arch-niri) | Arch Linux on Wayland/X11 with automatic niri hotkey and Dynamic Cast Target capture | Portable `.run` installer, `.tar.gz`, or AUR package |
-| **Other Linux desktops** | [`linux-desktops`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/linux-desktops) | GNOME, KDE Plasma, Hyprland, Sway, and X11 capture/setup guides | Portable `.run` installer, `.tar.gz`, or AUR package |
+| **Arch Linux + niri** | [`arch-niri`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/arch-niri) | niri on Wayland with automatic hotkey setup and Dynamic Cast Target capture | Portable `.run` installer, `.tar.gz`, or Arch package recipe |
+| **Other Arch Linux desktops** | [`linux-desktops`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/linux-desktops) | GNOME, KDE Plasma, Hyprland, Sway, and X11 capture/setup guides | Portable `.run` installer, `.tar.gz`, or Arch package recipe |
 
 ## Windows
 
@@ -25,6 +25,8 @@ Prefer clicking? Download and run
 [`ClippizInstaller.exe`](https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/ClippizInstaller.exe)
 or use the portable
 [`Clippiz.exe`](https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/Clippiz.exe).
+The v0.1.1 portable download needs FFmpeg available on your system; the
+installer sets it up for you.
 
 Source and full Windows setup, installer options, built-in capture settings,
 and build instructions:
