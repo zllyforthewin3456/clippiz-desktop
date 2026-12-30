@@ -43,8 +43,10 @@ builds the shared Arch downloads from `linux-desktops` and the Windows
 downloads from `windows`. Both installers are attached to the same release
 so the latest-download links work on both platforms.
 
-After updating the version and testing the platform branches, tag a current
-checkout of the landing branch `main` with the new version:
+After updating the version and testing the platform branches, update
+`LINUX_SOURCE_SHA` and `WINDOWS_SOURCE_SHA` in the `main` release workflow
+to the full commit IDs of the tested sources. Tag that `main` commit with
+the new version:
 
 ```bash
 git switch main
