@@ -271,7 +271,7 @@ class ElidedLabel(QLabel):
         self.full_text = str(text)
         self._elide_mode = mode
         self.setToolTip(self.full_text)
-        self.setText(self.full_text)
+        super().setText(self.full_text)
 
     def setText(self, text: str) -> None:  # noqa: N802 (Qt API)
         self.full_text = str(text)
@@ -280,7 +280,7 @@ class ElidedLabel(QLabel):
 
     def _apply_elide(self) -> None:
         width = self.width()
-        if width <= 0:
+        if width <= 0 or not self.isVisible():
             super().setText(self.full_text)
             return
         super().setText(

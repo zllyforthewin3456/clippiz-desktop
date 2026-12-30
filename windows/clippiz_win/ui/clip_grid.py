@@ -616,6 +616,9 @@ class ClipCard(QFrame):
                     text_w -= excess
                 if self._category_badge.width() > max_cat_w:
                     self._category_badge.setMaximumWidth(max_cat_w)
+                    self._category_badge.resize(
+                        max_cat_w, self._category_badge.height()
+                    )
             self._category_badge.move(8, max(4, h - self._category_badge.height() - 8))
         if not self._badge.isHidden():
             y = max(4, h - self._badge.height() - 8)
