@@ -30,20 +30,21 @@ one-command helper:
 curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
 ```
 
-To inspect the installer first:
+To review the helper before running it:
 
 ```bash
 curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh \
-  | bash -s -- -- --no-kms-permission
+  -o install.sh
+# Review install.sh, then run it.
+bash install.sh --no-kms-permission
 ```
 
-Or download the release files manually (replace `0.1.1` with the current
-version if needed):
+Or download the installer and its matching checksum:
 
 ```bash
 gh release download --repo zllyforthewin3456/clippiz-desktop \
-  --pattern 'clippiz-*.run' --pattern 'SHA256SUMS'
-sha256sum -c SHA256SUMS
+  --pattern 'clippiz-*.run' --pattern 'clippiz-*.run.sha256'
+sha256sum -c clippiz-*.run.sha256
 chmod +x clippiz-*-archlinux-x86_64.run
 ./clippiz-*-archlinux-x86_64.run --no-kms-permission
 ```
@@ -60,9 +61,9 @@ cd Clippiz-Linux-Desktops
 ./clippiz
 ```
 
-Install `python-gobject`, `gtk4`, `libadwaita`, `ffmpeg`, and the
-`xdg-desktop-portal` ScreenCast backend for your desktop. The vendored
-`gpu-screen-recorder` is already included in `vendor/`.
+Install `python-gobject`, `gtk4`, `libadwaita`, and `ffmpeg`. On Wayland,
+also install `xdg-desktop-portal` and the ScreenCast backend for your
+desktop. The vendored `gpu-screen-recorder` is already included in `vendor/`.
 
 | Desktop | Capture setup | Global save shortcut |
 | --- | --- | --- |
