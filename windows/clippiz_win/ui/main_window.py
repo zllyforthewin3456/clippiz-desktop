@@ -142,6 +142,7 @@ class _ThumbnailLoader(QRunnable):
                 thumb = str(result)
         except Exception:
             thumb = ""
+        print(f"CLIPPIZ_DEBUG thumbnail done {self.clip_path}", flush=True)
         self.signals.ready.emit(str(self.clip_path), thumb)
 
 
@@ -290,6 +291,7 @@ class _ImportJob(QRunnable):
         self.signals = _ImportSignals()
 
     def run(self) -> None:
+        print(f"CLIPPIZ_DEBUG import run {self.sources}", flush=True)
         imported = 0
         errors = []
         for source in self.sources:
@@ -299,7 +301,11 @@ class _ImportJob(QRunnable):
                 errors.append(f"{source.name}: {type(exc).__name__}: {exc}")
             else:
                 imported += 1
-        self.signals.finished.emit(self, imported, errors)
+        try:
+            self.signals.finished.emit(self, imported, errors)
+        except Exception as exc:
+            print(f"CLIPPIZ_DEBUG import emit error {exc!r}", flush=True)
+        print(f"CLIPPIZ_DEBUG import emitted {imported} {errors}", flush=True)
 
 
 _UNSET = object()
@@ -3956,6 +3962,7 @@ class MainWindow(QMainWindow):
         self.refresh_theme_branding()
 
     def _start_import(self, sources: list[Path], category: str) -> None:
+        print(f"CLIPPIZ_DEBUG start {sources} {category}", flush=True)
         job = _ImportJob(sources, category, self.clips_dir)
         self._import_jobs.add(job)
         job.signals.finished.connect(self._finish_import, Qt.ConnectionType.QueuedConnection)
@@ -3964,6 +3971,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object, int, list)
     def _finish_import(self, job: _ImportJob, imported: int, errors: list[str]) -> None:
+        print(f"CLIPPIZ_DEBUG finish {job.sources} {imported} {errors}", flush=True)
         self._import_jobs.discard(job)
         if imported:
             if job.clips_dir == self.clips_dir:
