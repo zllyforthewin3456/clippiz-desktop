@@ -1,0 +1,186 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Check out Windows source
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/windows
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Windows release version
+        id: source
+        shell: pwsh
+        env:
+          PYTHONPATH: "${{ github.workspace }}\\windows"
+        run: |
+          $version = python -c "from clippiz_win import __version__; print(__version__)"
+          if ($LASTEXITCODE -ne 0 -or $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Release tag $env:GITHUB_REF_NAME does not match Windows version $version."
+          }
+          "sha=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+
+      - name: Install Windows build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r windows/requirements.txt pyinstaller
+
+      - name: Run Windows tests
+        shell: powershell
+        env:
+          PYTHONPATH: "${{ github.workspace }}\\windows;${{ github.workspace }}\\src"
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s windows/tests -v
+
+      - name: Build standalone Windows app
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File windows/build_windows.ps1
+
+      - name: Build Windows one-step installer
+        shell: powershell
+        run: .\windows\build_installer.ps1
+
+      - name: Assemble Windows release files and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = Join-Path "dist" "windows-release"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $files = @(
+            @{ Source = "dist\windows\Clippiz.exe"; Name = "Clippiz.exe" },
+            @{ Source = "dist\windows\ClippizInstaller.exe"; Name = "ClippizInstaller.exe" },
+            @{ Source = "dist\windows\ClippizInstaller.ps1"; Name = "ClippizInstaller.ps1" },
+            @{ Source = "dist\windows\ClippizInstaller.cmd"; Name = "ClippizInstaller.cmd" },
+            @{ Source = "install-windows.ps1"; Name = "install-windows.ps1" },
+            @{ Source = "install-windows.cmd"; Name = "install-windows.cmd" }
+          )
+          foreach ($item in $files) {
+            if (-not (Test-Path -LiteralPath $item.Source -PathType Leaf)) {
+              throw "Missing Windows release file: $($item.Source)"
+            }
+            Copy-Item -LiteralPath $item.Source -Destination (Join-Path $out $item.Name) -Force
+          }
+          $lines = foreach ($item in ($files | Sort-Object { $_.Name })) {
+            $target = Join-Path $out $item.Name
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($item.Name)"
+          }
+          Set-Content -LiteralPath (Join-Path $out "SHA256SUMS-windows.txt") -Value $lines -Encoding ASCII
+          Get-Content -LiteralPath (Join-Path $out "SHA256SUMS-windows.txt")
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippiz-windows-release
+          path: dist/windows-release/*
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Check out Linux source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/heads/linux-desktops
+          persist-credentials: false
+
+      - name: Build downloadable artifacts
+        id: source
+        shell: bash
+        env:
+          CLIPPIZ_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+          VERSION="$(python3 -c 'from clippiz import __version__; print(__version__)')"
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match clippiz.__version__ ${VERSION}" >&2
+            exit 1
+          fi
+          ./packaging/portable/build.sh
+          (cd dist && sha256sum -c SHA256SUMS)
+          bash -n dist/download.sh
+          bash -n dist/install.sh
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Linux release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippiz-linux-release
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: clippiz-linux-release
+          path: dist
+
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: clippiz-windows-release
+          path: dist/windows-release
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LINUX_SOURCE: ${{ needs.build-linux.outputs.source_sha }}
+          WINDOWS_SOURCE: ${{ needs.build-windows.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          BASE="dist/clippiz-${VERSION}-archlinux-x86_64"
+          GSR_SOURCE="dist/gpu-screen-recorder-6.2.4-source.tar.gz"
+          printf 'Built from [Linux source](%s/%s/tree/%s) and [Windows source](%s/%s/tree/%s).\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$LINUX_SOURCE" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$WINDOWS_SOURCE" > release-notes.md
+          gh release create "${GITHUB_REF_NAME}" \
+            "${BASE}.run" \
+            "${BASE}.run.sha256" \
+            "${BASE}.tar.gz" \
+            "${BASE}.tar.gz.sha256" \
+            "$GSR_SOURCE" \
+            "${GSR_SOURCE}.sha256" \
+            dist/SHA256SUMS \
+            dist/download.sh \
+            dist/install.sh \
+            dist/windows-release/Clippiz.exe \
+            dist/windows-release/ClippizInstaller.exe \
+            dist/windows-release/ClippizInstaller.ps1 \
+            dist/windows-release/ClippizInstaller.cmd \
+            dist/windows-release/install-windows.ps1 \
+            dist/windows-release/install-windows.cmd \
+            dist/windows-release/SHA256SUMS-windows.txt \
+            --verify-tag \
+            --title "Clippiz ${VERSION}" \
+            --notes-file release-notes.md \
+            --generate-notes

@@ -79,5 +79,6 @@ git clone --branch linux-desktops --single-branch https://github.com/zllyforthew
 - **License:** GPL-3.0-only. See [`LICENSE`](LICENSE) and
   [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-The `main` branch is this overview page. Application source and installer
-files live on their respective install branches.
+The `main` branch contains this overview and the workflow that publishes both
+platforms in one release. Application source and installer files live on
+their respective install branches.
