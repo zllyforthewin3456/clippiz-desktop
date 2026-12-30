@@ -11,7 +11,6 @@ from unittest import mock
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QDropEvent, QKeyEvent
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 try:
@@ -104,7 +103,8 @@ class WindowsUiParityTests(unittest.TestCase):
     def _wait_for(self, condition) -> None:
         deadline = time.monotonic() + 8
         while not condition() and time.monotonic() < deadline:
-            QTest.qWait(20)
+            self.app.processEvents()
+            time.sleep(0.01)
         self.assertTrue(condition())
 
     def test_uncategorized_chip_filters_and_persists(self) -> None:

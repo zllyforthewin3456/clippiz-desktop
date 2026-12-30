@@ -383,6 +383,11 @@ class MainWindow(QMainWindow):
         self._foreground = winutil.ForegroundTracker()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(3)
+        # Keep background thumbnail/metadata probes away from the general pool
+        # so imports, saves, merges, trims and clipboard jobs never wait behind
+        # slow ffmpeg invocations.
+        self._thumb_pool = QThreadPool(self)
+        self._thumb_pool.setMaxThreadCount(2)
         self._last_clip_signature = None
         self._players: list[PlayerWindow] = []
         self._tray: QSystemTrayIcon | None = None
@@ -1726,7 +1731,7 @@ class MainWindow(QMainWindow):
             self._on_media_timing, Qt.ConnectionType.QueuedConnection
         )
         self._thumb_loaders.append(loader)
-        self._pool.start(loader)
+        self._thumb_pool.start(loader)
 
     @Slot(str, object, object)
     def _on_media_timing(self, path: str, duration, fps) -> None:
@@ -4267,6 +4272,7 @@ class MainWindow(QMainWindow):
         self._teardown_theme_watcher()
         self._teardown_clips_watcher()
         self._pool.clear()
+        self._thumb_pool.clear()
         self._teardown_hotkey()
         for player in list(self._players):
             try:
