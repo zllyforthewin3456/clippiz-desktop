@@ -559,6 +559,14 @@ class WindowsUiParityTests(unittest.TestCase):
                         return_value=["Speakers", "Microphone"],
                     ):
                         dialog._detect_audio_btn.click()
+                        deadline = time.monotonic() + 3.0
+                        while (
+                            dialog._audio_detect_job is not None
+                            and time.monotonic() < deadline
+                        ):
+                            self.app.processEvents()
+                            time.sleep(0.01)
+                        self.assertIsNone(dialog._audio_detect_job)
                     for combo in (dialog._audio_device, dialog._mic_device):
                         texts = [
                             combo.itemText(i) for i in range(combo.count())

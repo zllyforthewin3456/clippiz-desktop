@@ -75,6 +75,27 @@ def _trash_summary(clips_dir: Path) -> tuple[str, bool]:
     return summary, True
 
 
+class _AudioDevicesSignals(QObject):
+    finished = Signal(list)
+
+
+class _AudioDevicesJob(QRunnable):
+    def __init__(self, ffmpeg: Path) -> None:
+        super().__init__()
+        self.ffmpeg = ffmpeg
+        self.signals = _AudioDevicesSignals()
+
+    def run(self) -> None:
+        try:
+            devices = list(winutil.list_dshow_audio_devices(self.ffmpeg))
+        except Exception:
+            devices = []
+        try:
+            self.signals.finished.emit([str(item) for item in devices])
+        except RuntimeError:
+            pass
+
+
 class _StorageCleanupSignals(QObject):
     finished = Signal(dict, str, str, str, bool)
 
@@ -119,6 +140,7 @@ class SettingsDialog(QDialog):
         self._upgrades_dialog: QDialog | None = None
         self._applying = False
         self._storage_cleanup_job: _StorageCleanupJob | None = None
+        self._audio_detect_job: _AudioDevicesJob | None = None
         self._window_choices: list = [None]
         self._missing_window_titles: set[str] = set()
         self._saved_window_id = int(cfg.get("capture_window_id") or 0)
@@ -1026,6 +1048,8 @@ class SettingsDialog(QDialog):
             self._obs_path.setText(path)
 
     def _detect_audio_devices(self) -> None:
+        if self._audio_detect_job is not None:
+            return
         ffmpeg = winutil.find_ffmpeg_executable()
         if ffmpeg is None:
             message = (
@@ -1034,8 +1058,21 @@ class SettingsDialog(QDialog):
             )
             self._audio_status_label.setText(message)
             return
-        devices = winutil.list_dshow_audio_devices(ffmpeg)
-        if not devices:
+        job = _AudioDevicesJob(Path(ffmpeg))
+        self._audio_detect_job = job
+        self._detect_audio_btn.setEnabled(False)
+        self._audio_status_label.setText("Scanning for DirectShow audio devices…")
+        job.signals.finished.connect(
+            self._audio_devices_found, Qt.ConnectionType.QueuedConnection
+        )
+        QThreadPool.globalInstance().start(job)
+
+    @Slot(list)
+    def _audio_devices_found(self, devices: list) -> None:
+        self._audio_detect_job = None
+        self._sync_engine_controls()
+        clean = [str(name).strip() for name in (devices or []) if str(name).strip()]
+        if not clean:
             self._audio_status_label.setText(
                 "No DirectShow audio devices were found. You can still type a device name manually."
             )
@@ -1043,11 +1080,11 @@ class SettingsDialog(QDialog):
         for combo in (self._audio_device, self._mic_device):
             current = combo.currentText()
             existing = {combo.itemText(index) for index in range(combo.count())}
-            for name in devices:
+            for name in clean:
                 if name not in existing:
                     combo.addItem(name)
             combo.setEditText(current)
-        self._audio_status_label.setText("Found: " + ", ".join(devices))
+        self._audio_status_label.setText("Found: " + ", ".join(clean))
 
     def _browse_clips(self) -> None:
         path = QFileDialog.getExistingDirectory(
@@ -1402,7 +1439,9 @@ class SettingsDialog(QDialog):
         native = self._native_engine()
         self._audio_output_switch.setEnabled(native)
         self._audio_mic_switch.setEnabled(native)
-        self._detect_audio_btn.setEnabled(native)
+        self._detect_audio_btn.setEnabled(
+            native and self._audio_detect_job is None
+        )
         self._audio_device.setEnabled(
             native and self._audio_output_switch.isChecked()
         )

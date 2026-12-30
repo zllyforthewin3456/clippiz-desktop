@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from . import auto_category, paths, winutil
 
