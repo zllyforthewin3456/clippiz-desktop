@@ -551,8 +551,9 @@ class ClipCard(QFrame):
             fps_text = library.format_fps(fps)
             if fps_text:
                 badge_parts.append(f"{fps_text} fps")
-        if badge_parts:
-            self._badge.setText(" · ".join(badge_parts))
+        self._badge_full_text = " · ".join(badge_parts)
+        if self._badge_full_text:
+            self._badge.setText(self._badge_full_text)
             self._badge.setVisible(True)
         else:
             self._badge.setText("")
@@ -629,7 +630,7 @@ class ClipCard(QFrame):
             dur_max = max(48, w - 16 - min_category - 4)
             self._size_overlay_badge(
                 self._badge,
-                self._badge.text(),
+                getattr(self, "_badge_full_text", self._badge.text()),
                 dur_max,
                 allow_shrink=True,
             )

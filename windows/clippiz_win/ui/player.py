@@ -289,6 +289,11 @@ class PlayerWindow(QDialog):
         self._geometry_timer.setInterval(350)
         self._geometry_timer.timeout.connect(self._save_geometry)
 
+        self._status_hide_timer = QTimer(self)
+        self._status_hide_timer.setSingleShot(True)
+        self._status_hide_timer.timeout.connect(self._on_status_hide_timeout)
+        self._status_hide_expected = ""
+
         self._player.setPlaybackRate(float(self._speed))
         self._player.setSource(QUrl.fromLocalFile(str(self.clip_path)))
         if self._fullscreen:
@@ -1316,10 +1321,14 @@ class PlayerWindow(QDialog):
         self._status_label.setStyleSheet(f"color: {color};")
         self._status_label.setText(message)
         self._status_label.setVisible(True)
-        QTimer.singleShot(
-            5000 if error else 2200,
-            lambda expected=message: self._hide_status_if(expected),
-        )
+        self._schedule_status_hide(5000 if error else 2200, message)
+
+    def _schedule_status_hide(self, delay_ms: int, expected: str) -> None:
+        self._status_hide_expected = str(expected)
+        self._status_hide_timer.start(int(delay_ms))
+
+    def _on_status_hide_timeout(self) -> None:
+        self._hide_status_if(self._status_hide_expected)
 
     def _hide_status(self) -> None:
         if self._closing or self._saving_frame:
@@ -1376,18 +1385,14 @@ class PlayerWindow(QDialog):
             self._status_label.setStyleSheet(f"color: {theme.ERROR};")
             self._status_label.setText(message)
             self._status_label.setVisible(True)
-            QTimer.singleShot(
-                6000, lambda expected=message: self._hide_status_if(expected)
-            )
+            self._schedule_status_hide(6000, message)
         else:
             self._last_saved_frame = Path(result)
             message = f"Frame saved: {Path(result).name}"
             self._status_label.setStyleSheet(f"color: {theme.SUCCESS};")
             self._status_label.setText(message)
             self._status_label.setVisible(True)
-            QTimer.singleShot(
-                4000, lambda expected=message: self._hide_status_if(expected)
-            )
+            self._schedule_status_hide(4000, message)
 
     def _open_external(self) -> None:
         try:
@@ -1405,7 +1410,11 @@ class PlayerWindow(QDialog):
                 self._save_geometry()
             except Exception:
                 pass
-            for timer in (self._position_timer, self._geometry_timer):
+            for timer in (
+                self._position_timer,
+                self._geometry_timer,
+                getattr(self, "_status_hide_timer", None),
+            ):
                 if timer is not None:
                     timer.stop()
             try:
