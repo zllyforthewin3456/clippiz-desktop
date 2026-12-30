@@ -6,11 +6,13 @@ Windows-friendly clip scanning, metadata probing, and thumbnail extraction.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import stat
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 import time
@@ -60,6 +62,8 @@ _RESERVED_WINDOWS_NAMES = {
 
 _metadata_cache: dict[tuple[str, int, int], Optional[float]] = {}
 _fps_cache: dict[tuple[str, int, int], Optional[float]] = {}
+_metadata_disk_loaded = False
+_metadata_lock = threading.RLock()
 
 
 def _require_categories():
@@ -592,29 +596,126 @@ def _is_video(path: Path) -> bool:
         return False
 
 
+def _metadata_cache_file() -> Path:
+    return paths.cache_dir() / "media_metadata.json"
+
+
+def _load_metadata_disk_cache() -> None:
+    global _metadata_disk_loaded
+    with _metadata_lock:
+        if _metadata_disk_loaded:
+            return
+        _metadata_disk_loaded = True
+        try:
+            raw = json.loads(_metadata_cache_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return
+        entries = raw.get("entries") if isinstance(raw, dict) else None
+        if not isinstance(entries, list):
+            return
+        for row in entries[-5000:]:
+            if not isinstance(row, list) or len(row) != 5:
+                continue
+            path, mtime, size, duration, fps = row
+            try:
+                key = (str(path), int(mtime), int(size))
+                duration_value = None if duration is None else float(duration)
+                fps_value = None if fps is None else float(fps)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if duration_value is not None and (
+                not math.isfinite(duration_value) or duration_value < 0
+            ):
+                duration_value = None
+            if fps_value is not None and (
+                not math.isfinite(fps_value) or fps_value <= 0
+            ):
+                fps_value = None
+            if duration_value is not None or fps_value is not None:
+                _metadata_cache[key] = duration_value
+                _fps_cache[key] = fps_value
+
+
+def _persist_metadata_cache() -> None:
+    with _metadata_lock:
+        entries = [
+            [
+                key[0],
+                int(key[1]),
+                int(key[2]),
+                _metadata_cache.get(key),
+                _fps_cache.get(key),
+            ]
+            for key in _metadata_cache
+            if _metadata_cache.get(key) is not None
+            or _fps_cache.get(key) is not None
+        ][-5000:]
+    target = _metadata_cache_file()
+    temp_name = ""
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(
+            prefix=".media-meta-", suffix=".json", dir=str(target.parent)
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"version": 1, "entries": entries}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, target)
+    except OSError:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+
+
+def _timings_for(
+    path: Path, st: os.stat_result, *, probe_missing: bool = True
+) -> tuple[Optional[float], Optional[float]]:
+    key = (str(path), int(st.st_mtime_ns), int(st.st_size))
+    with _metadata_lock:
+        if key in _metadata_cache and key in _fps_cache:
+            return _metadata_cache[key], _fps_cache[key]
+    _load_metadata_disk_cache()
+    with _metadata_lock:
+        if key in _metadata_cache and key in _fps_cache:
+            return _metadata_cache[key], _fps_cache[key]
+    if not probe_missing:
+        return None, None
+    duration, fps = probe_timing(path)
+    with _metadata_lock:
+        _metadata_cache[key] = duration
+        _fps_cache[key] = fps
+    if duration is not None or fps is not None:
+        _persist_metadata_cache()
+    return duration, fps
+
+
 def _duration_for(path: Path, stat: os.stat_result) -> Optional[float]:
-    key = (str(path), int(stat.st_mtime_ns), int(stat.st_size))
-    if key in _metadata_cache:
-        return _metadata_cache[key]
-    duration = probe_duration(path)
-    _metadata_cache[key] = duration
-    return duration
+    return _timings_for(path, stat)[0]
 
 
 def _fps_for(path: Path, stat: os.stat_result) -> Optional[float]:
-    key = (str(path), int(stat.st_mtime_ns), int(stat.st_size))
-    if key in _fps_cache:
-        return _fps_cache[key]
-    fps = probe_fps(path)
-    _fps_cache[key] = fps
-    return fps
+    return _timings_for(path, stat)[1]
 
 
-def probe_fps(path: Path) -> Optional[float]:
+def clip_timing(path: Path) -> tuple[Optional[float], Optional[float]]:
+    """Return cached (duration, fps), probing once only when needed."""
+    target = Path(path)
+    try:
+        st = target.stat()
+    except OSError:
+        return None, None
+    return _timings_for(target, st)
+
+
+def probe_timing(path: Path) -> tuple[Optional[float], Optional[float]]:
+    """Probe duration and frame rate together in one ffprobe process."""
     ffmpeg_exe = winutil.find_ffmpeg_executable()
     ffprobe_path = winutil.find_sibling_tool(ffmpeg_exe, "ffprobe")
     if ffprobe_path is None:
-        return None
+        return None, None
     try:
         result = winutil.run_hidden(
             [
@@ -624,22 +725,45 @@ def probe_fps(path: Path) -> Optional[float]:
                 "-select_streams",
                 "v:0",
                 "-show_entries",
-                "stream=avg_frame_rate,r_frame_rate",
+                "format=duration:stream=duration,avg_frame_rate,r_frame_rate",
                 "-of",
-                "default=noprint_wrappers=1:nokey=1",
+                "json",
                 str(path),
             ],
             timeout=6.0,
         )
     except Exception:
-        return None
+        return None, None
     if result.returncode != 0:
-        return None
-    for line in (result.stdout or "").splitlines():
-        rate = parse_frame_rate(line.strip())
-        if rate is not None:
-            return rate
-    return None
+        return None, None
+    try:
+        data = json.loads(result.stdout or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    streams = data.get("streams")
+    stream = streams[0] if isinstance(streams, list) and streams else {}
+    if not isinstance(stream, dict):
+        stream = {}
+    fps = parse_frame_rate(stream.get("avg_frame_rate")) or parse_frame_rate(
+        stream.get("r_frame_rate")
+    )
+    duration: Optional[float] = None
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    for entry in (fmt, stream):
+        try:
+            value = float(entry.get("duration"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value) and value >= 0:
+            duration = value
+            break
+    return duration, fps
+
+
+def probe_fps(path: Path) -> Optional[float]:
+    return probe_timing(path)[1]
 
 
 def probe_duration(path: Path) -> Optional[float]:
@@ -683,6 +807,7 @@ def scan_clips(
     category: Optional[str] = ALL_CATEGORIES,
     *,
     include_metadata: bool = True,
+    probe_missing: bool = True,
 ) -> list[Clip]:
     root = Path(clips_dir)
     if not root.is_dir():
@@ -724,12 +849,12 @@ def scan_clips(
                 continue
             if st.st_size <= 0:
                 continue
-            duration = _duration_for(entry, st) if include_metadata else None
-            fps = (
-                _fps_for(entry, st)
-                if include_metadata and duration is not None
-                else None
-            )
+            duration: Optional[float] = None
+            fps: Optional[float] = None
+            if include_metadata:
+                duration, fps = _timings_for(
+                    entry, st, probe_missing=probe_missing
+                )
             clips.append(
                 Clip(
                     path=entry,
@@ -807,6 +932,8 @@ def forget_clip_metadata(clip_path: Path) -> None:
     ]
     for key in stale_fps:
         _fps_cache.pop(key, None)
+    if stale or stale_fps:
+        _persist_metadata_cache()
 
 
 def invalidate_clip_cache(clip_path: Path, thumbs_dir: Optional[Path] = None) -> None:
@@ -944,5 +1071,8 @@ def format_date(timestamp: float) -> str:
 
 
 def clear_metadata_cache() -> None:
-    _metadata_cache.clear()
-    _fps_cache.clear()
+    global _metadata_disk_loaded
+    with _metadata_lock:
+        _metadata_cache.clear()
+        _fps_cache.clear()
+        _metadata_disk_loaded = True

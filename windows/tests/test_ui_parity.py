@@ -1245,6 +1245,12 @@ class WindowsUiParityTests(unittest.TestCase):
                 self.assertFalse(window._really_quit)
                 self.assertTrue(window._tray_notice_shown)
                 fake_tray.showMessage.reset_mock()
+                with (
+                    mock.patch.object(main_window_module.sounds, "play_save_sound"),
+                    mock.patch.object(window, "_refresh_clips"),
+                ):
+                    window._handle_saved_event(str(clip))
+                fake_tray.showMessage.assert_not_called()
                 window.closeEvent(event)
                 fake_tray.showMessage.assert_not_called()
                 # Tray activation restores the window.

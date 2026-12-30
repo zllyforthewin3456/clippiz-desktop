@@ -83,6 +83,12 @@ class UiWidgetParityTests(unittest.TestCase):
         covered = _cover_pixmap(source, 40, 40)
         self.assertEqual((covered.width(), covered.height()), (40, 40))
         self.assertTrue(_cover_pixmap(source, 0, 10).isNull())
+        scaled_source = QPixmap(120, 80)
+        scaled_source.fill(Qt.GlobalColor.blue)
+        scaled_source.setDevicePixelRatio(1.5)
+        scaled_cover = _cover_pixmap(scaled_source, 80, 45)
+        self.assertEqual(scaled_cover.devicePixelRatio(), 1.5)
+        self.assertEqual((scaled_cover.width(), scaled_cover.height()), (120, 68))
 
         chip = RailChipButton(
             "All clips", theme.category_swatch_icon("blue", "video"), 3, "__all__"
@@ -127,6 +133,15 @@ class UiWidgetParityTests(unittest.TestCase):
                     grid.visualItemRect(item).size(), card.size()
                 )
                 self.assertEqual(grid.visualItemRect(None), QRect())
+
+                self.assertFalse(card._select.isHidden())
+                self.assertGreater(card._select.geometry().x(), 0)
+
+                # Background metadata updates the card badge without blocking.
+                window._on_media_timing(str(clip), 12.5, 30.0)
+                self.assertEqual(item.clip.duration, 12.5)
+                self.assertEqual(item.clip.fps, 30.0)
+                self.assertEqual(card._badge.text(), "0:12 · 30 fps")
 
                 # Checkbox selection updates the window selection bar.
                 card._select.setChecked(True)

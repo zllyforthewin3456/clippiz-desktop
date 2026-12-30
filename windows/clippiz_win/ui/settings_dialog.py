@@ -670,21 +670,26 @@ class SettingsDialog(QDialog):
         page, col = self._make_page()
         rows = self._make_group(
             col,
-            "Hotkeys",
-            "Click Record and press your shortcut. Clippiz registers the global "
-            "Windows shortcut when you click Apply — no manual key editing is "
-            "needed.",
+            "Save clip shortcut",
+            "This shortcut saves a clip while Clippiz is running. Click Record "
+            "shortcut, press the keys you want, then click Apply in the top-right "
+            "corner to activate it.",
         )
         self._hotkey = QLineEdit(str(cfg.get("hotkey") or "Ctrl+Shift+S"), self)
         self._hotkey.setFixedWidth(176)
         self._hotkey.setPlaceholderText("Ctrl+Shift+S")
         self._hotkey.textChanged.connect(self._validate_hotkey_field)
-        self._hotkey_record_btn = QPushButton("Record…", self)
+        self._hotkey_record_btn = QPushButton("Record shortcut…", self)
+        self._hotkey_record_btn.setObjectName("primaryButton")
+        self._hotkey_record_btn.setToolTip(
+            "Click, then press the key combination you want to use for saving clips"
+        )
         self._hotkey_record_btn.clicked.connect(self._open_hotkey_recorder)
         self._hotkey_row = self._add_row(
             rows,
-            "Save clip shortcut",
-            "Press this shortcut while Clippiz is running to save a clip.",
+            "Shortcut used to save a clip",
+            "Click Record shortcut, press the key combination you want, then "
+            "click Apply at the top right.",
             [self._hotkey, self._hotkey_record_btn],
         )
         self._hotkey_status_label = self._paragraph_label("", "rowSubtitle", self)
@@ -1142,11 +1147,11 @@ class SettingsDialog(QDialog):
         self._hotkey.setStyleSheet("")
         if normalized == str(self._base_cfg.get("hotkey") or ""):
             self._hotkey_status_label.setText(
-                "Registered globally while Clippiz is running."
+                f"Registered globally: {normalized}. Active while Clippiz is running."
             )
         else:
             self._hotkey_status_label.setText(
-                f"Will be registered as {normalized} when you click Apply."
+                f"New shortcut: {normalized}. Click Apply at the top right to activate it."
             )
         return True
 
@@ -1162,7 +1167,7 @@ class SettingsDialog(QDialog):
         dialog.setObjectName("hotkeyRecorder")
         dialog.setWindowTitle("Record save shortcut")
         dialog.setModal(True)
-        dialog.setFixedSize(440, 250)
+        dialog.setFixedSize(480, 270)
         outer = QVBoxLayout(dialog)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -1188,20 +1193,26 @@ class SettingsDialog(QDialog):
         icon = QLabel(dialog)
         icon.setPixmap(theme.icon("keyboard", None, 20).pixmap(20, 20))
         prompt.addWidget(icon)
-        heading = QLabel("Press your shortcut now", dialog)
+        heading = QLabel("Press the shortcut you want to record", dialog)
         heading.setObjectName("dialogHeading")
         prompt.addWidget(heading, 1)
         body.addLayout(prompt)
         hint = self._paragraph_label(
-            "Include at least one modifier (Ctrl, Alt, Shift or Win) plus a key. "
-            "F1–F12 and Print also work alone. Press Esc to cancel.",
+            "Hold Ctrl, Alt, Shift, or Win and press a key — for example Ctrl+Shift+S. "
+            "F1–F12 also work without a modifier. Press Esc to cancel.",
             "dialogHint",
             dialog,
         )
         body.addWidget(hint)
-        preview = QLabel("Waiting for keys", dialog)
+        preview = QLabel("Waiting for keys…", dialog)
         preview.setObjectName("previewChip")
         body.addWidget(preview, 0, Qt.AlignmentFlag.AlignLeft)
+        after_hint = self._paragraph_label(
+            "After recording, click Apply in the Settings window to activate the shortcut.",
+            "dialogHint",
+            dialog,
+        )
+        body.addWidget(after_hint)
         body.addStretch(1)
         outer.addLayout(body)
 
@@ -1215,8 +1226,6 @@ class SettingsDialog(QDialog):
             if key == Qt.Key.Key_Escape:
                 dialog.reject()
                 return
-            if key in modifier_keys:
-                return
             modifiers = event.modifiers()
             parts: list[str] = []
             if modifiers & Qt.KeyboardModifier.ControlModifier:
@@ -1227,6 +1236,14 @@ class SettingsDialog(QDialog):
                 parts.append("Shift")
             if modifiers & Qt.KeyboardModifier.MetaModifier:
                 parts.append("Win")
+            if key in modifier_keys:
+                held = " + ".join(parts)
+                preview.setText(
+                    f"Holding {held} — press the key you want to pair with it"
+                    if held
+                    else "Press a key together with Ctrl, Alt, Shift, or Win"
+                )
+                return
             text = QKeySequence(key).toString(QKeySequence.SequenceFormat.PortableText)
             if text in ("Ctrl", "Alt", "Shift", "Meta"):
                 return

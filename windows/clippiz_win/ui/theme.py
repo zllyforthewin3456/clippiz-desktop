@@ -371,7 +371,16 @@ QLabel#statusDot[state="error"] { color: $error; }
 QLabel#statusDot[state="disconnected"], QLabel#statusDot[state="stopped"] { color: $muted; }
 QLabel#statusTitle { font-size: 9.4pt; font-weight: 600; }
 QLabel#statusMessage { font-size: 8.8pt; color: $text; }
-QLabel#hotkeyHint { color: $muted; font-size: 8.3pt; }
+QLabel#hotkeyHint {
+    color: $text;
+    background-color: $surface_alt;
+    border: 1px solid $hairline;
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 8.8pt;
+    font-weight: 650;
+}
 QLabel#sectionHeaderTitle { font-size: 9.7pt; font-weight: 650; }
 QLabel#sectionHeaderCount { color: $muted; font-size: 8.3pt; }
 QLabel#clipName { font-size: 9.4pt; font-weight: 600; }

@@ -126,15 +126,20 @@ class FlowLayout(QLayout):
 def _cover_pixmap(source: QPixmap, width: int, height: int) -> QPixmap:
     if source.isNull() or width <= 0 or height <= 0:
         return QPixmap()
+    dpr = float(source.devicePixelRatio() or 1.0)
+    target_w = max(1, int(round(width * dpr)))
+    target_h = max(1, int(round(height * dpr)))
     scaled = source.scaled(
-        width,
-        height,
+        target_w,
+        target_h,
         Qt.AspectRatioMode.KeepAspectRatioByExpanding,
         Qt.TransformationMode.SmoothTransformation,
     )
-    x = max(0, (scaled.width() - width) // 2)
-    y = max(0, (scaled.height() - height) // 2)
-    return scaled.copy(x, y, width, height)
+    x = max(0, (scaled.width() - target_w) // 2)
+    y = max(0, (scaled.height() - target_h) // 2)
+    result = scaled.copy(x, y, target_w, target_h)
+    result.setDevicePixelRatio(dpr)
+    return result
 
 
 class ClickableLabel(QLabel):
@@ -462,18 +467,7 @@ class ClipCard(QFrame):
         self._badge = QLabel("", self._thumb_frame)
         self._badge.setObjectName("clipBadge")
         self._badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        badge_parts = []
-        duration_text = library.format_duration(self.clip.duration)
-        if duration_text and duration_text != "--:--":
-            badge_parts.append(duration_text)
-        if self.clip.fps:
-            fps_text = library.format_fps(self.clip.fps)
-            if fps_text:
-                badge_parts.append(f"{fps_text} fps")
-        if badge_parts:
-            self._badge.setText(" · ".join(badge_parts))
-        else:
-            self._badge.setVisible(False)
+        self._update_badge(self.clip.duration, self.clip.fps)
 
         # Body: filename + favorite + menu.
         self._body = QWidget(self)
@@ -542,6 +536,31 @@ class ClipCard(QFrame):
         if item.thumbnail is not None:
             self._install_thumbnail(item.thumbnail)
         self._update_elided_text()
+
+    def _update_badge(
+        self, duration: Optional[float], fps: Optional[float]
+    ) -> None:
+        badge_parts = []
+        duration_text = library.format_duration(duration)
+        if duration_text and duration_text != "--:--":
+            badge_parts.append(duration_text)
+        if fps:
+            fps_text = library.format_fps(fps)
+            if fps_text:
+                badge_parts.append(f"{fps_text} fps")
+        if badge_parts:
+            self._badge.setText(" · ".join(badge_parts))
+            self._badge.setVisible(True)
+        else:
+            self._badge.setText("")
+            self._badge.setVisible(False)
+        if hasattr(self, "_thumb_frame"):
+            self._layout_overlays()
+
+    def set_media_meta(
+        self, duration: Optional[float], fps: Optional[float]
+    ) -> None:
+        self._update_badge(duration, fps)
 
     # geometry/overlay layout
     def resizeEvent(self, event) -> None:  # noqa: N802

@@ -125,6 +125,7 @@ def paths_from_uri_list(payload: str) -> list[Path]:
 
 class _ThumbnailSignals(QObject):
     ready = Signal(str, str)
+    timed = Signal(str, object, object)
 
 
 class _ThumbnailLoader(QRunnable):
@@ -136,6 +137,13 @@ class _ThumbnailLoader(QRunnable):
         self.signals = _ThumbnailSignals()
 
     def run(self) -> None:
+        duration = None
+        fps = None
+        try:
+            duration, fps = library.clip_timing(self.clip_path)
+        except Exception:
+            duration, fps = None, None
+        self.signals.timed.emit(str(self.clip_path), duration, fps)
         thumb = ""
         try:
             result = library.thumbnail_path(self.clip_path, self.thumbs_dir)
@@ -643,6 +651,14 @@ class MainWindow(QMainWindow):
         self._hotkey_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._hotkey_badge = self._hotkey_hint
         sl.addWidget(self._hotkey_hint)
+        self._change_hotkey_btn = QPushButton("Change save shortcut…", status)
+        self._change_hotkey_btn.setObjectName("flatButton")
+        self._change_hotkey_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._change_hotkey_btn.setToolTip(
+            "Open Settings → Hotkey to record a new save shortcut"
+        )
+        self._change_hotkey_btn.clicked.connect(self._open_hotkey_settings)
+        sl.addWidget(self._change_hotkey_btn)
         self._hotkey_banner = QPushButton("Set up hotkey", status)
         self._hotkey_banner.setObjectName("flatButton")
         self._hotkey_banner.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -887,7 +903,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_hotkey_hint"):
             return
         hotkey = str(self.cfg.get("hotkey") or "Ctrl+Shift+S")
-        self._hotkey_hint.setText(hotkey)
+        self._hotkey_hint.setText(f"Save shortcut\n{hotkey}")
         self._hotkey_hint.setToolTip(f"Save clip hotkey: {hotkey}")
         if hasattr(self, "_hotkey_badge") and self._hotkey_badge is not self._hotkey_hint:
             self._hotkey_badge.setText(hotkey)
@@ -1450,7 +1466,11 @@ class MainWindow(QMainWindow):
         self._category_meta = library.load_category_meta(self.category_meta_path)
         category_names = library.list_categories(self.clips_dir)
         self._sync_clips_watcher(category_names)
-        all_clips = library.scan_clips(self.clips_dir, library.ALL_CATEGORIES)
+        all_clips = library.scan_clips(
+            self.clips_dir,
+            library.ALL_CATEGORIES,
+            probe_missing=False,
+        )
         try:
             pruned = library._require_categories().prune_category_meta(
                 valid_names=set(category_names),
@@ -1702,8 +1722,42 @@ class MainWindow(QMainWindow):
         loader.signals.ready.connect(
             self._on_thumbnail_ready, Qt.ConnectionType.QueuedConnection
         )
+        loader.signals.timed.connect(
+            self._on_media_timing, Qt.ConnectionType.QueuedConnection
+        )
         self._thumb_loaders.append(loader)
         self._pool.start(loader)
+
+    @Slot(str, object, object)
+    def _on_media_timing(self, path: str, duration, fps) -> None:
+        if duration is None and fps is None:
+            return
+        item = self._items_by_path.get(path)
+        if item is None:
+            return
+        old = item.clip
+        updated = library.Clip(
+            path=old.path,
+            category=old.category,
+            size=old.size,
+            mtime=old.mtime,
+            duration=duration if duration is not None else old.duration,
+            fps=fps if fps is not None else old.fps,
+        )
+        if updated == old:
+            return
+        item.clip = updated
+        self._clips_by_path[path] = updated
+        self._all_clips = [
+            updated if str(clip.path) == path else clip
+            for clip in self._all_clips
+        ]
+        self._clips = [
+            updated if str(clip.path) == path else clip
+            for clip in self._clips
+        ]
+        if item.card is not None:
+            item.card.set_media_meta(updated.duration, updated.fps)
 
     @Slot(str, str)
     def _on_thumbnail_ready(self, path: str, thumb_path: str) -> None:
@@ -2034,13 +2088,6 @@ class MainWindow(QMainWindow):
         else:
             message = "Clip saved"
         self.statusBar().showMessage(message, 6000)
-        if self._tray is not None:
-            self._tray.showMessage(
-                theme.active_app_name(),
-                message,
-                QSystemTrayIcon.MessageIcon.Information,
-                4000,
-            )
         return saved_path
 
     def _set_busy(self, busy: bool) -> None:
