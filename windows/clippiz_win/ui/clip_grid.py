@@ -581,6 +581,24 @@ class ClipCard(QFrame):
         self._layout_overlays()
         self._update_elided_text()
 
+    @staticmethod
+    def _size_overlay_badge(
+        label: QLabel, text: str, max_width: int | None = None
+    ) -> str:
+        label.ensurePolished()
+        metrics = label.fontMetrics()
+        shown = text
+        width = metrics.horizontalAdvance(shown) + 18
+        if max_width is not None and width > max_width:
+            available = max(0, max_width - 18)
+            shown = metrics.elidedText(
+                text, Qt.TextElideMode.ElideRight, available
+            )
+            width = min(max_width, metrics.horizontalAdvance(shown) + 18)
+        label.setText(shown)
+        label.setFixedSize(max(18, width), metrics.height() + 6)
+        return shown
+
     def _layout_overlays(self) -> None:
         w, h = self._thumb_frame.width(), self._thumb_frame.height()
         if hasattr(self, "_thumb_gradient"):
@@ -590,38 +608,23 @@ class ClipCard(QFrame):
         self._new_badge.move(8, 8)
         self._select.move(max(4, w - self._select.width() - 8), 8)
         if not self._badge.isHidden():
-            self._badge.adjustSize()
+            self._size_overlay_badge(self._badge, self._badge.text())
         if not self._category_badge.isHidden():
-            cat = self._category_badge
-            cat.setMinimumWidth(0)
-            cat.setMaximumWidth(16777215)
-            cat.setText(self.clip.category or "")
-            cat.adjustSize()
+            category = self.clip.category or ""
             max_cat_w = (
                 max(24, w - 20 - self._badge.width())
                 if not self._badge.isHidden()
                 else max(24, w - 16)
             )
-            if cat.width() > max_cat_w:
-                full = self.clip.category or ""
-                pad = max(
-                    0,
-                    cat.width() - cat.fontMetrics().horizontalAdvance(full),
-                )
-                text_w = max(4, max_cat_w - pad)
-                for _ in range(3):
-                    elided = cat.fontMetrics().elidedText(
-                        full, Qt.TextElideMode.ElideRight, text_w
-                    )
-                    cat.setText(elided)
-                    cat.adjustSize()
-                    excess = cat.width() - max_cat_w
-                    if excess <= 0:
-                        break
-                    text_w -= excess
-                if cat.width() > max_cat_w:
-                    cat.setFixedWidth(max_cat_w)
-            cat.move(8, max(4, h - cat.height() - 8))
+            shown = self._size_overlay_badge(
+                self._category_badge, category, max_cat_w
+            )
+            self._category_badge.setToolTip(
+                category if shown != category else ""
+            )
+            self._category_badge.move(
+                8, max(4, h - self._category_badge.height() - 8)
+            )
         if not self._badge.isHidden():
             y = max(4, h - self._badge.height() - 8)
             x = max(4, w - self._badge.width() - 8)
