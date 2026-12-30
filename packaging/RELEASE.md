@@ -38,22 +38,19 @@ and written to `dist/`:
 
 ## GitHub Release (automated)
 
-From a checkout of `zllyforthewin3456/clippiz-desktop`, push the version tag:
+The [release workflow on `main`](https://github.com/zllyforthewin3456/clippiz-desktop/blob/main/.github/workflows/release.yml)
+builds the shared Arch downloads from `linux-desktops` and the Windows
+downloads from `windows`. Both installers are attached to the same release
+so the latest-download links work on both platforms.
+
+After updating the version and testing the platform branches, tag a current
+checkout of the landing branch `main` with the new version:
 
 ```bash
-git tag -a v0.1.1 -m "Clippiz 0.1.1"
-git push origin v0.1.1
+git switch main
+git tag -a vX.Y.Z -m "Clippiz X.Y.Z"
+git push origin refs/tags/vX.Y.Z
 ```
-
-The tag push from the `arch-niri` branch triggers `.github/workflows/release.yml`, which checks that the
-tag matches `clippiz.__version__`, rebuilds the Linux downloads on Ubuntu with
-the repository baked into `dist/download.sh` and `dist/install.sh`, and creates
-a GitHub Release with the Linux builds, GPU Screen Recorder corresponding source
-tarball, their checksums, `SHA256SUMS`, `dist/download.sh`, and `dist/install.sh`.
-Windows builds and release assets live on the `windows` branch.
-
-The workflow uses the repository's default `GITHUB_TOKEN` with
-`contents: write` permission (already declared in the workflow).
 
 For a local build, you can set the default repository yourself:
 
@@ -61,26 +58,9 @@ For a local build, you can set the default repository yourself:
 CLIPPIZ_REPO=zllyforthewin3456/clippiz-desktop ./packaging/portable/build.sh
 ```
 
-## Manual upload / GitHub CLI
+## Static mirrors
 
-If GitHub Actions is not used, publish the built files manually:
-
-```bash
-gh release create v0.1.1 \
-  dist/clippiz-0.1.1-archlinux-x86_64.run \
-  dist/clippiz-0.1.1-archlinux-x86_64.run.sha256 \
-  dist/clippiz-0.1.1-archlinux-x86_64.tar.gz \
-  dist/clippiz-0.1.1-archlinux-x86_64.tar.gz.sha256 \
-  dist/gpu-screen-recorder-6.2.4-source.tar.gz \
-  dist/gpu-screen-recorder-6.2.4-source.tar.gz.sha256 \
-  dist/SHA256SUMS \
-  dist/download.sh \
-  dist/install.sh \
-  --title "Clippiz 0.1.1" \
-  --generate-notes
-```
-
-Or upload the same files to any static file host / release page. Always publish
+For separate Linux downloads, use a static mirror. Always publish
 `SHA256SUMS` (or the matching `.sha256` files) and
 `gpu-screen-recorder-6.2.4-source.tar.gz` next to the downloads. Pass
 `--base-url URL` to `download.sh` if hosting the files outside GitHub Releases.
