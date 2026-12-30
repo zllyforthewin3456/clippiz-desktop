@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -587,6 +588,60 @@ class PackagingTests(unittest.TestCase):
         self.assertNotEqual(bad_bootstrap.returncode, 0, bad_bootstrap.stdout)
         self.assertIn("Checksum mismatch", bad_bootstrap.stderr + bad_bootstrap.stdout)
         self.assertFalse(bad_bootstrap_dir.exists())
+
+    def test_authenticated_bootstrap_keeps_token_out_of_argv_and_child_env(self) -> None:
+        fake_bin = self.root / "fake-bin"
+        fake_bin.mkdir()
+        curl = fake_bin / "curl"
+        curl.write_text(textwrap.dedent("""\
+            #!/usr/bin/env python3
+            import hashlib, json, os, sys
+            from pathlib import Path
+            args = sys.argv[1:]
+            token_names = ("CLIPPIZ_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+            assert all(name not in os.environ for name in token_names)
+            assert all("sample_token" not in arg for arg in args)
+            assert args[0] == "-q" and args[args.index("--proto-redir") + 1] == "=https"
+            assert sys.stdin.read() == "Authorization: Bearer sample_token\\n"
+            endpoint = args[-1]
+            assert endpoint.startswith("https://api.github.com/repos/example/clippiz/releases/")
+            name = os.environ["TEST_INSTALLER"]
+            script = b'''#!/usr/bin/env bash
+            for name in CLIPPIZ_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN; do
+                [[ ! -v "$name" ]] || exit 1
+            done
+            printf 'isolated installer\\\\n'
+            '''
+            if "/tags/" in endpoint:
+                print(json.dumps({"assets": [
+                    {"name": "SHA256SUMS", "id": 1},
+                    {"name": name, "id": 2},
+                ]}))
+            else:
+                target = Path(args[args.index("-o") + 1])
+                if endpoint.endswith("/1"):
+                    target.write_text(hashlib.sha256(script).hexdigest() + "  " + name + "\\n")
+                else:
+                    assert endpoint.endswith("/2")
+                    target.write_bytes(script)
+            """), encoding="utf-8")
+        curl.chmod(0o755)
+        result = subprocess.run(
+            [str(PROJECT / "install.sh"), "--repo", "example/clippiz", "--version", self.version],
+            env={
+                **self.env,
+                "PATH": str(fake_bin) + os.pathsep + self.env["PATH"],
+                "CLIPPIZ_GITHUB_TOKEN": "sample_token",
+                "GITHUB_TOKEN": "unused_github_token",
+                "GH_TOKEN": "unused_gh_token",
+                "TEST_INSTALLER": self.run_file.name,
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("isolated installer", result.stdout)
 
     def test_installer_requests_direct_monitor_permission_once(self) -> None:
         build = subprocess.run(

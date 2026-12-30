@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Self-extracting installer for Clippiz.
 set -euo pipefail
+unset CLIPPIZ_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN
 
 VERSION="@VERSION@"
 BUNDLE_NAME="@BUNDLE@"
