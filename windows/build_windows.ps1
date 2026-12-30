@@ -83,6 +83,7 @@ python -m PyInstaller `
     --hidden-import "clippiz_win.player_utils" `
     --hidden-import "clippiz_win.profiles" `
     --hidden-import "clippiz_win.share" `
+    --hidden-import "clippiz_win.smoke" `
     --hidden-import "clippiz_win.sounds" `
     --hidden-import "clippiz_win.trash" `
     --hidden-import "clippiz_win.winutil" `

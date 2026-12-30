@@ -75,6 +75,29 @@ jobs:
         shell: powershell
         run: .\windows\build_installer.ps1
 
+      - name: Install FFmpeg for built-exe smoke tests
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+          $env:Path = @($machinePath, $userPath) -join ";"
+          $ffmpeg = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
+          $ffprobe = (Get-Command ffprobe.exe -ErrorAction Stop).Source
+          "CLIPPIZ_FFMPEG_PATH=$ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "FFmpeg: $ffmpeg"
+          Write-Host "FFprobe: $ffprobe"
+
+      - name: Run built EXE and installer smoke tests
+        shell: pwsh
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python windows/smoke_test.py `
+            --exe dist/windows/Clippiz.exe `
+            --installer dist/windows/ClippizInstaller.exe `
+            --report dist/windows/smoke-report.json
+
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
@@ -84,4 +107,13 @@ jobs:
             dist/windows/ClippizInstaller.exe
             dist/windows/ClippizInstaller.ps1
             dist/windows/ClippizInstaller.cmd
+            dist/windows/smoke-report.json
           if-no-files-found: error
+
+      - name: Upload smoke report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippiz-windows-smoke-report
+          path: dist/windows/smoke-report.json
+          if-no-files-found: ignore

@@ -536,6 +536,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "doctor",
         help="Check config, clips folder, FFmpeg/ffprobe/ffplay, OBS, startup",
     )
+    selftest = sub.add_parser(
+        "selftest",
+        help="Run the built-in end-to-end Windows smoke self-test",
+    )
+    selftest.add_argument(
+        "--report",
+        default="",
+        help="Write the JSON self-test report to this path",
+    )
     return parser
 
 
@@ -568,6 +577,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "selftest":
+        from .smoke import run_selftest
+
+        return run_selftest(args.report)
     if args.command == "save":
         seconds = (
             args.seconds
