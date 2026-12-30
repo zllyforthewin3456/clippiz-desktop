@@ -40,7 +40,7 @@ permission can be granted later in Settings → Capture. Put additional options 
 
 Environment:
   CLIPPIZ_VERSION, CLIPPIZ_REPO, CLIPPIZ_INSTALL_BASE_URL,
-  CLIPPIZ_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN (for private repositories),
+  CLIPPIZ_GITHUB_TOKEN (optional, for private GitHub releases; requires curl and Python),
   CLIPPIZ_ALLOW_INSECURE_HTTP (opt-in for http:// mirrors)
 EOF
 }
@@ -72,38 +72,32 @@ local_version() {
     sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$init" | head -n 1
 }
 
-github_headers() {
-    local url="$1"
-    if [ -n "${AUTH_TOKEN:-}" ]; then
-        case "$url" in
-            https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*)
-                printf '%s\n' "Authorization: Bearer ${AUTH_TOKEN}"
-                ;;
-        esac
+github_api() {
+    local endpoint="$1" accept="$2"
+    shift 2
+    if [ -n "$AUTH_TOKEN" ]; then
+        # Read the header on stdin, not from argv. Do not load a curl config:
+        # curl's default is to strip Authorization on cross-origin redirects.
+        printf 'Authorization: Bearer %s\n' "$AUTH_TOKEN" |
+            curl -q -fsSL --proto '=https' --proto-redir '=https' \
+                --connect-timeout 15 -H @- -H "Accept: $accept" \
+                "$@" "https://api.github.com/repos/${REPO}/releases/${endpoint}"
+        return
     fi
+    if have curl; then
+        curl -q -fsSL --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 -H "Accept: $accept" \
+            "$@" "https://api.github.com/repos/${REPO}/releases/${endpoint}"
+        return
+    fi
+    have wget || return 1
+    wget --no-config -q -O - --timeout=30 --header="Accept: $accept" \
+        "https://api.github.com/repos/${REPO}/releases/${endpoint}"
 }
 
 latest_github_version() {
-    local repo="$1" json tag header_args=()
-    local token_header
-    token_header="$(github_headers "https://api.github.com/repos/${repo}/releases/latest")"
-    if have curl; then
-        if [ -n "$token_header" ]; then
-            header_args=(-H "$token_header")
-        fi
-        json="$(curl -fsSL --connect-timeout 15 --max-time 30 \
-            -H 'Accept: application/vnd.github+json' "${header_args[@]}" \
-            "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null)" || return 1
-    elif have wget; then
-        if [ -n "$token_header" ]; then
-            header_args=(--header="$token_header")
-        fi
-        json="$(wget -q -O - --header='Accept: application/vnd.github+json' \
-            "${header_args[@]}" \
-            "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null)" || return 1
-    else
-        return 1
-    fi
+    local json tag
+    json="$(github_api latest application/vnd.github+json --max-time 30)" || return 1
     tag="$(printf '%s\n' "$json" |
         grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' |
         head -n 1 |
@@ -114,24 +108,17 @@ latest_github_version() {
 }
 
 fetch() {
-    local url="$1" out="$2" tmp token_header header_args=()
+    local url="$1" out="$2" tmp
     tmp="$(mktemp "${out}.part.XXXXXX")" ||
         die "Could not create a temporary file next to $out"
-    token_header="$(github_headers "$url")"
     if have curl; then
-        if [ -n "$token_header" ]; then
-            header_args=(-H "$token_header")
-        fi
-        if ! curl -fsSL --retry 2 --connect-timeout 20 "${header_args[@]}" \
+        if ! curl -q -fsSL --retry 2 --connect-timeout 20 \
             -o "$tmp" "$url"; then
             rm -f -- "$tmp"
             die "Download failed: $url"
         fi
     elif have wget; then
-        if [ -n "$token_header" ]; then
-            header_args=(--header="$token_header")
-        fi
-        if ! wget -q -O "$tmp" "${header_args[@]}" "$url"; then
+        if ! wget --no-config -q -O "$tmp" "$url"; then
             rm -f -- "$tmp"
             die "Download failed: $url"
         fi
@@ -210,7 +197,20 @@ done
 if [ -z "$REPO" ] && [ -n "$DEFAULT_REPO" ]; then
     REPO="$DEFAULT_REPO"
 fi
-AUTH_TOKEN="${CLIPPIZ_GITHUB_TOKEN:-${GITHUB_TOKEN:-${GH_TOKEN:-}}}"
+# Never export credentials to a downloader or to the downloaded installer.
+set +x
+unset AUTH_TOKEN
+AUTH_TOKEN=""
+if [ -z "$BASE_URL" ]; then
+    AUTH_TOKEN="${CLIPPIZ_GITHUB_TOKEN:-}"
+    [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+        die "Expected a GitHub repository in OWNER/REPO form."
+fi
+unset CLIPPIZ_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN
+if [ -n "$AUTH_TOKEN" ]; then
+    have curl && have python3 || die "Private GitHub downloads require curl and Python."
+    [[ "$AUTH_TOKEN" =~ ^[A-Za-z0-9_]+$ ]] || die "Invalid GitHub token format."
+fi
 
 if [ "$(uname -s 2>/dev/null || true)" != "Linux" ] ||
     [ "$(uname -m 2>/dev/null || true)" != "x86_64" ]; then
@@ -221,7 +221,7 @@ fi
 
 if [ -z "$VERSION" ]; then
     if [ "$VERSION_EXPLICIT" = 0 ] && [ -z "$BASE_URL" ] && [ -n "$REPO" ]; then
-        VERSION="$(latest_github_version "$REPO" 2>/dev/null || true)"
+        VERSION="$(latest_github_version 2>/dev/null || true)"
     fi
     if [ -z "$VERSION" ]; then
         VERSION="$(local_version 2>/dev/null || true)"
@@ -277,8 +277,28 @@ trap cleanup EXIT
 umask 077
 printf 'Downloading Clippiz %s\n' "$VERSION"
 printf 'Source: %s\n' "$BASE_URL"
-fetch "${BASE_URL}/SHA256SUMS" "$TMP/SHA256SUMS"
-fetch "${BASE_URL}/${RUN_NAME}" "$TMP/${RUN_NAME}"
+if [ -n "$AUTH_TOKEN" ]; then
+    release="$(github_api "tags/v${VERSION}" application/vnd.github+json --max-time 30)" ||
+        die "Could not retrieve GitHub release metadata."
+    ids="$(python3 -c '
+import json, sys
+assets = json.load(sys.stdin)["assets"]
+for name in sys.argv[1:]:
+    ids = [a["id"] for a in assets if a["name"] == name]
+    if len(ids) != 1 or type(ids[0]) is not int or ids[0] <= 0:
+        sys.exit("Missing or invalid release asset: " + name)
+    print(ids[0], end=" ")
+' SHA256SUMS "$RUN_NAME" <<< "$release")" || die "Could not select release assets."
+    read -r checksum_id installer_id <<< "$ids"
+    github_api "assets/${checksum_id}" application/octet-stream -o "$TMP/SHA256SUMS" ||
+        die "Could not download the checksum manifest."
+    github_api "assets/${installer_id}" application/octet-stream -o "$TMP/${RUN_NAME}" ||
+        die "Could not download the installer."
+else
+    fetch "${BASE_URL}/SHA256SUMS" "$TMP/SHA256SUMS"
+    fetch "${BASE_URL}/${RUN_NAME}" "$TMP/${RUN_NAME}"
+fi
+unset AUTH_TOKEN
 
 expected="$(awk -v f="$RUN_NAME" '$2 == f { print $1; exit }' "$TMP/SHA256SUMS")"
 [ -n "$expected" ] || die "SHA256SUMS has no entry for ${RUN_NAME}"
