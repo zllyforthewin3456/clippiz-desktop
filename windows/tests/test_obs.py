@@ -61,6 +61,15 @@ class _FakeWS:
 
 
 class ObsClientTests(unittest.TestCase):
+    def test_remote_connections_require_tls(self) -> None:
+        self.assertEqual(obs.ObsClient().url, "ws://127.0.0.1:4455")
+        self.assertEqual(obs.ObsClient("::1").url, "ws://[::1]:4455")
+        self.assertEqual(obs.ObsClient("obs.example").url, "wss://obs.example:4455")
+        with mock.patch.object(obs, "_open_websocket") as open_websocket:
+            with self.assertRaisesRegex(obs.ObsError, "secure wss://"):
+                obs.ObsClient("ws://obs.example:4455").connect()
+        open_websocket.assert_not_called()
+
     def test_auth_string(self) -> None:
         password = "supersecretpassword"
         salt = "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI="

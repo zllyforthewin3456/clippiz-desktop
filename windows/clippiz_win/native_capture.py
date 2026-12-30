@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -22,10 +23,34 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable
 
-from . import config, paths, winutil
+from . import capture_process, config, paths, winutil
 from .obs import ObsError
 
 _SEGMENT_RE = re.compile(r"^seg_(\d+)\.ts$", re.IGNORECASE)
+_SESSION_RE = re.compile(r"session_[a-z0-9_]{8}")
+
+
+def discard_abandoned_buffers() -> None:
+    """Remove unsaved replay segments after acquiring the app's instance lock."""
+    root = paths.ring_dir()
+    try:
+        metadata = root.lstat()
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            return
+        for session in root.iterdir():
+            if _SESSION_RE.fullmatch(session.name):
+                metadata = session.lstat()
+                if (
+                    stat.S_ISDIR(metadata.st_mode)
+                    and not getattr(metadata, "st_file_attributes", 0)
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    shutil.rmtree(session, ignore_errors=True)
+    except OSError:
+        pass
 
 
 def _format_number(value: float) -> str:
@@ -80,15 +105,16 @@ def _window_id(cfg: dict[str, Any]) -> int:
 
 
 def capture_input_spec(cfg: dict[str, Any]) -> str:
-    """Return the gdigrab input argument: ``desktop`` or ``title=<title>``."""
+    """Return the gdigrab input argument for the exact selected window."""
     mode = str(cfg.get("capture_mode") or "fullscreen").strip().lower()
     if mode == "window":
         title = str(cfg.get("capture_window_title") or "").strip()
-        if not title:
+        hwnd = _window_id(cfg)
+        if not hwnd or not title:
             raise ValueError(
-                "Specific-window capture requires a non-empty window title."
+                "Select an open window in Settings before starting window capture."
             )
-        return f"title={title}"
+        return f"hwnd={hwnd}"
     return "desktop"
 
 
@@ -145,6 +171,8 @@ def build_capture_command(
 
     cmd.extend(
         [
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-c:v",
             "libx264",
             "-preset",
@@ -322,6 +350,8 @@ class NativeController:
 
     @staticmethod
     def _default_popen(cmd: list[str], **kwargs) -> Any:
+        if os.name == "nt":
+            return capture_process.start_capture_process(cmd, **kwargs)
         return winutil.popen_hidden(cmd, **kwargs)
 
     # ------------------------------------------------------------ lifecycle

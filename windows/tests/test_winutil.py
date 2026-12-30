@@ -123,6 +123,7 @@ class WinutilTests(unittest.TestCase):
             winutil.window_available(101, "Valorant", windows=windows)
         )
         self.assertFalse(winutil.window_available(0, "", windows=windows))
+        self.assertFalse(winutil.window_available(0, "Valorant", windows=windows))
         self.assertTrue(
             winutil.window_available(
                 100,

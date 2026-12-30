@@ -445,6 +445,19 @@ def run_selftest(report_path: str = "") -> int:
             raise RuntimeError(f"Stop capture failed: {stop.get('error')}")
         step("capture_stop", True, stop.get("message", "stopped"))
 
+        window.cfg.update(
+            capture_mode="window",
+            capture_window_id=int(window.winId()),
+            capture_window_title=window.windowTitle(),
+        )
+        start = window._start_capture_request(show_errors=False)
+        if not start.get("ok") or not _wait_for(app, lambda: len(segment_files()) >= 2, 20.0):
+            raise RuntimeError(f"Selected-window capture failed: {window.controller.status()}")
+        stop = window._stop_capture_request(show_errors=False)
+        if not stop.get("ok"):
+            raise RuntimeError(f"Selected-window capture could not stop: {stop}")
+        step("selected_window_capture", True, "FFmpeg recorded the selected window handle.")
+
         report["ok"] = True
         return 0
     except Exception as exc:

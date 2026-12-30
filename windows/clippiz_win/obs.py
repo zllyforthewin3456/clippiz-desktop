@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import itertools
 import json
 import threading
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 OP_HELLO = 0
 OP_IDENTIFY = 1
@@ -49,9 +51,20 @@ def _open_websocket(url: str, timeout: float):
             "The 'websocket-client' package is required. Run: pip install -r windows/requirements.txt"
         ) from exc
     try:
-        return websocket.create_connection(url, timeout=timeout, enable_multithread=True)
+        return websocket.create_connection(
+            url, timeout=timeout, enable_multithread=True, redirect_limit=0
+        )
     except Exception as exc:
         raise ObsError(f"Could not connect to OBS at {url}: {exc}") from exc
+
+
+def _is_loopback(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class ObsClient:
@@ -84,10 +97,28 @@ class ObsClient:
 
     @property
     def url(self) -> str:
-        if self.host.startswith(("ws://", "wss://")):
-            base = self.host.rstrip("/")
-            return base
-        return f"ws://{self.host}:{self.port}"
+        if "://" in self.host:
+            url = self.host
+        else:
+            host = self.host.strip("[]")
+            scheme = "ws" if _is_loopback(host) else "wss"
+            address = f"[{host}]" if ":" in host else host
+            url = f"{scheme}://{address}:{self.port}"
+        try:
+            endpoint = urlsplit(url)
+            hostname = endpoint.hostname
+            port = endpoint.port
+        except ValueError as exc:
+            raise ObsError("Invalid OBS WebSocket address") from exc
+        if (
+            not hostname or endpoint.scheme not in ("ws", "wss")
+            or endpoint.username is not None or endpoint.password is not None
+            or endpoint.fragment or port == 0
+        ):
+            raise ObsError("Invalid OBS WebSocket address")
+        if endpoint.scheme == "ws" and not _is_loopback(hostname):
+            raise ObsError("Remote OBS requires a secure wss:// connection.")
+        return url
 
     @property
     def connected(self) -> bool:

@@ -33,17 +33,27 @@ class ShareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             share.dropfiles_payload([])
 
-    def test_mp4_is_returned_as_is_without_ffmpeg(self) -> None:
+    def test_mp4_is_remuxed_without_metadata_and_pruned_when_source_is_gone(self) -> None:
         clip = self.root / "clip.mp4"
         clip.write_bytes(b"mp4")
-        called = []
+
+        def fake_run(cmd, **_kwargs):
+            self.assertEqual(cmd[cmd.index("-c") + 1], "copy")
+            self.assertEqual(cmd[cmd.index("-map_metadata") + 1], "-1")
+            Path(cmd[-1]).write_bytes(b"clean mp4")
+            return SimpleNamespace(returncode=0)
+
         result = share.prepare_mp4_for_paste(
             clip,
             share_dir=self.share_dir,
-            ffmpeg_finder=lambda _configured: called.append("finder"),
+            run_command=fake_run,
+            ffmpeg_finder=lambda _configured: Path("/tools/ffmpeg.exe"),
         )
-        self.assertEqual(result, clip)
-        self.assertEqual(called, [])
+        self.assertEqual(result.read_bytes(), b"clean mp4")
+        self.assertEqual(clip.read_bytes(), b"mp4")
+        self.assertEqual(share.prune_share_cache(self.share_dir, source_paths=[clip]), [])
+        clip.unlink()
+        self.assertEqual(share.prune_share_cache(self.share_dir, source_paths=[]), [result])
 
     def test_non_mp4_is_converted_once_and_cached(self) -> None:
         source = self.root / "clip.mkv"

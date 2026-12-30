@@ -93,7 +93,7 @@ class RealMediaTests(unittest.TestCase):
         ]
         if audio:
             args += ["-c:a", "aac", "-b:a", "64k"]
-        args += [str(path)]
+        args += ["-metadata", "artist=Synthetic demo creator", str(path)]
         cls._run_ffmpeg(args)
 
     def test_real_scan_duration_thumbnail_and_frame(self) -> None:
@@ -164,6 +164,15 @@ class RealMediaTests(unittest.TestCase):
             converted,
         )
         self.assertEqual(self._digest(self.media_convert), before)
+        for source in (self.media_a, self.media_convert):
+            with self.subTest(source=source.suffix):
+                prepared = share.prepare_mp4_for_paste(source, share_dir=share_dir)
+                result = winutil.run_hidden(
+                    [str(self.ffprobe), "-v", "error", "-show_entries",
+                     "format_tags=artist", "-of", "default=nw=1", str(prepared)]
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Synthetic demo creator", result.stdout)
 
     def test_real_native_controller_save_concats_ts_segments(self) -> None:
         ring_root = self.root / "ring"

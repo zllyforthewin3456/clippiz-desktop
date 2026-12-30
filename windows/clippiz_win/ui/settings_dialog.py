@@ -142,7 +142,7 @@ class SettingsDialog(QDialog):
         self._storage_cleanup_job: _StorageCleanupJob | None = None
         self._audio_detect_job: _AudioDevicesJob | None = None
         self._window_choices: list = [None]
-        self._missing_window_titles: set[str] = set()
+        self._missing_window: winutil.WindowInfo | None = None
         self._saved_window_id = int(cfg.get("capture_window_id") or 0)
         self._saved_window_title = str(cfg.get("capture_window_title") or "")
         self._positions_path = getattr(parent, "player_positions_path", None)
@@ -1471,10 +1471,10 @@ class SettingsDialog(QDialog):
                 "No visible windows found. Open the app/game, then click Refresh."
             )
             return
-        if selected is not None and selected.title in self._missing_window_titles:
+        if selected is not None and selected is self._missing_window:
             self._window_status_label.setText(
                 f"Selected window “{selected.title}” is not currently open. "
-                "Open it again, click Refresh, or choose another window."
+                "Refresh and explicitly select an open window."
             )
             return
         count = len(self._window_choices) - 1
@@ -1493,20 +1493,22 @@ class SettingsDialog(QDialog):
         except Exception:
             windows = []
         choices: list = [None]
-        missing: set[str] = set()
-        if wanted_title and not any(window.title == wanted_title for window in windows):
-            choices.append(winutil.WindowInfo(wanted_id, wanted_title, "", 0))
-            missing.add(wanted_title)
+        self._missing_window = None
+        if wanted_title and not any(
+            window.hwnd == wanted_id and window.title == wanted_title
+            for window in windows
+        ):
+            self._missing_window = winutil.WindowInfo(wanted_id, wanted_title, "", 0)
+            choices.append(self._missing_window)
         choices.extend(windows)
         self._window_choices = choices
-        self._missing_window_titles = missing
         self._window_combo.blockSignals(True)
         self._window_combo.clear()
         self._window_combo.addItem("Select a window…", 0)
         for index, window in enumerate(choices):
             if window is None:
                 continue
-            suffix = " — not currently open" if window.title in missing else ""
+            suffix = " — not currently open" if window is self._missing_window else ""
             process = f" — {window.process_name}" if window.process_name else ""
             self._window_combo.addItem(f"{window.title}{process}{suffix}", index)
         selected_index = 0
@@ -1514,14 +1516,9 @@ class SettingsDialog(QDialog):
             for index, window in enumerate(choices):
                 if window is None:
                     continue
-                if window.title == wanted_title and (not wanted_id or int(window.hwnd) == wanted_id):
+                if window.title == wanted_title and window.hwnd == wanted_id:
                     selected_index = index
                     break
-            if selected_index == 0:
-                for index, window in enumerate(choices):
-                    if window is not None and window.title == wanted_title:
-                        selected_index = index
-                        break
         position = self._window_combo.findData(selected_index)
         self._window_combo.setCurrentIndex(position if position >= 0 else 0)
         self._window_combo.blockSignals(False)
@@ -1881,7 +1878,7 @@ class SettingsDialog(QDialog):
                     "Recording source to Full Screen."
                 )
                 return
-            if selected_window.title in self._missing_window_titles:
+            if selected_window is self._missing_window:
                 self._show_error(
                     f"Selected capture window “{selected_window.title}” is not "
                     "currently open. Open it, click Refresh, or choose another window."

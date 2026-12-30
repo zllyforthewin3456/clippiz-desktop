@@ -15,7 +15,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Optional
 
-from . import paths
+from . import credentials, paths
 from .hotkey import DEFAULT_HOTKEY, normalize_hotkey
 
 SAVE_SOUND_CHOICES = ("chime", "pop", "success", "custom", "off")
@@ -786,17 +786,38 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         except OSError:
             pass
         return normalize_config({})
-    return normalize_config(raw)
+    normalized = normalize_config(raw)
+    if os.name == "nt" and isinstance(raw, dict):
+        protected = raw.get("obs_password_dpapi")
+        if isinstance(protected, str) and protected:
+            try:
+                normalized["obs_password"] = credentials.unprotect(protected)
+            except (OSError, ValueError):
+                normalized["obs_password"] = ""
+        elif normalized["obs_password"]:
+            # Migrate legacy plaintext using the same atomic writer as Apply.
+            # Leave the original intact if encryption or file access fails.
+            try:
+                if target.read_text(encoding="utf-8") == text:
+                    save_config(normalized, target)
+            except (OSError, UnicodeError):
+                pass
+    return normalized
 
 
 def save_config(cfg: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
     target = Path(path) if path is not None else paths.config_file()
     normalized = normalize_config(cfg)
+    stored = dict(normalized)
+    if os.name == "nt":
+        password = stored.pop("obs_password")
+        if password:
+            stored["obs_password_dpapi"] = credentials.protect(password)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".config-", suffix=".json", dir=str(target.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(normalized, fh, indent=2, sort_keys=True)
+            json.dump(stored, fh, indent=2, sort_keys=True)
             fh.write("\n")
             fh.flush()
             os.fsync(fh.fileno())

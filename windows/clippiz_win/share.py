@@ -1,9 +1,7 @@
 """Clipboard sharing helpers for the Windows Clippiz build.
 
-Windows paste targets (Explorer, Discord, Slack, Teams, etc.) accept copied
-files through the standard CF_HDROP clipboard format. MP4 clips are shared
-as-is; other containers are converted by FFmpeg into a private cache folder
-before being put on the clipboard. Originals are never modified.
+Windows paste targets receive short-lived MP4 copies with container and stream
+metadata removed. Originals are never modified.
 """
 from __future__ import annotations
 
@@ -14,26 +12,22 @@ import struct
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from . import paths, winutil
 
 SHARE_MAX_FILES = 12
-SHARE_MAX_AGE_DAYS = 7
+SHARE_MAX_AGE_DAYS = 1 / 24
 DEFAULT_CONVERT_TIMEOUT = 180.0
 CF_HDROP = 15
 GMEM_MOVEABLE = 0x0002
 
-_SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_EXPORT_RE = re.compile(r"Clippiz-([0-9a-f]{24})-([0-9a-f]{16})\.mp4")
+_LEGACY_EXPORT_RE = re.compile(r".+-[0-9a-f]{16}\.mp4")
 
 
 class ShareError(RuntimeError):
     """Raised when a clip cannot be prepared or copied to the clipboard."""
-
-
-def _safe_stem(stem: str) -> str:
-    cleaned = _SAFE_STEM_RE.sub("_", str(stem or "")).strip(" .")
-    return (cleaned or "clip")[:80]
 
 
 def _share_dir(share_dir: Path | str | None = None) -> Path:
@@ -46,17 +40,14 @@ def _share_dir(share_dir: Path | str | None = None) -> Path:
     return target
 
 
-def _source_digest(source: Path, stat_result: os.stat_result) -> str:
-    try:
-        resolved = str(source.resolve())
-    except OSError:
-        resolved = str(source)
-    material = (
-        f"{resolved}\0{stat_result.st_mtime_ns}\0{stat_result.st_size}".encode(
-            "utf-8", "surrogateescape"
-        )
-    )
-    return hashlib.sha256(material).hexdigest()[:16]
+def _source_key(source: Path) -> str:
+    path = os.path.normcase(os.path.abspath(source))
+    return hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+
+
+def _source_version(stat_result: os.stat_result) -> str:
+    version = f"{stat_result.st_mtime_ns}:{stat_result.st_size}".encode("ascii")
+    return hashlib.sha256(version).hexdigest()[:16]
 
 
 def prune_share_cache(
@@ -65,19 +56,27 @@ def prune_share_cache(
     keep: Path | None = None,
     max_files: int = SHARE_MAX_FILES,
     max_age_days: float = SHARE_MAX_AGE_DAYS,
+    source_paths: Iterable[Path] | None = None,
 ) -> list[Path]:
     """Remove old/extra converted MP4s; never follows symlinks."""
     folder = Path(share_dir) if share_dir is not None else paths.cache_dir() / "share"
-    if not folder.is_dir():
+    if folder.is_symlink() or not folder.is_dir():
         return []
     entries: list[tuple[Path, float]] = []
     try:
         children = list(folder.iterdir())
     except OSError:
         return []
+    sources = None
+    if children and source_paths is not None:
+        sources = {_source_key(path): path for path in source_paths}
     for child in children:
         try:
             if child.is_symlink() or not child.is_file():
+                continue
+            if child.name.startswith(".clippiz-share-") and child.suffix == ".part":
+                if time.time() - child.stat().st_mtime > SHARE_MAX_AGE_DAYS * 86400:
+                    child.unlink()
                 continue
             if child.suffix.lower() != ".mp4":
                 continue
@@ -92,7 +91,17 @@ def prune_share_cache(
             continue
         too_many = index >= max_files
         too_old = max_age_days > 0 and now - mtime > max_age_days * 86400
-        if not (too_many or too_old):
+        export = _EXPORT_RE.fullmatch(entry.name)
+        orphan = False
+        if sources is not None and export is not None:
+            try:
+                orphan = _source_version(sources[export[1]].stat()) != export[2]
+            except (KeyError, FileNotFoundError):
+                orphan = True
+            except OSError:
+                pass
+        legacy = export is None and bool(_LEGACY_EXPORT_RE.fullmatch(entry.name))
+        if not (too_many or too_old or orphan or legacy):
             continue
         try:
             entry.unlink()
@@ -118,19 +127,15 @@ def prepare_mp4_for_paste(
         source_stat = source.stat()
     except OSError as exc:
         raise ShareError("Clip file is no longer available") from exc
-    if source.suffix.lower() == ".mp4":
-        return source
-
     finder = ffmpeg_finder or winutil.find_ffmpeg_executable
     ffmpeg = finder("")
     if ffmpeg is None:
         raise ShareError(
-            "FFmpeg was not found; it is needed to convert this clip to MP4."
+            "FFmpeg was not found; it is needed to prepare a private share copy."
         )
     folder = _share_dir(share_dir)
-    stem = _safe_stem(source.stem)
-    digest = _source_digest(source, source_stat)
-    destination = folder / f"{stem}-{digest}.mp4"
+    digest = _source_version(source_stat)
+    destination = folder / f"Clippiz-{_source_key(source)}-{digest}.mp4"
     try:
         if (
             destination.is_file()
@@ -144,7 +149,7 @@ def prepare_mp4_for_paste(
         pass
 
     fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{stem}-", suffix=".part", dir=str(folder)
+        prefix=".clippiz-share-", suffix=".part", dir=str(folder)
     )
     os.close(fd)
     tmp_path: Path | None = Path(tmp_name)
@@ -161,24 +166,24 @@ def prepare_mp4_for_paste(
         "0:v:0?",
         "-map",
         "0:a:0?",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "160k",
+        "-map_metadata", "-1",
+        "-map_metadata:s", "-1",
+        "-map_chapters", "-1",
+    ]
+    if source.suffix.lower() == ".mp4":
+        cmd.extend(["-c", "copy"])
+    else:
+        cmd.extend([
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+        ])
+    cmd.extend([
         "-movflags",
         "+faststart",
         "-f",
         "mp4",
         str(tmp_path),
-    ]
+    ])
     runner = run_command or winutil.run_hidden
     try:
         try:
@@ -199,6 +204,11 @@ def prepare_mp4_for_paste(
         if size <= 0:
             raise ShareError("FFmpeg did not produce a converted clip.")
         try:
+            current = source.stat()
+            if (current.st_mtime_ns, current.st_size) != (
+                source_stat.st_mtime_ns, source_stat.st_size
+            ):
+                raise ShareError("The original clip changed while preparing the share copy.")
             os.replace(tmp_path, destination)
         except OSError as exc:
             raise ShareError(f"Could not finalize converted clip: {exc}") from exc

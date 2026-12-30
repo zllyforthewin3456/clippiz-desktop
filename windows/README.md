@@ -59,9 +59,9 @@ Clippiz **Settings**:
   gdigrab) or `window` (records one selected visible window)
 - `capture_window_id` / `capture_window_title`: saved HWND and exact title for
   the selected window; Settings → Capture lists visible windows with
-  **Refresh windows**. Keep the window open while capturing — closing it
-  stops capture with a clear error and never falls back to the desktop. Legacy
-  OBS uses its own scene/sources and disables the built-in source controls.
+  **Refresh windows**. Window capture requires FFmpeg 7.0 or newer. If the
+  selected window closes, capture stops; explicitly select the reopened window
+  before restarting. Legacy OBS uses its own scene/sources.
 
 Audio devices are DirectShow names. List them on Windows with:
 
@@ -362,8 +362,10 @@ is first-profile-wins. Metadata-only profiles (name/category/matcher changes)
 never restart capture; capture-setting profile switches debounce ~1s and
 restart built-in FFmpeg capture automatically. Legacy OBS never auto-restarts
 on profile switches and still uses the profile for category/naming.
-The OBS WebSocket password is stored locally in `config.json` as plain text
-for this MVP. Do not share that file.
+Windows encrypts the optional OBS password for the current user with DPAPI.
+Clippiz migrates an existing plaintext password when it opens the config.
+Remote OBS addresses require `wss://`; plain `ws://` is supported on loopback
+only.
 
 ## Features in this MVP
 
@@ -408,9 +410,10 @@ for this MVP. Do not share that file.
   oldest-over-limit clips (`max_clips`) after startup, Settings apply, clips
   folder changes, and successful saves; low-disk warning label from
   `min_free_space_gb`
-- Copy clip to clipboard as a file (`CF_HDROP`) so it can be pasted into
-  Discord, Slack, Explorer, or other Windows apps; non-MP4 clips are converted
-  to temporary MP4s in the private cache with bundled FFmpeg
+- Share clips as clipboard files (`CF_HDROP`) for pasting into other Windows
+  apps. FFmpeg makes temporary MP4s without source metadata or chapters.
+  Share copies expire after an hour and are removed when Clippiz sees that
+  the source is no longer in the library.
 - **Automatic game/app categories (on by default):** when you save a clip
   from the app, tray, or global hotkey, Clippiz checks the foreground window
   and moves the saved clip into a category created for that game/app

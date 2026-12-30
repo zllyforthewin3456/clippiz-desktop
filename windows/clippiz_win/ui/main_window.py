@@ -503,6 +503,7 @@ class MainWindow(QMainWindow):
             self._clip_timer = QTimer(self)
             self._clip_timer.setInterval(10000)
             self._clip_timer.timeout.connect(self._refresh_visible_clips)
+            self._clip_timer.timeout.connect(self._prune_share_copies)
             self._clip_timer.start()
             self._clips_change_timer = QTimer(self)
             self._clips_change_timer.setSingleShot(True)
@@ -1556,6 +1557,9 @@ class MainWindow(QMainWindow):
         if not self._really_quit and self.isVisible() and not self.isMinimized():
             self._refresh_clips()
 
+    def _prune_share_copies(self) -> None:
+        share.prune_share_cache(source_paths=(clip.path for clip in self._all_clips))
+
     def _sync_clips_watcher(self, category_names: list[str] | tuple[str, ...]) -> None:
         watcher = self._clips_watcher
         if watcher is None:
@@ -1589,6 +1593,7 @@ class MainWindow(QMainWindow):
             library.ALL_CATEGORIES,
             probe_missing=False,
         )
+        share.prune_share_cache(source_paths=(clip.path for clip in all_clips))
         try:
             pruned = library._require_categories().prune_category_meta(
                 valid_names=set(category_names),

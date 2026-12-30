@@ -88,6 +88,12 @@ jobs:
           Write-Host "FFmpeg: $ffmpeg"
           Write-Host "FFprobe: $ffprobe"
 
+      - name: Verify real-media processing and share metadata
+        shell: pwsh
+        env:
+          PYTHONPATH: "${{ github.workspace }}\\windows;${{ github.workspace }}\\src"
+        run: python -m unittest discover -s windows/tests -p test_real_media.py -v
+
       - name: Run built EXE and installer smoke tests
         shell: pwsh
         env:

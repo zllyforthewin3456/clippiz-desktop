@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -232,6 +233,10 @@ class ConfigTests(unittest.TestCase):
             path,
         )
         self.assertEqual(saved["obs_port"], 4466)
+        if os.name == "nt":
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("obs_password", stored)
+            self.assertTrue(stored["obs_password_dpapi"])
         loaded = config.load_config(path)
         self.assertEqual(loaded["obs_host"], "192.168.1.10")
         self.assertEqual(loaded["obs_password"], "secret")
@@ -244,6 +249,14 @@ class ConfigTests(unittest.TestCase):
         backups = list(self.dir.glob("config.broken-*.json"))
         self.assertEqual(len(backups), 1)
         self.assertFalse(path.exists())
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows DPAPI")
+    def test_legacy_obs_password_is_migrated_on_load(self) -> None:
+        path = self.dir / "config.json"
+        path.write_text('{"obs_password":"sample-password"}', encoding="utf-8")
+        self.assertEqual(config.load_config(path)["obs_password"], "sample-password")
+        self.assertNotIn("sample-password", path.read_text(encoding="utf-8"))
+        self.assertEqual(config.load_config(path)["obs_password"], "sample-password")
 
     def test_non_object_json_falls_back(self) -> None:
         path = self.dir / "config.json"

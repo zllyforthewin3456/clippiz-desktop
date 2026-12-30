@@ -368,16 +368,16 @@ def window_available(
 ) -> bool:
     """Check that the configured capture window still exists with its title."""
     expected = str(title or "").strip()
-    if not expected:
-        return False
     try:
         handle = int(hwnd or 0)
     except (TypeError, ValueError, OverflowError):
-        handle = 0
+        return False
+    if not expected or handle <= 0:
+        return False
     if windows is not None:
         return any(
             str(item.title or "").strip() == expected
-            and (not handle or int(item.hwnd) == handle)
+            and int(item.hwnd) == handle
             for item in windows
         )
     if is_window is not None or get_title is not None:
@@ -391,25 +391,7 @@ def window_available(
         return False
     if not IS_WINDOWS:
         return False
-    if handle and is_window_open(handle):
-        current = window_title_for_hwnd(handle)
-        if current:
-            return current == expected
-    if handle:
-        # If the saved hwnd is stale, still allow a visible window with the
-        # exact configured title (gdigrab selects by title).
-        try:
-            if any(
-                item.title.strip() == expected for item in list_windows()
-            ):
-                return True
-        except Exception:
-            return False
-        return False
-    try:
-        return any(item.title.strip() == expected for item in list_windows())
-    except Exception:
-        return False
+    return is_window_open(handle) and window_title_for_hwnd(handle) == expected
 
 
 class ForegroundTracker:

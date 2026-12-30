@@ -711,6 +711,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             app.aboutToQuit.connect(server.stop)
+            if os.name == "nt":
+                from .native_capture import discard_abandoned_buffers
+
+                discard_abandoned_buffers()
         app.aboutToQuit.connect(window._teardown_hotkey)
         app.aboutToQuit.connect(lambda: window.controller.disconnect())
         if not minimized or not window.tray_available:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -111,6 +113,41 @@ class NativeCaptureTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
+
+    @unittest.skipUnless(os.name == "nt", "requires a Windows job object")
+    def test_capture_child_stops_when_owner_exits_without_cleanup(self) -> None:
+        import _winapi
+
+        owner_code = """
+import os, sys
+from clippiz_win.capture_process import start_capture_process
+with open(os.devnull, "w") as log:
+    child = start_capture_process(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        cwd=os.getcwd(),
+        stderr=log,
+    )
+    print(child.pid, flush=True)
+    sys.stdin.readline()
+    os._exit(0)
+"""
+        with subprocess.Popen(
+            [sys.executable, "-c", owner_code],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as owner:
+            handle = None
+            try:
+                pid = int(owner.stdout.readline())
+                handle = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+                self.assertEqual(_winapi.WaitForSingleObject(handle, 0), 0x102)
+                owner.communicate("exit\n", timeout=10)
+                self.assertEqual(owner.returncode, 0)
+                self.assertEqual(_winapi.WaitForSingleObject(handle, 5000), 0)
+            finally:
+                if owner.poll() is None:
+                    owner.kill()
+                if handle is not None:
+                    _winapi.CloseHandle(handle)
 
     def test_status_remains_lock_free_while_save_holds_lock(self) -> None:
         import threading
@@ -286,7 +323,7 @@ class NativeCaptureTests(unittest.TestCase):
             window_cfg, "/ffmpeg", self.root / "win"
         )
         self.assertEqual(
-            cmd[cmd.index("-i") + 1], "title=My Game - Window"
+            cmd[cmd.index("-i") + 1], "hwnd=123"
         )
         self.assertNotIn("desktop", cmd)
         missing_title = config.normalize_config(
@@ -325,7 +362,7 @@ class NativeCaptureTests(unittest.TestCase):
         first_cmd = harness.popen_calls[0][0]
         self.assertEqual(
             first_cmd[first_cmd.index("-i") + 1],
-            "title=My Game - Window",
+            "hwnd=123",
         )
         session = Path(first_cmd[-1]).parent
         # Closing the selected window stops built-in capture with a clear error.
