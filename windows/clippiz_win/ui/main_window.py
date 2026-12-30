@@ -295,8 +295,8 @@ class _ImportJob(QRunnable):
         for source in self.sources:
             try:
                 library.import_clip(source, self.category, self.clips_dir)
-            except (ValueError, OSError, RuntimeError) as exc:
-                errors.append(f"{source.name}: {exc}")
+            except Exception as exc:
+                errors.append(f"{source.name}: {type(exc).__name__}: {exc}")
             else:
                 imported += 1
         self.signals.finished.emit(self, imported, errors)
