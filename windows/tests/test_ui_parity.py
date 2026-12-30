@@ -1361,6 +1361,16 @@ class WindowsUiParityTests(unittest.TestCase):
                 self.assertIn("registry denied", result.get("warning", ""))
                 self.assertIn("Startup warning", result["message"])
 
+                # The packaged selftest reloads its config without changing
+                # the user's startup registration.
+                with mock.patch.object(
+                    main_window_module.winutil, "apply_start_with_windows"
+                ) as apply_startup:
+                    result = window._reload_from_disk(sync_startup=False)
+                self.assertTrue(result["ok"], result)
+                self.assertNotIn("warning", result)
+                apply_startup.assert_not_called()
+
                 # Controller exception during reload is reported, not raised.
                 window.cfg = config.load_config(cfg_path)
                 window.controller = controller

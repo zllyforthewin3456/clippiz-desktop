@@ -2537,7 +2537,9 @@ class MainWindow(QMainWindow):
         payload["message"] = "Capture restarted."
         return payload
 
-    def _reload_from_disk(self, *, show_errors: bool = False) -> dict:
+    def _reload_from_disk(
+        self, *, show_errors: bool = False, sync_startup: bool = True
+    ) -> dict:
         busy = self._busy_error()
         if busy:
             if show_errors:
@@ -2680,12 +2682,13 @@ class MainWindow(QMainWindow):
             error = str(exc) or type(exc).__name__
             self._apply_status(self.controller.status())
         startup_error = ""
-        try:
-            winutil.apply_start_with_windows(
-                bool(latest.get("start_with_windows", False))
-            )
-        except OSError as exc:
-            startup_error = str(exc)
+        if sync_startup:
+            try:
+                winutil.apply_start_with_windows(
+                    bool(latest.get("start_with_windows", False))
+                )
+            except OSError as exc:
+                startup_error = str(exc)
         self._setup_hotkey()
         self._update_hotkey_badge()
         self._update_cfg_dependent_ui()

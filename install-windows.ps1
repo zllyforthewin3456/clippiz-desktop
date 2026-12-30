@@ -60,7 +60,7 @@ One-line install:
 Options:
   -Version VERSION       Install a specific release (default: latest)
   -Repo OWNER/REPO       GitHub repository (default: $DefaultRepo)
-  -BaseUrl URL           Download from a release mirror/folder instead of GitHub
+  -BaseUrl URL           Download from a release mirror without GitHub credentials
   -GitHubToken TOKEN     Token for a private repository (or env CLIPPIZ_GITHUB_TOKEN/GITHUB_TOKEN/GH_TOKEN)
   -LocalSource           Install windows\install.ps1 from this source checkout
   -Help                  Show this help
@@ -143,11 +143,20 @@ if ($localInstaller) {
     return
 }
 
-function Get-AuthHeaders {
-    param([string]$Accept = "")
+function Get-ReleaseHeaders {
+    param(
+        [uri]$Url,
+        [string]$Accept = ""
+    )
     $headers = @{ "User-Agent" = "Clippiz-Installer" }
-    if ($Accept) { $headers["Accept"] = $Accept }
-    if ($GitHubToken) { $headers["Authorization"] = "Bearer $GitHubToken" }
+    if (
+        -not $BaseUrl -and $Url.IsAbsoluteUri -and
+        $Url.Scheme -eq "https" -and $Url.Host -eq "api.github.com" -and
+        $Url.IsDefaultPort -and -not $Url.UserInfo
+    ) {
+        if ($Accept) { $headers["Accept"] = $Accept }
+        if ($GitHubToken) { $headers["Authorization"] = "Bearer $GitHubToken" }
+    }
     return $headers
 }
 
@@ -178,13 +187,13 @@ function Resolve-ReleaseUrls {
         return $resolved
     }
     if ($GitHubToken) {
-        $apiHeaders = Get-AuthHeaders "application/vnd.github+json"
         if ($Version) {
             $tag = "v" + ($Version -replace "^v", "")
             $endpoint = "https://api.github.com/repos/$Repo/releases/tags/$tag"
         } else {
             $endpoint = "https://api.github.com/repos/$Repo/releases/latest"
         }
+        $apiHeaders = Get-ReleaseHeaders -Url $endpoint -Accept "application/vnd.github+json"
         try {
             $release = Invoke-RestMethod -Uri $endpoint -Headers $apiHeaders -UseBasicParsing -TimeoutSec 30
         } catch {
@@ -207,10 +216,7 @@ function Resolve-ReleaseUrls {
 
 function Save-ReleaseFile {
     param([string]$Url, [string]$Destination, [string]$Label)
-    $headers = Get-AuthHeaders
-    if ($Url -match '^https://api\.github\.com/') {
-        $headers["Accept"] = "application/octet-stream"
-    }
+    $headers = Get-ReleaseHeaders -Url $Url -Accept "application/octet-stream"
     $lastMessage = "download failed"
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         try {

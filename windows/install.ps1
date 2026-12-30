@@ -392,9 +392,6 @@ function Install-FfmpegDirect {
     $toolsRoot = Join-Path $InstallDir "tools\ffmpeg"
     $extractDir = Join-Path $temp "ffmpeg-extract"
     try {
-        if (Test-Path -LiteralPath $extractDir) {
-            Remove-Item -LiteralPath $extractDir -Recurse -Force
-        }
         Expand-ZipArchive -ZipPath $zipPath -DestinationPath $extractDir
     } catch {
         Fail "Could not extract FFmpeg: $($_.Exception.Message)"
@@ -424,47 +421,13 @@ function Expand-ZipArchive {
         [string]$ZipPath,
         [string]$DestinationPath
     )
-    Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
-    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
-    $destRoot = [IO.Path]::GetFullPath($DestinationPath)
-    New-Item -ItemType Directory -Path $destRoot -Force | Out-Null
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
-    try {
-        foreach ($entry in $archive.Entries) {
-            if (-not $entry.Name) {
-                $dirTarget = [IO.Path]::GetFullPath((Join-Path $destRoot $entry.FullName))
-                if (-not $dirTarget.StartsWith($destRoot, [StringComparison]::OrdinalIgnoreCase)) {
-                    throw "Refusing to extract outside destination: $($entry.FullName)"
-                }
-                New-Item -ItemType Directory -Path $dirTarget -Force | Out-Null
-                continue
-            }
-            $target = [IO.Path]::GetFullPath((Join-Path $destRoot $entry.FullName))
-            if (-not $target.StartsWith($destRoot, [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Refusing to extract outside destination: $($entry.FullName)"
-            }
-            $parent = Split-Path -Parent $target
-            if ($parent) {
-                New-Item -ItemType Directory -Path $parent -Force | Out-Null
-            }
-            if (Test-Path -LiteralPath $target) {
-                Remove-Item -LiteralPath $target -Force
-            }
-            $entryStream = $entry.Open()
-            try {
-                $fileStream = [IO.File]::Open($target, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
-                try {
-                    $entryStream.CopyTo($fileStream)
-                } finally {
-                    $fileStream.Dispose()
-                }
-            } finally {
-                $entryStream.Dispose()
-            }
-        }
-    } finally {
-        $archive.Dispose()
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path -LiteralPath $DestinationPath) {
+        throw "Archive destination already exists: $DestinationPath"
     }
+    # The .NET Framework overload checks destination containment and refuses
+    # to overwrite files. Its overwrite-enabled overload requires newer .NET.
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $DestinationPath)
 }
 
 function Resolve-SourceRoot {

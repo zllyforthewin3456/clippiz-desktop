@@ -220,7 +220,7 @@ def run_selftest(report_path: str = "") -> int:
             settings.deleteLater()
             _pump(app, 0.05)
         window.cfg = saved_cfg
-        reload_result = window._reload_from_disk(show_errors=False)
+        reload_result = window._reload_from_disk(sync_startup=False)
         if not reload_result.get("ok"):
             raise RuntimeError(
                 f"Reload after settings save failed: {reload_result.get('error')}"

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import struct
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -270,6 +272,56 @@ class WindowsInstallerTests(unittest.TestCase):
         win_readme = (WINDOWS_DIR / "README.md").read_text(encoding="utf-8")
         self.assertIn("releases/latest/download/install-windows.ps1", win_readme)
         self.assertIn("ClippizInstaller.exe", win_readme)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell")
+    def test_bootstrap_limits_authentication_to_github_api(self) -> None:
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                """
+                $ErrorActionPreference = "Stop"
+                $parseErrors = $null
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+                    $env:CLIPPIZ_BOOTSTRAP_PATH, [ref]$null, [ref]$parseErrors
+                )
+                if ($parseErrors) { throw ($parseErrors -join "`n") }
+                $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                        $node.Name -eq "Get-ReleaseHeaders"
+                }, $false)
+                . ([scriptblock]::Create($definition.Extent.Text))
+
+                $GitHubToken = "test-token"
+                $BaseUrl = ""
+                $api = "https://api.github.com/repos/example/clippiz/releases/latest"
+                $headers = Get-ReleaseHeaders -Url $api -Accept "application/vnd.github+json"
+                if ($headers.Authorization -ne "Bearer test-token" -or
+                    $headers.Accept -ne "application/vnd.github+json") {
+                    throw "GitHub API headers were not set"
+                }
+
+                $headers = Get-ReleaseHeaders -Url "https://github.com/example/clippiz"
+                if ($headers.ContainsKey("Authorization")) {
+                    throw "Browser download URL received GitHub credentials"
+                }
+
+                $BaseUrl = "https://mirror.example/clippiz"
+                $headers = Get-ReleaseHeaders -Url "$BaseUrl/ClippizInstaller.ps1"
+                if ($headers.ContainsKey("Authorization")) {
+                    throw "Release mirror received GitHub credentials"
+                }
+                """,
+            ],
+            env={**os.environ, "CLIPPIZ_BOOTSTRAP_PATH": str(ROOT / "install-windows.ps1")},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
