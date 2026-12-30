@@ -45,14 +45,12 @@ git tag -a v0.1.1 -m "Clippiz 0.1.1"
 git push origin v0.1.1
 ```
 
-The tag push triggers `.github/workflows/release.yml`, which checks that the
+The tag push from the `arch-niri` branch triggers `.github/workflows/release.yml`, which checks that the
 tag matches `clippiz.__version__`, rebuilds the Linux downloads on Ubuntu with
-the repository baked into `dist/download.sh` and `dist/install.sh`, builds the
-Windows exe and installer on Windows, and creates a GitHub Release with the
-Linux builds, GPU Screen Recorder corresponding source tarball, their
-checksums, `SHA256SUMS`, `dist/download.sh`, `dist/install.sh`, and the Windows
-release files and `SHA256SUMS-windows.txt` attached. Use authenticated GitHub
-access if the repository is private.
+the repository baked into `dist/download.sh` and `dist/install.sh`, and creates
+a GitHub Release with the Linux builds, GPU Screen Recorder corresponding source
+tarball, their checksums, `SHA256SUMS`, `dist/download.sh`, and `dist/install.sh`.
+Windows builds and release assets live on the `windows` branch.
 
 The workflow uses the repository's default `GITHUB_TOKEN` with
 `contents: write` permission (already declared in the workflow).
@@ -82,9 +80,7 @@ gh release create v0.1.1 \
   --generate-notes
 ```
 
-Or upload the same files to any static file host / release page. Windows
-assets can be added from `dist/windows-release/` after building them with
-`windows\build_windows.ps1` and `windows\build_installer.ps1`. Always publish
+Or upload the same files to any static file host / release page. Always publish
 `SHA256SUMS` (or the matching `.sha256` files) and
 `gpu-screen-recorder-6.2.4-source.tar.gz` next to the downloads. Pass
 `--base-url URL` to `download.sh` if hosting the files outside GitHub Releases.

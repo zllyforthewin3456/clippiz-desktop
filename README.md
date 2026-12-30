@@ -1,14 +1,17 @@
-# Clippiz
+# Clippiz — Arch Linux + niri
 
-**Clippiz is a local-only game clipping app for Arch Linux x86_64 on Wayland and
-X11, with a native Windows 10/11 app under [`windows/`](windows/README.md). Save
-the last moments of gameplay to an MP4, then find, trim, merge, and share clips
-from the gallery.**
+**Clippiz is a local-only game clipping app for Arch Linux x86_64 on Wayland
+and X11, with automatic niri hotkey setup and Dynamic Cast Target capture.**
+Save the last moments of gameplay to an MP4, then find, trim, merge, and share
+clips from the GTK4/libadwaita gallery.
 
-The Linux desktop app keeps a configurable replay buffer in RAM using the
-vendored `gpu-screen-recorder` 6.2.4 engine, writes the last N seconds to an MP4
-when you press your shortcut or click **Save Clip**, and shows your clips in a
-GTK4/libadwaita gallery with thumbnails, playback, and organization tools.
+This branch contains the complete Arch Linux + niri source, tests, download
+helpers, portable installer, and AUR packaging. It does not contain the
+Windows app; Windows installs live on the
+[`windows`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/windows)
+branch. GNOME, KDE, Hyprland, Sway, and X11 instructions live on the
+[`linux-desktops`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/linux-desktops)
+branch.
 
 Runtime state (config, clips, logs, cache, portal token) stays inside the
 app's writable install folder, and the optional installer only adds per-user
@@ -17,80 +20,67 @@ system-wide installation.
 
 ## Quick start
 
-Clone this repository (using an authenticated GitHub account if it is still
-private). It keeps its config, clips and logs under the checkout when run from
-source.
+### Install the published Arch build
+
+Download and verify the portable installer from the release page, or use the
+one-command helper:
 
 ```bash
-gh repo clone zllyforthewin3456/clippiz-desktop Clippiz
-cd Clippiz
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh | bash
+```
+
+To inspect the installer first:
+
+```bash
+curl -fsSL https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install.sh \
+  | bash -s -- -- --no-kms-permission
+```
+
+Or download the release files manually (replace `0.1.1` with the current
+version if needed):
+
+```bash
+gh release download --repo zllyforthewin3456/clippiz-desktop \
+  --pattern 'clippiz-*.run' --pattern 'SHA256SUMS'
+sha256sum -c SHA256SUMS
+chmod +x clippiz-*-archlinux-x86_64.run
+./clippiz-*-archlinux-x86_64.run --no-kms-permission
+```
+
+See [Download and install](#download-and-install) for checksums, portable
+archive, and AUR package details.
+
+### Run from this branch
+
+```bash
+git clone --branch arch-niri --single-branch https://github.com/zllyforthewin3456/clippiz-desktop.git Clippiz-Arch-Niri
+cd Clippiz-Arch-Niri
 ./clippiz doctor
 ./clippiz
 ```
 
-Install `python-gobject`, `gtk4`, `libadwaita` and `ffmpeg` on Arch. Start
-capture from the gallery after choosing the capture source in **Settings →
-Capture**. **Automatic** selects the desktop portal on Wayland and the first
-monitor on X11.
+Install `python-gobject`, `gtk4`, `libadwaita`, `ffmpeg`, and (for the niri
+picker) `xdg-desktop-portal` plus `xdg-desktop-portal-gnome`. The vendored
+`gpu-screen-recorder` is already included in `vendor/`.
 
 | Desktop | Capture setup | Global save shortcut |
 | --- | --- | --- |
 | niri | `xdg-desktop-portal` and `xdg-desktop-portal-gnome` | Record and apply in **Settings → Hotkey** |
-| GNOME Wayland | `xdg-desktop-portal-gnome` | Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts |
-| KDE Plasma Wayland | `xdg-desktop-portal-kde` | System Settings → Keyboard → Shortcuts → Add New → Command or Script |
-| Hyprland | `xdg-desktop-portal-hyprland` | Add `bind = SUPER SHIFT, S, exec, /path/to/clippiz save` in Hyprland config |
-| Sway | `xdg-desktop-portal-wlr` | Add `bindsym $mod+Shift+s exec /path/to/clippiz save` in Sway config |
-| X11 (e.g. Xfce, Cinnamon, Plasma X11) | Pick the automatic first monitor or a named monitor; the recorder may request authorization depending on the GPU | Add a custom command in your desktop's keyboard settings |
 
-Wayland also needs `xdg-desktop-portal` and a working PipeWire session. Select
-a monitor or, where the desktop's picker supports it, a window. If the
-Wayland picker is unavailable or gives poor results, choose a named monitor
-and use **Direct monitor permission**. `./clippiz doctor` checks whether the
-desktop exposes the ScreenCast interface, without starting a recording.
+Wayland also needs a working PipeWire session. Select a monitor or, where the
+picker supports it, a window. If the Wayland picker is unavailable or gives
+poor results, choose a named monitor and use **Direct monitor permission**.
+`./clippiz doctor` checks whether niri and the ScreenCast portal are available
+without starting a recording.
 
-Outside niri, get the exact save command from **Settings → Hotkey → Copy**
-or `./clippiz hotkey-status`. **Ctrl+S** still works in the gallery. The
-in-app **Specific App / Game** selector and focused-app naming, categories
-and profiles use niri IPC. If a reused config is in Specific App / Game mode,
-choose **Full Screen** before recording on another desktop. The tray needs
-a StatusNotifierItem host; GNOME typically needs an AppIndicator extension.
+For GNOME, KDE Plasma, Hyprland, Sway, and X11 installation steps, switch to
+the [`linux-desktops`](https://github.com/zllyforthewin3456/clippiz-desktop/tree/linux-desktops)
+branch. The shared Linux application code remains compatible with those
+desktops, but this branch documents and packages the Arch + niri pathway.
 
 To build an installable bundle locally, run `./packaging/portable/build.sh`.
-It installs to a separate `clippiz-arch-desktops` location by default so it can
-coexist with older Clippiz installations. The GitHub download helpers use this
-repository's releases when a release is available.
-
-### Windows (one-step install)
-
-On Windows 10/11 x64, install the latest release with one PowerShell command:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install-windows.ps1 | iex"
-```
-
-That bootstrap downloads the self-contained Clippiz installer and its
-`SHA256SUMS-windows.txt` manifest, verifies the SHA-256 checksum, installs
-missing per-user Python 3.12 and FFmpeg (fail-closed verified download),
-installs Clippiz under `%LOCALAPPDATA%\Programs\Clippiz`, creates Desktop and
-Start Menu shortcuts, and launches Clippiz. No OBS, winget, or admin password
-is required; built-in FFmpeg capture works out of the box.
-
-Prefer clicking instead of a command? Download and double-click
-`ClippizInstaller.exe` from the latest release, or use the single-file portable
-`Clippiz.exe` without installing anything. To pass installer options such as
-Start with Windows:
-
-```powershell
-Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest/download/install-windows.ps1" -OutFile install-windows.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1 -StartWithWindows
-```
-
-Supported pass-through options include `-InstallDir`, `-InstallObs`,
-`-NoFfmpeg`, `-NoDesktopShortcut`, `-NoStartMenuShortcut`, `-NoLaunch`, and
-`-StartWithWindows`. From a source checkout, double-click `install-windows.cmd`
-or `windows\install.cmd` to install the local source instead. If the
-repository is private, set `CLIPPIZ_GITHUB_TOKEN`, `GITHUB_TOKEN`, or `GH_TOKEN`
-so the bootstrap can read release assets via the GitHub API.
+It installs to a separate `clippiz-arch-desktops` location by default so it
+can coexist with older Clippiz installations.
 
 ## Showcase
 
@@ -118,23 +108,6 @@ shortcut in the shortcut dialog. [Open the full-quality MP4](docs/showcase/setti
 The showcase recordings use generated placeholder gameplay clips in an isolated
 library; no personal clips or app data are shown. Details are in
 [`docs/showcase/README.md`](docs/showcase/README.md).
-
-> **Windows (built-in FFmpeg capture):** the native Windows app lives under
-> [`windows/`](windows/README.md) and installs in one step with the PowerShell
-> command above, `ClippizInstaller.exe`, the portable `Clippiz.exe`, or
-> `windows\install.cmd` from a source checkout. It uses built-in FFmpeg
-> `gdigrab` capture with a rolling replay buffer by default (OBS Studio is
-> optional legacy only), and provides the gallery with
-> search/sort/favorites/multi-select,
-> category styles, trimming, merging clips, storage retention, tray save-last
-> extras, hotkey, full-desktop or specific-window capture source, a rich player
-> with Save frame/resume/hotkeys, tabbed settings, per-app profiles/clip name
-> templates, single-instance IPC, multi-clip clipboard sharing, broader CLI
-> commands (`status`, capture control, `reload`, `clips`, `doctor`,
-> `save --seconds`), a refined dark-navy gallery/player/settings UI with a
-> personalizable `theme/` folder (accent/colors/app name/icon/background and
-> live Settings reload), hardened frozen-exe startup/IPC/worker paths, and a
-> standalone bundled exe plus one-step installer.
 
 ---
 
@@ -696,15 +669,13 @@ Everything lives under the extracted bundle or source-checkout root:
 clippiz                   executable Python entrypoint (also niri hotkey target)
 bin/clippiz               thin wrapper around ./clippiz
 download.sh               verified release downloader (verifies SHA256SUMS)
-install-windows.ps1       one-command Windows GitHub installer bootstrap
-install-windows.cmd       double-click launcher for the Windows bootstrap
 LICENSE                   GPL-3.0-only project license
 THIRD_PARTY_NOTICES.md    bundled GPU Screen Recorder notice
 dist/                     built .run installer, .tar.gz archive, download.sh, checksums
 packaging/portable/       release builder, installer template, icon, install guide
 packaging/aur/            Arch package recipe, launcher, and desktop entry
 packaging/RELEASE.md      how to publish a hosted release
-.github/workflows/        Linux test, Windows test/build, and tag-triggered release workflows
+.github/workflows/        Linux test and tag-triggered Linux release workflows
 src/clippiz/              application package
   __init__.py             version
   paths.py                all project-local paths; CLIPPIZ_ROOT isolation; private runtime dirs/files
@@ -747,7 +718,6 @@ logs/                     daemon.log, gsr.log, gui.log, ffplay.log, test logs
 cache/thumbs/             generated clip thumbnails
 cache/share/              private converted MP4 copies for clipboard sharing
 cache/xdg/                XDG cache/config redirected for gsr
-windows/                  native Windows app with built-in FFmpeg capture (see windows/README.md)
 theme/                    app theme folder (theme.json, README, custom icon/background)
 tests/                    unittest suite; artifacts go under tests/tmp/
 docs/                     architecture and development notes
@@ -774,7 +744,7 @@ cd /path/to/clippiz-source-checkout
 ./tests/run.sh
 ```
 
-- 209 tests run in ~2 minutes; all artifacts stay under `tests/tmp/` and are
+- 220 tests run in ~2 minutes; all artifacts stay under `tests/tmp/` and are
   removed after each test; the packaging test rebuilds `dist/` deterministically
   and verifies checksums before testing the installer and downloader in an
   isolated HOME.
