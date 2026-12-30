@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSystemTrayIcon,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -319,6 +320,53 @@ class _ImportJob(QRunnable):
 
 
 _UNSET = object()
+
+
+class SearchLineEdit(QLineEdit):
+    """Search field with reliably centered leading and clear icons."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setClearButtonEnabled(False)
+        self.setTextMargins(32, 0, 32, 0)
+        self._leading_icon = QLabel(self)
+        self._leading_icon.setPixmap(theme.icon("search", None, 15).pixmap(15, 15))
+        self._leading_icon.setFixedSize(16, 16)
+        self._leading_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._leading_icon.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self._clear_btn = QToolButton(self)
+        self._clear_btn.setObjectName("searchClearButton")
+        self._clear_btn.setIcon(theme.icon("close", None, 12))
+        self._clear_btn.setIconSize(QSize(12, 12))
+        self._clear_btn.setFixedSize(20, 20)
+        self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_btn.setToolTip("Clear search")
+        self._clear_btn.setAccessibleName("Clear search")
+        self._clear_btn.clicked.connect(self.clear)
+        self._clear_btn.hide()
+        self.textChanged.connect(self._sync_clear_button)
+        self._place_icons()
+
+    def _sync_clear_button(self, text: str) -> None:
+        self._clear_btn.setVisible(bool(text))
+
+    def _place_icons(self) -> None:
+        height = self.height()
+        self._leading_icon.move(16, max(0, (height - 16) // 2))
+        self._clear_btn.move(
+            max(4, self.width() - 12 - self._clear_btn.width()),
+            max(0, (height - 20) // 2),
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().resizeEvent(event)
+        self._place_icons()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().showEvent(event)
+        self._place_icons()
 
 
 class MainWindow(QMainWindow):
@@ -706,13 +754,9 @@ class MainWindow(QMainWindow):
         fb = QHBoxLayout(filter_bar)
         fb.setContentsMargins(12, 8, 12, 8)
         fb.setSpacing(8)
-        self._search_edit = QLineEdit(filter_bar)
+        self._search_edit = SearchLineEdit(filter_bar)
         self._search_edit.setObjectName("searchEdit")
         self._search_edit.setPlaceholderText("Search clips")
-        self._search_edit.setClearButtonEnabled(True)
-        self._search_edit.addAction(
-            theme.icon("search", None, 15), QLineEdit.ActionPosition.LeadingPosition
-        )
         self._search_edit.setText(self._gallery_search)
         self._search_edit.textChanged.connect(self._on_search_changed)
         self._search_debounce_timer = QTimer(self)

@@ -588,6 +588,17 @@ QPushButton#railChip {
     text-align: left;
     font-weight: 500;
 }
+QToolButton#searchClearButton {
+    background-color: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 0px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}
+QToolButton#searchClearButton:hover { background-color: $surface_hover; }
 QPushButton#railActionButton {
     background-color: transparent;
     border-color: transparent;
