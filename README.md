@@ -1,3 +1,5 @@
+only THE LINUX VERSIONS HAVE YET BEEN TESTED THE WINDOWS VERSION WILL INCLUDE BUGS AND UI MISTAKES
+
 # Clippiz
 
 **Clippiz is a local-only game clipping app: save the last moments of gameplay
