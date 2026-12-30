@@ -25,7 +25,8 @@ password.
 
 Prefer clicking? Download and run **`ClippizInstaller.exe`** from the
 [latest release](https://github.com/zllyforthewin3456/clippiz-desktop/releases/latest),
-or use the portable **`Clippiz.exe`** without installing anything.
+or use the portable **`Clippiz.exe`**. The v0.1.1 portable download needs
+FFmpeg available on your system; the installer sets it up for you.
 
 Pass installer options through the bootstrap, for example:
 

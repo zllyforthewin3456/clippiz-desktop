@@ -25,21 +25,20 @@ If you prefer clicking, download and double-click **`ClippizInstaller.exe`**
 from the GitHub release. If you downloaded the source folder, double-click
 `install-windows.cmd` (repo root) or `windows\install.cmd` instead.
 
-## Standalone exe (everything bundled)
+## Portable exe
 
-`Clippiz.exe` from the release (or `dist\windows\Clippiz.exe` after building)
-is a single-file portable app that already contains Python, PySide6,
-websocket-client, FFmpeg (`ffmpeg.exe`, `ffprobe.exe`, `ffplay.exe`), and
-Clippiz assets. Copy that one `.exe` to any Windows 10/11 x64 PC and
-double-click it — no installer, Python, FFmpeg, OBS, or internet connection is
-needed. Clips still go to `Videos\Clippiz` and settings live in
-`%LOCALAPPDATA%\Clippiz`.
+`Clippiz.exe` is a single-file app that includes Python, PySide6,
+websocket-client, and Clippiz assets. The published v0.1.1 executable does not
+include `ffmpeg.exe`, `ffprobe.exe`, or `ffplay.exe`. Put those tools on PATH
+or set `CLIPPIZ_FFMPEG_PATH` to the path to `ffmpeg.exe`. Use
+`ClippizInstaller.exe` if you want FFmpeg installed automatically. Clips go
+to `Videos\Clippiz` and settings live in `%LOCALAPPDATA%\Clippiz`.
 
 ## Requirements
 
 - Windows 10 or Windows 11 (x86_64)
 - Python 3.10+ (for running from source; not needed for `Clippiz.exe`)
-- **FFmpeg** for source runs (`Clippiz.exe` already bundles it)
+- **FFmpeg** for source runs and portable builds that do not bundle it
 - OBS Studio 28+ is **optional legacy only** (not required for built-in capture)
 
 ## Built-in capture settings
@@ -252,8 +251,9 @@ powershell -ExecutionPolicy Bypass -File windows\build_windows.ps1
 This uses PyInstaller to create a single-file `dist\windows\Clippiz.exe`. The
 executable is windowed (no console window), uses `windows\clippiz.ico`, and
 bundles Python, PySide6/Qt Multimedia, websocket-client, the Clippiz
-SVG/sounds and shared category/media logic, plus `ffmpeg.exe`, `ffprobe.exe`,
-and `ffplay.exe` from PATH (or from the Clippiz install folder). The build
+SVG/sounds and shared category/media logic. It also bundles `ffmpeg.exe`,
+`ffprobe.exe`, and `ffplay.exe` when found on PATH or in the Clippiz install
+folder. The build
 script lists every runtime `clippiz`/`clippiz_win` module and `websocket`,
 `winreg`, and `winsound` as hidden imports so a fresh PC cannot hit a missing
 module on startup.
@@ -269,9 +269,9 @@ clips.json`) or use `ClippizCLI.cmd` from the installer if you need a
 synchronous console. GUI startup failures and unhandled slot exceptions are
 written to `%LOCALAPPDATA%\Clippiz\clippiz-error.log`.
 
-The resulting exe is fully self-contained and does not need OBS, Python,
-FFmpeg, or internet access on the target PC. For the one-step installer that
-also sets up shortcuts (with optional `-InstallObs`), use
+The resulting exe does not need OBS or a Python installation. A build without
+bundled FFmpeg needs it on the target PC. For the one-step installer that also
+sets up shortcuts (with optional `-InstallObs`), use
 `windows\install.cmd` or `build_installer.ps1` above.
 
 ## App theme folder (personalization)
@@ -466,10 +466,9 @@ for this MVP. Do not share that file.
   and restart capture automatically; legacy OBS capture settings are not
   auto-restarted (profiles still apply category/clip naming). Capture source
   and profile window/desktop settings are not applied to legacy OBS.
-- Built-in capture needs FFmpeg on PATH (or `CLIPPIZ_FFMPEG_PATH`); the
-  standalone `Clippiz.exe` bundles it. Stopping capture clears the replay buffer.
-- Trimming and Save frame re-encode/export via FFmpeg; the standalone
-  `Clippiz.exe` and installer include it.
+- Built-in capture needs FFmpeg, whether bundled, available on PATH, or set
+  through `CLIPPIZ_FFMPEG_PATH`. Stopping capture clears the replay buffer.
+- Trimming and Save frame also use FFmpeg. The installer sets it up if needed.
 - **Save last 30/60 seconds** and `save N` are supported by the built-in
   capture backend; legacy OBS does not support partial replay lengths and
   reports a clear error instead.
