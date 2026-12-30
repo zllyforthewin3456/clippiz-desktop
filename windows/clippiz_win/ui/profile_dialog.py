@@ -45,9 +45,9 @@ class ProfileDialog(QDialog):
 
         header = QFrame(self)
         header.setObjectName("dialogHeader")
-        header.setFixedHeight(48)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(10, 6, 10, 6)
+        hl.setContentsMargins(12, 8, 12, 8)
         hl.setSpacing(8)
         cancel = QPushButton("Cancel", header)
         cancel.setObjectName("flatButton")
@@ -225,7 +225,7 @@ class ProfileDialog(QDialog):
         self.buffer_seconds.setSingleStep(5)
         self.buffer_seconds.setSuffix(" s")
         self.buffer_seconds.setSpecialValueText("Inherit")
-        self.buffer_seconds.setFixedWidth(122)
+        self.buffer_seconds.setFixedWidth(156)
         self.buffer_seconds.setValue(int(source.get("buffer_seconds") or 0))
         add_row(override_rows, "Replay buffer override", "0 = use global buffer length.", self.buffer_seconds)
 
@@ -233,7 +233,7 @@ class ProfileDialog(QDialog):
         self.capture_fps.setRange(0, 120)
         self.capture_fps.setSuffix(" fps")
         self.capture_fps.setSpecialValueText("Inherit")
-        self.capture_fps.setFixedWidth(122)
+        self.capture_fps.setFixedWidth(156)
         self.capture_fps.setValue(int(source.get("capture_fps") or 0))
         add_row(override_rows, "Capture FPS override", "0 = use global FPS.", self.capture_fps)
 
@@ -242,7 +242,7 @@ class ProfileDialog(QDialog):
         self.capture_bitrate.setSingleStep(500)
         self.capture_bitrate.setSuffix(" kbps")
         self.capture_bitrate.setSpecialValueText("Inherit")
-        self.capture_bitrate.setFixedWidth(132)
+        self.capture_bitrate.setFixedWidth(164)
         self.capture_bitrate.setValue(int(source.get("capture_bitrate_kbps") or 0))
         add_row(
             override_rows,

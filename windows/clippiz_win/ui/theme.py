@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QFrame,
+    QLabel,
     QSizePolicy,
     QWidget,
 )
@@ -262,6 +263,41 @@ def _colors_custom(palette: dict) -> bool:
     )
 
 
+class ElidedLabel(QLabel):
+    """Single-line label that elides in the middle while keeping full text."""
+
+    def __init__(self, text: str = "", parent=None, *, mode=Qt.TextElideMode.ElideMiddle) -> None:
+        super().__init__(parent)
+        self.full_text = str(text)
+        self._elide_mode = mode
+        self.setToolTip(self.full_text)
+        self.setText(self.full_text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt API)
+        self.full_text = str(text)
+        self.setToolTip(self.full_text)
+        self._apply_elide()
+
+    def _apply_elide(self) -> None:
+        width = self.width()
+        if width <= 0:
+            super().setText(self.full_text)
+            return
+        super().setText(
+            self.fontMetrics().elidedText(
+                self.full_text, self._elide_mode, width
+            )
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().resizeEvent(event)
+        self._apply_elide()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        super().showEvent(event)
+        self._apply_elide()
+
+
 # ---------------------------------------------------------------- stylesheet
 _STYLE_TEMPLATE = """
 * { outline: none; }
@@ -360,7 +396,7 @@ QLabel#appHeaderTitle { font-size: 10.5pt; font-weight: 650; color: $text; }
 QLabel#libraryTitle { font-size: 15pt; font-weight: 700; color: $text; }
 QLabel#librarySubtitle { color: $muted; font-size: 8.7pt; }
 QLabel#libraryCount { color: $muted; font-size: 8.8pt; }
-QLabel#railHeading { color: $muted; font-size: 8.2pt; font-weight: 650; }
+QLabel#railHeading { color: $muted; font-size: 8.6pt; font-weight: 650; }
 QLabel#railStatCaption { color: $muted; font-size: 8.2pt; }
 QLabel#railStatValue { font-size: 9.6pt; font-weight: 650; color: $text; }
 QLabel#railStatDetail { color: $muted; font-size: 8.1pt; }
@@ -376,26 +412,30 @@ QLabel#hotkeyHint {
     background-color: $surface_alt;
     border: 1px solid $hairline;
     border-radius: 5px;
-    padding: 4px 8px;
+    padding: 3px 8px;
     font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
-    font-size: 8.8pt;
+    font-size: 8.6pt;
     font-weight: 650;
 }
-QLabel#sectionHeaderTitle { font-size: 9.7pt; font-weight: 650; }
-QLabel#sectionHeaderCount { color: $muted; font-size: 8.3pt; }
-QLabel#clipName { font-size: 9.4pt; font-weight: 600; }
-QLabel#clipDate, QLabel#clipMeta { color: $muted; font-size: 8.2pt; }
+QLabel#sectionHeaderTitle { font-size: 10pt; font-weight: 650; }
+QLabel#sectionHeaderCount { color: $muted; font-size: 8.7pt; }
+QLabel#clipName { font-size: 10pt; font-weight: 650; }
+QLabel#clipDate, QLabel#clipMeta {
+    color: $muted;
+    font-size: 8.8pt;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+}
 QLabel#clipBadge, QLabel#clipCategoryBadge, QLabel#clipNewBadge {
     background-color: $video_scrim;
     border: 1px solid $video_border;
     border-radius: 5px;
     color: $video_ink;
-    padding: 2px 7px;
-    font-size: 7.6pt;
+    padding: 2px 8px;
+    font-size: 8.2pt;
     font-weight: 600;
 }
 QLabel#clipBadge { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
-QLabel#clipNewBadge { font-size: 7.2pt; font-weight: 700; }
+QLabel#clipNewBadge { font-size: 7.8pt; font-weight: 700; }
 QLabel#emptyTitle { font-size: 15pt; font-weight: 650; }
 QLabel#emptySubtitle { color: $muted; font-size: 9.5pt; }
 QLabel#emptyHint { color: $muted; font-size: 8.3pt; font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
@@ -458,6 +498,7 @@ QLabel#inspectorHeading {
     font-weight: 650;
 }
 QFrame#inspectorField { border: none; border-bottom: 1px solid $hairline; background: transparent; }
+QFrame#inspectorField[last="true"] { border-bottom: none; }
 QLabel#inspectorValue {
     font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
     font-size: 8.5pt;
@@ -503,17 +544,24 @@ QPushButton#statCardButton {
     text-align: left;
 }
 QPushButton#statCardButton:hover { background-color: $surface_hover; }
-QCheckBox#clipSelect { spacing: 0px; }
+QCheckBox#clipSelect {
+    spacing: 0px;
+    padding: 4px;
+    background-color: $video_scrim;
+    border: 1px solid $video_border;
+    border-radius: 5px;
+}
 QCheckBox#clipSelect::indicator {
     width: 16px;
     height: 16px;
     border: 1px solid rgba(240, 244, 249, 0.62);
     border-radius: 4px;
-    background-color: rgba(8, 11, 16, 0.52);
+    background-color: transparent;
 }
 QCheckBox#clipSelect::indicator:checked {
     background-color: $accent;
     border-color: $accent_bright;
+    image: url("$check");
 }
 QPushButton#primaryButton, QPushButton#saveClipButton, QPushButton#playPill,
 QPushButton#playerPrimary, QDialogButtonBox QPushButton#primaryButton {
@@ -535,10 +583,19 @@ QPushButton#railChip {
     border: 1px solid transparent;
     border-radius: 5px;
     color: $text;
-    padding: 6px 8px;
+    min-height: 25px;
+    padding: 4px 8px;
     text-align: left;
     font-weight: 500;
 }
+QPushButton#railActionButton {
+    background-color: transparent;
+    border-color: transparent;
+    padding: 4px 2px;
+    font-size: 9.2pt;
+}
+QPushButton#railActionButton:hover { background-color: $surface_hover; }
+QPushButton#railActionButton[accent="true"] { color: $accent_bright; font-weight: 600; }
 QPushButton#railChip:hover { background-color: $surface_alt; }
 QPushButton#railChip:checked {
     background-color: $selected_fill;
@@ -672,27 +729,45 @@ QComboBox QAbstractItemView {
     outline: none;
 }
 QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 4px; }
-QSpinBox::up-button, QDoubleSpinBox::up-button,
-QSpinBox::down-button, QDoubleSpinBox::down-button {
+QSpinBox, QDoubleSpinBox { padding-right: 50px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button {
+    subcontrol-origin: border;
+    subcontrol-position: center right;
     width: 20px;
-    margin: 2px;
+    height: 20px;
+    margin: 2px 2px 2px 0;
     border: 1px solid $hairline;
-    border-radius: 9px;
+    border-radius: 10px;
+    background-color: $surface_alt;
+}
+QSpinBox::down-button, QDoubleSpinBox::down-button {
+    subcontrol-origin: border;
+    subcontrol-position: center right;
+    width: 20px;
+    height: 20px;
+    margin: 2px 26px 2px 0;
+    border: 1px solid $hairline;
+    border-radius: 10px;
     background-color: $surface_alt;
 }
 QSpinBox::up-button:hover, QSpinBox::down-button:hover,
 QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
     background-color: $surface_hover;
 }
+QSpinBox::up-button:disabled, QSpinBox::down-button:disabled,
+QDoubleSpinBox::up-button:disabled, QDoubleSpinBox::down-button:disabled {
+    background-color: transparent;
+    border-color: transparent;
+}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
-    image: url("$chevron_up");
-    width: 8px;
-    height: 8px;
+    image: url("$plus");
+    width: 10px;
+    height: 10px;
 }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
-    image: url("$chevron");
-    width: 8px;
-    height: 8px;
+    image: url("$minus");
+    width: 10px;
+    height: 10px;
 }
 QDialog#alertDialog QPushButton, QDialog#inputDialog QPushButton {
     border-radius: 10px;
@@ -756,7 +831,7 @@ QTabBar::tab {
     border: none;
     border-bottom: 2px solid transparent;
     color: $muted;
-    padding: 8px 10px;
+    padding: 12px 10px;
     font-weight: 500;
 }
 QTabBar::tab:hover { background-color: $surface; color: $text; }
@@ -810,6 +885,9 @@ def _render_stylesheet(palette: dict) -> str:
         "video_border": _rgba("#f0f4f9", 0.18),
         "chevron": (paths.assets_dir() / "chevron-down.png").as_posix(),
         "chevron_up": (paths.assets_dir() / "chevron-up.png").as_posix(),
+        "plus": (paths.assets_dir() / "plus.png").as_posix(),
+        "minus": (paths.assets_dir() / "minus.png").as_posix(),
+        "check": (paths.assets_dir() / "check.png").as_posix(),
     }
     return Template(_STYLE_TEMPLATE).substitute(mapping)
 

@@ -48,9 +48,9 @@ class _AlertDialog(QDialog):
 
         header = QFrame(self)
         header.setObjectName("dialogHeader")
-        header.setFixedHeight(44)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(14, 6, 14, 6)
+        hl.setContentsMargins(14, 8, 14, 8)
         title_label = QLabel(str(title or theme.active_app_name()), header)
         title_label.setObjectName("appHeaderTitle")
         hl.addWidget(title_label, 1)
@@ -147,9 +147,9 @@ class _InputDialog(QDialog):
 
         header = QFrame(self)
         header.setObjectName("dialogHeader")
-        header.setFixedHeight(48)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(10, 6, 10, 6)
+        hl.setContentsMargins(12, 8, 12, 8)
         hl.setSpacing(8)
         cancel = QPushButton("Cancel", header)
         cancel.setObjectName("flatButton")

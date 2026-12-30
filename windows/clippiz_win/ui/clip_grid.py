@@ -440,11 +440,13 @@ class ClipCard(QFrame):
         self._new_badge = QLabel("NEW", self._thumb_frame)
         self._new_badge.setObjectName("clipNewBadge")
         self._new_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._new_badge.setToolTip("Saved in the last 5 minutes")
         recent = 0 <= (time.time() - self.clip.mtime) <= 300
         self._new_badge.setVisible(recent)
 
         self._select = QCheckBox(self._thumb_frame)
         self._select.setObjectName("clipSelect")
+        self._select.setFixedSize(26, 26)
         self._select.setToolTip("Select clip for batch move/delete")
         self._select.setChecked(item.selected)
         self._select.toggled.connect(self._selection_toggled)
@@ -471,12 +473,13 @@ class ClipCard(QFrame):
 
         # Body: filename + favorite + menu.
         self._body = QWidget(self)
-        self._body.setFixedHeight(32)
+        self._body.setFixedHeight(38)
         body = QHBoxLayout(self._body)
-        body.setContentsMargins(8, 4, 4, 2)
+        body.setContentsMargins(8, 4, 8, 4)
         body.setSpacing(2)
         self._name = QLabel(self.clip.name, self._body)
         self._name.setObjectName("clipName")
+        self._name.setToolTip(self.clip.name)
         self._name.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         body.addWidget(self._name, 1)
         self._favorite = QPushButton(self._body)
@@ -501,9 +504,9 @@ class ClipCard(QFrame):
 
         # Footer: date label swaps to quick actions on hover/focus.
         self._footer = QWidget(self)
-        self._footer.setFixedHeight(28)
+        self._footer.setFixedHeight(30)
         footer_layout = QHBoxLayout(self._footer)
-        footer_layout.setContentsMargins(8, 2, 6, 6)
+        footer_layout.setContentsMargins(8, 4, 8, 8)
         footer_layout.setSpacing(2)
         self._date = QLabel(library.format_relative_when(self.clip.mtime), self._footer)
         self._date.setObjectName("clipDate")
@@ -585,18 +588,41 @@ class ClipCard(QFrame):
             self._thumb_gradient.setGeometry(0, h - gradient_h, w, gradient_h)
         self._new_badge.adjustSize()
         self._new_badge.move(8, 8)
-        self._select.move(max(4, w - self._select.width() - 8), 6)
-        for badge, right in ((self._badge, True), (self._category_badge, False)):
-            if badge.isHidden():
-                continue
-            badge.adjustSize()
-            y = max(4, h - badge.height() - 8)
-            x = (w - badge.width() - 8) if right else 8
-            if right and not self._category_badge.isHidden() and not self._badge.isHidden():
-                self._category_badge.adjustSize()
-                self._category_badge.move(8, y)
+        self._select.move(max(4, w - self._select.width() - 8), 8)
+        if not self._badge.isHidden():
+            self._badge.adjustSize()
+        if not self._category_badge.isHidden():
+            self._category_badge.setMaximumWidth(16777215)
+            self._category_badge.setText(self.clip.category or "")
+            self._category_badge.adjustSize()
+            max_cat_w = (
+                max(34, w - 16 - self._badge.width() - 4)
+                if not self._badge.isHidden()
+                else max(34, w - 16)
+            )
+            if self._category_badge.width() > max_cat_w:
+                text_w = max(8, max_cat_w - 18)
+                for _ in range(3):
+                    elided = self._category_badge.fontMetrics().elidedText(
+                        self.clip.category or "",
+                        Qt.TextElideMode.ElideRight,
+                        max(4, text_w),
+                    )
+                    self._category_badge.setText(elided)
+                    self._category_badge.adjustSize()
+                    excess = self._category_badge.width() - max_cat_w
+                    if excess <= 0:
+                        break
+                    text_w -= excess
+                if self._category_badge.width() > max_cat_w:
+                    self._category_badge.setMaximumWidth(max_cat_w)
+            self._category_badge.move(8, max(4, h - self._category_badge.height() - 8))
+        if not self._badge.isHidden():
+            y = max(4, h - self._badge.height() - 8)
+            x = max(4, w - self._badge.width() - 8)
+            if not self._category_badge.isHidden():
                 x = max(8 + self._category_badge.width() + 4, x)
-            badge.move(max(4, x), y)
+            self._badge.move(x, y)
 
     def _update_elided_text(self) -> None:
         width = max(30, self._name.width() - 2)
@@ -606,7 +632,7 @@ class ClipCard(QFrame):
     def set_tile_size(self, tile_w: int, tile_h: int) -> None:
         self.tile_w, self.tile_h = int(tile_w), int(tile_h)
         self._thumb_frame.setFixedSize(self.tile_w, self.tile_h)
-        height = self.tile_h + 32 + 28
+        height = self.tile_h + 38 + 30
         self.setFixedSize(self.tile_w, height)
         source = getattr(self.item, "thumbnail", None)
         if source is not None:
@@ -1032,7 +1058,7 @@ class ClipGrid(QScrollArea):
         self._root.removeWidget(self._empty)
         self._sections_layout = QVBoxLayout()
         self._sections_layout.setContentsMargins(0, 0, 0, 0)
-        self._sections_layout.setSpacing(14)
+        self._sections_layout.setSpacing(12)
         self._root.insertLayout(0, self._sections_layout)
         for category, items in sections:
             if not items:

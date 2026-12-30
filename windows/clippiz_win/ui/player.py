@@ -304,10 +304,10 @@ class PlayerWindow(QDialog):
 
         header = QFrame(self)
         header.setObjectName("headerBar")
-        header.setFixedHeight(44)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(10, 5, 10, 5)
-        hl.setSpacing(6)
+        hl.setContentsMargins(12, 8, 12, 8)
+        hl.setSpacing(8)
         logo = QLabel(header)
         logo.setPixmap(theme.logo_pixmap(24))
         logo.setFixedSize(24, 24)
@@ -598,18 +598,19 @@ class PlayerWindow(QDialog):
             ("File size", size_text),
             ("File path", str(self.clip_path.absolute())),
         )
-        for caption, value in fields:
+        for index, (caption, value) in enumerate(fields):
             field = QFrame(panel)
             field.setObjectName("inspectorField")
+            if index == len(fields) - 1:
+                theme.set_dynamic_property(field, "last", "true")
             fl = QVBoxLayout(field)
             fl.setContentsMargins(0, 8, 0, 8)
             fl.setSpacing(3)
             cap = QLabel(caption, field)
             cap.setObjectName("inspectorCaption")
             fl.addWidget(cap)
-            text = QLabel(value, field)
+            text = theme.ElidedLabel(value, field, mode=Qt.TextElideMode.ElideMiddle)
             text.setObjectName("inspectorValue")
-            text.setToolTip(value)
             text.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )

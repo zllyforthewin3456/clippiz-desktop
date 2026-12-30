@@ -143,7 +143,11 @@ class _ThumbnailLoader(QRunnable):
             duration, fps = library.clip_timing(self.clip_path)
         except Exception:
             duration, fps = None, None
-        self.signals.timed.emit(str(self.clip_path), duration, fps)
+        try:
+            if duration is not None or fps is not None:
+                self.signals.timed.emit(str(self.clip_path), duration, fps)
+        except RuntimeError:
+            pass
         thumb = ""
         try:
             result = library.thumbnail_path(self.clip_path, self.thumbs_dir)
@@ -151,7 +155,10 @@ class _ThumbnailLoader(QRunnable):
                 thumb = str(result)
         except Exception:
             thumb = ""
-        self.signals.ready.emit(str(self.clip_path), thumb)
+        try:
+            self.signals.ready.emit(str(self.clip_path), thumb)
+        except RuntimeError:
+            pass
 
 
 class _ClipCopySignals(QObject):
@@ -466,14 +473,15 @@ class MainWindow(QMainWindow):
         # ------------------------------------------------ header bar
         header = QFrame(central)
         header.setObjectName("headerBar")
-        header.setFixedHeight(44)
+        header.setFixedHeight(56)
         h = QHBoxLayout(header)
-        h.setContentsMargins(12, 5, 12, 5)
-        h.setSpacing(6)
+        h.setContentsMargins(16, 8, 12, 8)
+        h.setSpacing(8)
         self._brand_logo_label = QLabel(header)
         self._brand_logo_label.setPixmap(theme.logo_pixmap(26))
         self._brand_logo_label.setFixedSize(26, 26)
         h.addWidget(self._brand_logo_label)
+        h.addSpacing(4)
         self._app_title_label = QLabel(theme.active_app_name(), header)
         self._app_title_label.setObjectName("appHeaderTitle")
         h.addWidget(self._app_title_label)
@@ -498,7 +506,6 @@ class MainWindow(QMainWindow):
         self._folder_btn.setAccessibleName("Open clips folder")
         self._folder_btn.clicked.connect(self._open_clips_folder)
         self._open_folder_btn = self._folder_btn
-        h.addWidget(self._folder_btn)
         self._settings_btn = QPushButton(header)
         self._settings_btn.setObjectName("iconButton")
         self._settings_btn.setIcon(theme.icon("settings", None, 16))
@@ -506,7 +513,6 @@ class MainWindow(QMainWindow):
         self._settings_btn.setToolTip("Settings")
         self._settings_btn.setAccessibleName("Settings")
         self._settings_btn.clicked.connect(self._on_settings)
-        h.addWidget(self._settings_btn)
         self._save_btn = QPushButton(" Save Clip", header)
         self._save_btn.setObjectName("saveClipButton")
         self._save_btn.setIcon(theme.icon("record", None, 15))
@@ -514,6 +520,8 @@ class MainWindow(QMainWindow):
         self._save_btn.setToolTip("Save the current replay buffer clip")
         self._save_btn.clicked.connect(self._on_save_clip)
         h.addWidget(self._save_btn)
+        h.addWidget(self._settings_btn)
+        h.addWidget(self._folder_btn)
         outer.addWidget(header)
 
         # ------------------------------------------------- body row
@@ -539,10 +547,11 @@ class MainWindow(QMainWindow):
         rail_body = QWidget()
         rail_body.setObjectName("transparentPane")
         rbl = QVBoxLayout(rail_body)
-        rbl.setContentsMargins(8, 12, 8, 12)
+        rbl.setContentsMargins(10, 12, 10, 12)
         rbl.setSpacing(8)
         rail_heading = QLabel("Library", rail_body)
         rail_heading.setObjectName("railHeading")
+        rail_heading.setContentsMargins(8, 4, 8, 0)
         rbl.addWidget(rail_heading)
         self._rail_categories_layout = QVBoxLayout()
         self._rail_categories_layout.setContentsMargins(0, 0, 0, 0)
@@ -571,10 +580,14 @@ class MainWindow(QMainWindow):
         cap = QLabel("Latest capture", self._stat_clip_box)
         cap.setObjectName("railStatCaption")
         clip_stat_layout.addWidget(cap)
-        self._stat_clip_val = QLabel("—", self._stat_clip_box)
+        self._stat_clip_val = theme.ElidedLabel(
+            "—", self._stat_clip_box, mode=Qt.TextElideMode.ElideMiddle
+        )
         self._stat_clip_val.setObjectName("railStatValue")
         clip_stat_layout.addWidget(self._stat_clip_val)
-        self._stat_clip_detail = QLabel("", self._stat_clip_box)
+        self._stat_clip_detail = theme.ElidedLabel(
+            "", self._stat_clip_box, mode=Qt.TextElideMode.ElideRight
+        )
         self._stat_clip_detail.setObjectName("railStatDetail")
         clip_stat_layout.addWidget(self._stat_clip_detail)
         for child in (cap, self._stat_clip_val, self._stat_clip_detail):
@@ -588,10 +601,14 @@ class MainWindow(QMainWindow):
         cap = QLabel("Library totals", library_stat)
         cap.setObjectName("railStatCaption")
         lib_stat_layout.addWidget(cap)
-        self._stat_library_val = QLabel("0 clips", library_stat)
+        self._stat_library_val = theme.ElidedLabel(
+            "0 clips", library_stat, mode=Qt.TextElideMode.ElideMiddle
+        )
         self._stat_library_val.setObjectName("railStatValue")
         lib_stat_layout.addWidget(self._stat_library_val)
-        self._stat_library_detail = QLabel("", library_stat)
+        self._stat_library_detail = theme.ElidedLabel(
+            "", library_stat, mode=Qt.TextElideMode.ElideRight
+        )
         self._stat_library_detail.setObjectName("railStatDetail")
         lib_stat_layout.addWidget(self._stat_library_detail)
         rbl.addWidget(library_stat)
@@ -602,8 +619,8 @@ class MainWindow(QMainWindow):
         status = QFrame(rail)
         status.setObjectName("railStatus")
         sl = QVBoxLayout(status)
-        sl.setContentsMargins(12, 10, 12, 12)
-        sl.setSpacing(7)
+        sl.setContentsMargins(12, 10, 12, 10)
+        sl.setSpacing(5)
         status_heading = QHBoxLayout()
         status_heading.setSpacing(7)
         self._dot = QLabel("●", status)
@@ -629,7 +646,9 @@ class MainWindow(QMainWindow):
         self._stat_buffer_val = QLabel("—", status)
         self._stat_buffer_val.setObjectName("railStatValue")
         sl.addWidget(self._stat_buffer_val)
-        self._stat_buffer_detail = QLabel("", status)
+        self._stat_buffer_detail = theme.ElidedLabel(
+            "", status, mode=Qt.TextElideMode.ElideRight
+        )
         self._stat_buffer_detail.setObjectName("railStatDetail")
         sl.addWidget(self._stat_buffer_detail)
         self._stop_btn = QPushButton("Stop capture", status)
@@ -657,7 +676,7 @@ class MainWindow(QMainWindow):
         self._hotkey_badge = self._hotkey_hint
         sl.addWidget(self._hotkey_hint)
         self._change_hotkey_btn = QPushButton("Change save shortcut…", status)
-        self._change_hotkey_btn.setObjectName("flatButton")
+        self._change_hotkey_btn.setObjectName("railActionButton")
         self._change_hotkey_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._change_hotkey_btn.setToolTip(
             "Open Settings → Hotkey to record a new save shortcut"
@@ -665,7 +684,8 @@ class MainWindow(QMainWindow):
         self._change_hotkey_btn.clicked.connect(self._open_hotkey_settings)
         sl.addWidget(self._change_hotkey_btn)
         self._hotkey_banner = QPushButton("Set up hotkey", status)
-        self._hotkey_banner.setObjectName("flatButton")
+        self._hotkey_banner.setObjectName("railActionButton")
+        self._hotkey_banner.setProperty("accent", True)
         self._hotkey_banner.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hotkey_banner.setVisible(False)
         self._hotkey_banner.clicked.connect(self._open_hotkey_settings)
@@ -747,7 +767,7 @@ class MainWindow(QMainWindow):
         self._library_title = QLabel("Your clips", heading)
         self._library_title.setObjectName("libraryTitle")
         title_stack.addWidget(self._library_title)
-        self._library_subtitle = QLabel(str(self.clips_dir), heading)
+        self._library_subtitle = theme.ElidedLabel(str(self.clips_dir), heading)
         self._library_subtitle.setObjectName("librarySubtitle")
         self._library_subtitle.setToolTip(str(self.clips_dir))
         self._library_subtitle.setSizePolicy(
@@ -1027,15 +1047,7 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._position_toast()
 
-    def _rebuild_category_chips(self) -> None:
-        if not hasattr(self, "_rail_categories_layout"):
-            return
-        while self._rail_categories_layout.count():
-            item = self._rail_categories_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self._chip_buttons = []
+    def _rail_chip_counts(self) -> dict[str, int]:
         counts = {
             config.GALLERY_FILTER_ALL: len(self._all_clips),
             config.GALLERY_FILTER_RECENT: len(
@@ -1046,9 +1058,34 @@ class MainWindow(QMainWindow):
             ),
             "": sum(1 for clip in self._all_clips if not clip.category),
         }
+        for name in self._known_categories:
+            counts[name] = sum(
+                1 for clip in self._all_clips if clip.category == name
+            )
+        return counts
+
+    def _update_rail_chip_counts(self) -> None:
+        if not hasattr(self, "_chip_buttons"):
+            return
+        counts = self._rail_chip_counts()
+        for button in self._chip_buttons:
+            key = getattr(button, "_chip_category", None)
+            if key is not None:
+                button.set_count(counts.get(key, 0))
+
+    def _rebuild_category_chips(self) -> None:
+        if not hasattr(self, "_rail_categories_layout"):
+            return
+        while self._rail_categories_layout.count():
+            item = self._rail_categories_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        self._chip_buttons = []
+        counts = self._rail_chip_counts()
         category_names = self._known_categories
-        for name in category_names:
-            counts[name] = sum(1 for clip in self._all_clips if clip.category == name)
         selected = self._gallery_filter
         for index in range(self._category_combo.count()):
             data = self._category_combo.itemData(index)
@@ -1705,7 +1742,7 @@ class MainWindow(QMainWindow):
         if tuple(category_names) != tuple(getattr(self, "_known_categories", ())):
             self._populate_categories(category_names)
         else:
-            self._rebuild_category_chips()
+            self._update_rail_chip_counts()
         self._sync_category_chips()
         if query:
             message = (
@@ -3917,7 +3954,8 @@ class MainWindow(QMainWindow):
             self._refresh_clips(force=True)
         else:
             self._sync_favorite_cards()
-            self._rebuild_category_chips()
+            self._update_rail_chip_counts()
+            self._sync_category_chips()
             self._refresh_stats()
             self._update_clip_buttons()
 

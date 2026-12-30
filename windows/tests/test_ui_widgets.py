@@ -135,7 +135,15 @@ class UiWidgetParityTests(unittest.TestCase):
                 self.assertEqual(grid.visualItemRect(None), QRect())
 
                 self.assertFalse(card._select.isHidden())
-                self.assertGreater(card._select.geometry().x(), 0)
+                self.assertEqual(
+                    (card._select.width(), card._select.height()), (26, 26)
+                )
+                self.assertEqual(card._select.y(), 8)
+                self.assertGreaterEqual(
+                    card._select.x(),
+                    card._thumb_frame.width() - card._select.width() - 8,
+                )
+                self.assertLess(card._select.x(), card._thumb_frame.width())
 
                 # Background metadata updates the card badge without blocking.
                 window._on_media_timing(str(clip), 12.5, 30.0)
@@ -253,6 +261,35 @@ class UiWidgetParityTests(unittest.TestCase):
                 window.close()
                 window.deleteLater()
                 self.app.processEvents()
+
+    def test_compact_card_badges_stay_inside_thumbnail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            window, _controller, clips, _cfg = self._window(root)
+            try:
+                (clips / "Valorant").mkdir()
+                clip = clips / "Valorant" / "Long category clip.mp4"
+                clip.write_bytes(b"video")
+                window._last_clip_signature = None
+                window._refresh_clips(force=True)
+                grid = window._clip_list
+                grid.set_tile_size((176, 99))
+                card = grid.item(0).card
+                window._on_media_timing(str(clip), 12.5, 30.0)
+                frame_w = card._thumb_frame.width()
+                self.assertEqual(frame_w, 176)
+                self.assertFalse(card._badge.isHidden())
+                self.assertFalse(card._category_badge.isHidden())
+                for badge in (card._badge, card._category_badge):
+                    self.assertGreaterEqual(badge.x(), 4)
+                    self.assertLessEqual(badge.geometry().right(), frame_w - 6)
+                self.assertLess(
+                    card._category_badge.geometry().right(),
+                    card._badge.x(),
+                )
+            finally:
+                window._really_quit = True
+                window.close()
 
     def test_profile_dialog_extended_overrides_and_optional_name(self) -> None:
         parent_profile = {

@@ -45,9 +45,9 @@ class TrimDialog(QDialog):
 
         header = QFrame(self)
         header.setObjectName("dialogHeader")
-        header.setFixedHeight(48)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(10, 6, 10, 6)
+        hl.setContentsMargins(12, 8, 12, 8)
         hl.setSpacing(8)
         cancel = QPushButton("Cancel", header)
         cancel.setObjectName("flatButton")
@@ -161,7 +161,7 @@ class TrimDialog(QDialog):
         self._start.setRange(0.0, maximum)
         self._start.setSuffix(" s")
         self._start.setValue(0.0)
-        self._start.setFixedWidth(130)
+        self._start.setFixedWidth(160)
         self._start.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
         add_row("Start", "Start offset in seconds.", self._start)
 
@@ -171,7 +171,7 @@ class TrimDialog(QDialog):
         self._end.setRange(0.0, maximum)
         self._end.setSuffix(" s")
         self._end.setValue(maximum if duration else min(5.0, maximum))
-        self._end.setFixedWidth(130)
+        self._end.setFixedWidth(160)
         self._end.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
         add_row("End", "End offset in seconds.", self._end)
 

@@ -194,7 +194,7 @@ class WindowsUiParityTests(unittest.TestCase):
                     player._details_btn.click()
                     self.assertFalse(player._inspector.isHidden())
                     labels = [
-                        label.text()
+                        getattr(label, "full_text", label.text())
                         for label in player._inspector.findChildren(QLabel)
                     ]
                     joined = " | ".join(labels)
@@ -999,6 +999,12 @@ class WindowsUiParityTests(unittest.TestCase):
                 window._refresh_clips(force=True)
                 window.show()
                 self.app.processEvents()
+
+                # Refreshes update chip counts in place instead of rebuilding
+                # and leaving stale rail widgets behind.
+                first_chip = window._chip_buttons[0]
+                window._refresh_clips(force=True)
+                self.assertIs(window._chip_buttons[0], first_chip)
 
                 # Category rail chips switch the hidden filter combo.
                 self.assertTrue(window._chip_buttons)

@@ -90,9 +90,9 @@ class MoveTargetDialog(QDialog):
 
         header = QFrame(self)
         header.setObjectName("dialogHeader")
-        header.setFixedHeight(48)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(10, 6, 10, 6)
+        hl.setContentsMargins(12, 8, 12, 8)
         close = QPushButton("Close", header)
         close.setObjectName("flatButton")
         close.clicked.connect(self.reject)
