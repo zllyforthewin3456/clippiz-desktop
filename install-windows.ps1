@@ -61,13 +61,13 @@ Options:
   -Version VERSION       Install a specific release (default: latest)
   -Repo OWNER/REPO       GitHub repository (default: $DefaultRepo)
   -BaseUrl URL           Download from a release mirror without GitHub credentials
-  -GitHubToken TOKEN     Token for a private repository (or env CLIPPIZ_GITHUB_TOKEN/GITHUB_TOKEN/GH_TOKEN)
+  -GitHubToken TOKEN     For scripted use; set CLIPPIZ_GITHUB_TOKEN instead of putting tokens on the command line
   -LocalSource           Install windows\install.ps1 from this source checkout
   -Help                  Show this help
 
 Environment:
   CLIPPIZ_VERSION, CLIPPIZ_REPO, CLIPPIZ_INSTALL_BASE_URL,
-  CLIPPIZ_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN
+  CLIPPIZ_GITHUB_TOKEN (optional, for private GitHub releases)
 "@
 }
 
@@ -85,14 +85,8 @@ if (-not $Repo) { $Repo = [string]$env:CLIPPIZ_REPO }
 if (-not $Repo) { $Repo = $DefaultRepo }
 if (-not $Version) { $Version = [string]$env:CLIPPIZ_VERSION }
 if (-not $BaseUrl) { $BaseUrl = [string]$env:CLIPPIZ_INSTALL_BASE_URL }
-if (-not $GitHubToken) {
-    foreach ($name in @("CLIPPIZ_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")) {
-        $value = [Environment]::GetEnvironmentVariable($name)
-        if ($value) {
-            $GitHubToken = [string]$value
-            break
-        }
-    }
+if (-not $GitHubToken -and -not $BaseUrl) {
+    $GitHubToken = [string]$env:CLIPPIZ_GITHUB_TOKEN
 }
 
 $installerArgs = @()
@@ -115,8 +109,19 @@ function Invoke-ClippizInstaller {
         }
     }
     $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $ScriptPath) + $installerArgs
-    & $powerShell @arguments
-    $code = $LASTEXITCODE
+    $savedCredentials = @{}
+    try {
+        foreach ($name in @("CLIPPIZ_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")) {
+            $savedCredentials[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+            [Environment]::SetEnvironmentVariable($name, $null, "Process")
+        }
+        & $powerShell @arguments
+        $code = $LASTEXITCODE
+    } finally {
+        foreach ($name in $savedCredentials.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $savedCredentials[$name], "Process")
+        }
+    }
     if ($code -ne 0) {
         throw "Clippiz installer failed with exit code $code."
     }
@@ -185,6 +190,9 @@ function Resolve-ReleaseUrls {
         $resolved.Installer = "$base/$AssetName"
         $resolved.Checksum = "$base/$ChecksumName"
         return $resolved
+    }
+    if ($Repo -notmatch '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$') {
+        throw "Expected a GitHub repository in OWNER/REPO form."
     }
     if ($GitHubToken) {
         if ($Version) {

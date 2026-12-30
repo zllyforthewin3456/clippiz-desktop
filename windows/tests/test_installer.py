@@ -314,6 +314,31 @@ class WindowsInstallerTests(unittest.TestCase):
                 if ($headers.ContainsKey("Authorization")) {
                     throw "Release mirror received GitHub credentials"
                 }
+
+                $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                        $node.Name -eq "Invoke-ClippizInstaller"
+                }, $false)
+                . ([scriptblock]::Create($definition.Extent.Text))
+                $installerArgs = @()
+                $names = @("CLIPPIZ_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+                foreach ($name in $names) {
+                    [Environment]::SetEnvironmentVariable($name, "test-token", "Process")
+                }
+                $testScript = Join-Path ([IO.Path]::GetTempPath()) ("clippiz-test-" + [guid]::NewGuid() + ".ps1")
+                try {
+                    Set-Content -LiteralPath $testScript -Value `
+                        'foreach ($name in @("CLIPPIZ_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")) { if ([Environment]::GetEnvironmentVariable($name, "Process")) { exit 1 } }'
+                    Invoke-ClippizInstaller -ScriptPath $testScript
+                    foreach ($name in $names) {
+                        if ([Environment]::GetEnvironmentVariable($name, "Process") -ne "test-token") {
+                            throw "Parent credentials were not restored"
+                        }
+                    }
+                } finally {
+                    Remove-Item -LiteralPath $testScript -ErrorAction SilentlyContinue
+                }
                 """,
             ],
             env={**os.environ, "CLIPPIZ_BOOTSTRAP_PATH": str(ROOT / "install-windows.ps1")},

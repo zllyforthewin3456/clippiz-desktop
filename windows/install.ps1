@@ -62,6 +62,7 @@ $script:EmbeddedPayloadBase64 = ""
 # __CLIPPIZ_EMBEDDED_PAYLOAD__
 $script:PayloadTempDir = $null
 $script:DownloadTempDir = $null
+$savedCredentials = @{}
 
 function Write-Step {
     param([string]$Message)
@@ -487,6 +488,10 @@ function New-ClippizShortcut {
 }
 
 try {
+    foreach ($name in @("CLIPPIZ_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")) {
+        $savedCredentials[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+        [Environment]::SetEnvironmentVariable($name, $null, "Process")
+    }
     if (-not $InstallDir) {
         $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Clippiz"
     }
@@ -744,4 +749,7 @@ try {
     }
 } finally {
     Remove-InstallTemp
+    foreach ($name in $savedCredentials.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedCredentials[$name], "Process")
+    }
 }
